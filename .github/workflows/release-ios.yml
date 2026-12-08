@@ -90,12 +90,13 @@ jobs:
             echo "FDB_IPA_SUFFIX=unsigned" >> "$GITHUB_ENV"
           fi
 
-      - name: Cache Bazel disk cache
-        uses: actions/cache@v4
+      - name: Restore Bazel disk cache
+        uses: actions/cache/restore@v4
         with:
           path: /Users/Shared/bazel-disk-cache
-          key: fdb-ios-bazel-${{ runner.os }}-${{ hashFiles('MODULE.bazel', 'versions.json') }}
+          key: fdb-ios-bazel-v2-${{ runner.os }}-${{ hashFiles('MODULE.bazel', 'versions.json') }}-${{ github.run_id }}
           restore-keys: |
+            fdb-ios-bazel-v2-${{ runner.os }}-${{ hashFiles('MODULE.bazel', 'versions.json') }}-
             fdb-ios-bazel-${{ runner.os }}-
 
       - name: Build FaDianBao iOS arm64 IPA via Bazel
@@ -120,6 +121,14 @@ jobs:
             --buildNumber="${BUILD_NUM}" \
             --enableParallelSwiftmoduleGeneration \
             --outputBuildArtifactsPath="/Users/Shared/fadianbao-ios/build/artifacts"
+
+      - name: Save Bazel disk cache (always)
+        if: always()
+        uses: actions/cache/save@v4
+        continue-on-error: true
+        with:
+          path: /Users/Shared/bazel-disk-cache
+          key: fdb-ios-bazel-v2-${{ runner.os }}-${{ hashFiles('MODULE.bazel', 'versions.json') }}-${{ github.run_id }}
 
       - name: Verify arm64 IPA (Bundle ID, Display Name, Version, Mach-O arch, SHA-256)
         run: |

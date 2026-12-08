@@ -651,18 +651,20 @@ func initializedNetwork(accountId: AccountRecordId, arguments: NetworkInitializa
             ]
             
             for (id, ips) in seedAddressList {
-                let addressSet = MTDatacenterAddressSet(addressList: ips.map {
+                if let addressSet = MTDatacenterAddressSet(addressList: ips.map {
                     MTDatacenterAddress(ip: $0, port: fdbPort, preferForMedia: false, restrictToTcp: false, cdn: false, preferForProxy: false, secret: nil)
-                })
-                context.setSeedAddressSetForDatacenterWithId(id, seedAddressSet: addressSet)
+                }) {
+                    context.setSeedAddressSetForDatacenterWithId(id, seedAddressSet: addressSet)
+                }
             }
             
             context.keychain = keychain
             for (id, ips) in seedAddressList {
-                let addressSet = MTDatacenterAddressSet(addressList: ips.map {
+                if let addressSet = MTDatacenterAddressSet(addressList: ips.map {
                     MTDatacenterAddress(ip: $0, port: fdbPort, preferForMedia: false, restrictToTcp: false, cdn: false, preferForProxy: false, secret: nil)
-                })
-                context.updateAddressSetForDatacenterWithId(id, addressSet: addressSet, forceUpdateSchemes: true)
+                }) {
+                    context.updateAddressSetForDatacenterWithId(id, addressSet: addressSet, forceUpdateSchemes: true)
+                }
             }
             
             if !supplementary {

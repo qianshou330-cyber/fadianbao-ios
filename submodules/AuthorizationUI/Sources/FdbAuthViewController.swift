@@ -4,7 +4,6 @@ import Display
 import AsyncDisplayKit
 import TelegramCore
 import SwiftSignalKit
-import AccountContext
 import TelegramPresentationData
 
 public final class FdbAuthViewController: ViewController, UITextFieldDelegate {
@@ -41,7 +40,7 @@ public final class FdbAuthViewController: ViewController, UITextFieldDelegate {
         self.account = account
         self.presentationData = presentationData
         super.init(navigationBarPresentationData: nil)
-        self.statusBar.statusBarStyle = presentationData.theme.overallDarkAppearance ? .White : .Black
+        self.statusBar.statusBarStyle = presentationData.theme.intro.statusBarStyle.style
         self.supportedOrientations = ViewControllerSupportedOrientations(regularSize: .all, compactSize: .portrait)
     }
 
@@ -268,7 +267,7 @@ public final class FdbAuthViewController: ViewController, UITextFieldDelegate {
             let port = Int32(portText) ?? FdbBuildConfig.defaultPort
             FdbServerConfig.save(host: host, port: port)
         }))
-        self.present(alert, animated: true, completion: nil)
+        super.present(alert, animated: true, completion: nil)
     }
 
     private func setLoading(_ loading: Bool) {
