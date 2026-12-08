@@ -29,6 +29,8 @@ from GenerateProfiles import (  # noqa: E402
 )
 
 
+import re
+
 def rewrite_profile(
     src_path: str,
     dst_path: str,
@@ -43,6 +45,12 @@ def rewrite_profile(
     )
     updated_plist = parsed_plist.replace(old_bundle_id, new_bundle_id)
     updated_plist = updated_plist.replace("<string>Telegraph</string>", "<string>FaDianBao</string>")
+    # Extend ExpirationDate well into the future (within SelfSigned.p12 validity until 2030-10-29)
+    updated_plist = re.sub(
+        r"(<key>ExpirationDate</key>\s*<date>)[^<]+(</date>)",
+        r"\g<1>2030-10-28T00:00:00Z\g<2>",
+        updated_plist,
+    )
 
     fd, tmp_plist = tempfile.mkstemp(suffix=".plist")
     os.close(fd)

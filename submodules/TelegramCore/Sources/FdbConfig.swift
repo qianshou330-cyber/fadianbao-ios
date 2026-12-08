@@ -108,60 +108,62 @@ public final class FdbFeatureFlags: @unchecked Sendable {
 
     private let lock = NSLock()
     private var flags: [String: Bool] = [
-        // Media & messaging (11)
-        "fdb_allow_image": true,
-        "fdb_allow_video": true,
-        "fdb_allow_voice": true,
-        "fdb_allow_file": true,
-        "fdb_allow_location": true,
-        "fdb_allow_contact_card": true,
-        "fdb_allow_sticker": true,
-        "fdb_allow_gif": true,
-        "fdb_allow_poll": true,
+        // Media & messaging
+        "fdb_allow_send_image": true,
+        "fdb_allow_send_original_image": true,
+        "fdb_allow_send_file": true,
+        "fdb_allow_send_voice": true,
+        "fdb_allow_send_video": true,
+        "fdb_allow_stickers_and_gif": true,
+        "fdb_allow_gif_search": true,
+        "fdb_allow_link_preview": true,
+        "fdb_allow_create_poll": true,
+        "fdb_allow_polls": true,
         "fdb_allow_todo_lists": true,
         "fdb_allow_stories": true,
-        // Calls & meetings (3)
+        // Calls & meetings
         "fdb_allow_voice_call": true,
         "fdb_allow_video_call": true,
+        "fdb_allow_screen_share": true,
         "fdb_allow_group_call": true,
-        // Social, groups & contacts (14)
+        // Social, groups & contacts
         "fdb_allow_add_contact": false,
         "fdb_allow_stranger_dm": false,
         "fdb_allow_create_group": true,
         "fdb_allow_create_channel": true,
         "fdb_allow_group_invite_link": true,
+        "fdb_allow_group_join_requests": true,
+        "fdb_allow_multi_invites": true,
         "fdb_allow_view_group_members": true,
         "fdb_allow_global_search": true,
         "fdb_allow_forward": true,
-        "fdb_allow_copy_message": true,
+        "fdb_allow_forward_messages": true,
         "fdb_allow_pin_messages": true,
         "fdb_allow_reactions": true,
         "fdb_allow_message_translate": true,
-        "fdb_allow_topics": true,
+        "fdb_allow_forum_topics": true,
         "fdb_allow_saved_messages": true,
-        // Editing, deletion & history (5)
-        "fdb_allow_edit_message": true,
-        "fdb_allow_delete_message": true,
-        "fdb_allow_recall_message": true,
+        "fdb_allow_quick_replies": true,
+        "fdb_allow_shared_folders": true,
+        "fdb_allow_channel_stats": true,
+        // Editing, deletion & history
+        "fdb_allow_message_edit": true,
+        "fdb_allow_message_recall": true,
+        "fdb_allow_recall": true,
+        "fdb_allow_auto_delete": true,
         "fdb_allow_clear_history": true,
-        "fdb_allow_secret_chat": true,
-        // Profile & account (8)
+        // Profile & account
         "fdb_allow_change_profile": true,
         "fdb_allow_change_avatar": true,
         "fdb_allow_change_username": true,
-        "fdb_allow_change_bio": true,
         "fdb_allow_multi_account": true,
-        "fdb_allow_qr_login": true,
-        "fdb_allow_self_register": true,
-        "fdb_require_invite_code": true,
-        // Security & downloads (7)
+        "fdb_allow_user_register": true,
+        // Security, presence & downloads
         "fdb_allow_media_download": true,
-        "fdb_allow_screenshot": true,
-        "fdb_allow_link_preview": true,
+        "fdb_allow_typing_indicator": true,
+        "fdb_allow_online_presence": true,
         "fdb_allow_read_receipts": true,
-        "fdb_allow_online_status": true,
         "fdb_allow_user_reports": true,
-        "fdb_allow_external_links": true,
     ]
     private var _isAdmin: Bool = false
     private var _adminInviteCode: String = ""
@@ -197,16 +199,14 @@ public final class FdbFeatureFlags: @unchecked Sendable {
         return val
     }
 
-    // Convenience typed accessors for UI & TelegramCore gates
-    public var allowImage: Bool { flag("fdb_allow_image", defaultValue: true) }
-    public var allowVideo: Bool { flag("fdb_allow_video", defaultValue: true) }
-    public var allowVoice: Bool { flag("fdb_allow_voice", defaultValue: true) }
-    public var allowFile: Bool { flag("fdb_allow_file", defaultValue: true) }
-    public var allowLocation: Bool { flag("fdb_allow_location", defaultValue: true) }
-    public var allowContactCard: Bool { flag("fdb_allow_contact_card", defaultValue: true) }
-    public var allowSticker: Bool { flag("fdb_allow_sticker", defaultValue: true) }
-    public var allowGif: Bool { flag("fdb_allow_gif", defaultValue: true) }
-    public var allowPoll: Bool { flag("fdb_allow_poll", defaultValue: true) }
+    // Convenience typed accessors aligned 100% with server help.getAppConfig keys
+    public var allowImage: Bool { flag("fdb_allow_send_image", defaultValue: true) }
+    public var allowVideo: Bool { flag("fdb_allow_send_video", defaultValue: true) }
+    public var allowVoice: Bool { flag("fdb_allow_send_voice", defaultValue: true) }
+    public var allowFile: Bool { flag("fdb_allow_send_file", defaultValue: true) }
+    public var allowSticker: Bool { flag("fdb_allow_stickers_and_gif", defaultValue: true) }
+    public var allowGif: Bool { flag("fdb_allow_stickers_and_gif", defaultValue: true) }
+    public var allowPoll: Bool { flag("fdb_allow_create_poll", defaultValue: true) }
     public var allowTodoLists: Bool { flag("fdb_allow_todo_lists", defaultValue: true) }
     public var allowStories: Bool { flag("fdb_allow_stories", defaultValue: true) }
     public var allowVoiceCall: Bool { flag("fdb_allow_voice_call", defaultValue: true) }
@@ -219,29 +219,23 @@ public final class FdbFeatureFlags: @unchecked Sendable {
     public var allowGroupInviteLink: Bool { flag("fdb_allow_group_invite_link", defaultValue: true) }
     public var allowViewGroupMembers: Bool { flag("fdb_allow_view_group_members", defaultValue: true) }
     public var allowGlobalSearch: Bool { flag("fdb_allow_global_search", defaultValue: true) }
-    public var allowForward: Bool { flag("fdb_allow_forward", defaultValue: true) }
-    public var allowCopyMessage: Bool { flag("fdb_allow_copy_message", defaultValue: true) }
+    public var allowForward: Bool { flag("fdb_allow_forward", defaultValue: true) && flag("fdb_allow_forward_messages", defaultValue: true) }
+    public var allowCopyMessage: Bool { flag("fdb_allow_media_download", defaultValue: true) }
     public var allowPinMessages: Bool { flag("fdb_allow_pin_messages", defaultValue: true) }
     public var allowReactions: Bool { flag("fdb_allow_reactions", defaultValue: true) }
     public var allowMessageTranslate: Bool { flag("fdb_allow_message_translate", defaultValue: true) }
-    public var allowTopics: Bool { flag("fdb_allow_topics", defaultValue: true) }
+    public var allowTopics: Bool { flag("fdb_allow_forum_topics", defaultValue: true) }
     public var allowSavedMessages: Bool { flag("fdb_allow_saved_messages", defaultValue: true) }
-    public var allowEditMessage: Bool { flag("fdb_allow_edit_message", defaultValue: true) }
-    public var allowDeleteMessage: Bool { flag("fdb_allow_delete_message", defaultValue: true) }
-    public var allowRecallMessage: Bool { flag("fdb_allow_recall_message", defaultValue: true) }
+    public var allowEditMessage: Bool { flag("fdb_allow_message_edit", defaultValue: true) }
+    public var allowRecallMessage: Bool { flag("fdb_allow_message_recall", defaultValue: true) && flag("fdb_allow_recall", defaultValue: true) }
     public var allowClearHistory: Bool { flag("fdb_allow_clear_history", defaultValue: true) }
-    public var allowSecretChat: Bool { flag("fdb_allow_secret_chat", defaultValue: true) }
     public var allowChangeProfile: Bool { flag("fdb_allow_change_profile", defaultValue: true) }
     public var allowChangeAvatar: Bool { flag("fdb_allow_change_avatar", defaultValue: true) }
     public var allowChangeUsername: Bool { flag("fdb_allow_change_username", defaultValue: true) }
-    public var allowChangeBio: Bool { flag("fdb_allow_change_bio", defaultValue: true) }
     public var allowMultiAccount: Bool { flag("fdb_allow_multi_account", defaultValue: true) }
-    public var allowQrLogin: Bool { flag("fdb_allow_qr_login", defaultValue: true) }
     public var allowMediaDownload: Bool { flag("fdb_allow_media_download", defaultValue: true) }
-    public var allowScreenshot: Bool { flag("fdb_allow_screenshot", defaultValue: true) }
     public var allowLinkPreview: Bool { flag("fdb_allow_link_preview", defaultValue: true) }
     public var allowUserReports: Bool { flag("fdb_allow_user_reports", defaultValue: true) }
-    public var allowExternalLinks: Bool { flag("fdb_allow_external_links", defaultValue: true) }
 
     public func apply(appConfiguration: AppConfiguration) {
         guard case let .dictionary(dict) = appConfiguration.data else {
