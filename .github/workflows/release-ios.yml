@@ -1,0 +1,229 @@
+name: Build & Release FaDianBao iOS (Native Swift/ObjC arm64 IPA)
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Release version (e.g. 4.0.1)"
+        required: false
+        default: "4.0.1"
+      build_number:
+        description: "Numeric build number (e.g. 4000001)"
+        required: false
+        default: "4000001"
+      publish_release:
+        description: "Publish GitHub Release with unsigned arm64 IPA and SHA256SUMS"
+        type: boolean
+        required: false
+        default: true
+
+permissions:
+  contents: write
+
+jobs:
+  build-ios:
+    name: Build FaDianBao-iOS arm64 IPA (Xcode 27 / Bazel)
+    runs-on: xcode-27
+    timeout-minutes: 240
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          submodules: 'recursive'
+          fetch-depth: 1
+
+      - name: Show macOS & Xcode toolchain
+        run: |
+          sw_vers
+          ls -la /Applications | grep Xcode || true
+          XCODE_VERSION=$(python3 -c 'import json; print(json.load(open("versions.json"))["xcode"])')
+          if [ -d "/Applications/Xcode_${XCODE_VERSION}.app/Contents/Developer" ]; then
+            sudo xcode-select -s "/Applications/Xcode_${XCODE_VERSION}.app/Contents/Developer"
+          fi
+          xcode-select -p
+          xcodebuild -version
+          xcrun --sdk iphoneos --show-sdk-version
+
+      - name: Check disk space & create canonical workspace
+        run: |
+          df -h
+          sudo mkdir -p /Users/Shared
+          sudo rm -rf /Users/Shared/fadianbao-ios
+          cp -R "$GITHUB_WORKSPACE" /Users/Shared/fadianbao-ios
+
+      - name: Materialize private MTProto build config from Secrets (never logged)
+        env:
+          FDB_MTPROTO_HOST: ${{ secrets.FDB_MTPROTO_HOST }}
+          FDB_MTPROTO_PORT: ${{ secrets.FDB_MTPROTO_PORT }}
+          FDB_PUBLIC_BASE_URL: ${{ secrets.FDB_PUBLIC_BASE_URL }}
+          FDB_RSA_PUBKEY_PEM: ${{ secrets.FDB_RSA_PUBKEY_PEM }}
+        run: |
+          set -e
+          cd /Users/Shared/fadianbao-ios
+          if [ -z "$FDB_MTPROTO_HOST" ] || [ -z "$FDB_RSA_PUBKEY_PEM" ]; then
+            echo "ERROR: Missing required secrets FDB_MTPROTO_HOST or FDB_RSA_PUBKEY_PEM"
+            exit 1
+          fi
+          python3 scripts/gen_fdb_ios_config.py
+
+      - name: Configure codesigning (fake self-signed for unsigned IPA or optional Apple cert)
+        env:
+          IOS_CERT_P12_B64: ${{ secrets.IOS_CERT_P12_B64 }}
+          IOS_CERT_P12_PASS: ${{ secrets.IOS_CERT_P12_PASS }}
+          IOS_PROVISION_PROFILE_B64: ${{ secrets.IOS_PROVISION_PROFILE_B64 }}
+        run: |
+          set -e
+          cd /Users/Shared/fadianbao-ios
+          if [ -n "$IOS_CERT_P12_B64" ] && [ -n "$IOS_PROVISION_PROFILE_B64" ]; then
+            echo "Custom Apple distribution signing slot detected."
+            mkdir -p /tmp/fdb-ios-signing/certs /tmp/fdb-ios-signing/profiles
+            printf '%s' "$IOS_CERT_P12_B64" | base64 --decode > /tmp/fdb-ios-signing/certs/Distribution.p12
+            printf '%s' "$IOS_PROVISION_PROFILE_B64" | base64 --decode > /tmp/fdb-ios-signing/profiles/Telegram.mobileprovision
+            echo "FDB_CODESIGN_DIR=/tmp/fdb-ios-signing" >> "$GITHUB_ENV"
+            echo "FDB_IPA_SUFFIX=signed" >> "$GITHUB_ENV"
+          else
+            echo "No Apple Developer certificate secrets provided; generating unsigned/self-signed arm64 IPA (com.fadianbao.im)."
+            python3 scripts/gen_fdb_fake_profiles.py --bundle-id com.fadianbao.im
+            python3 build-system/Make/ImportCertificates.py --path build-system/fake-codesigning/certs
+            echo "FDB_CODESIGN_DIR=build-system/fake-codesigning" >> "$GITHUB_ENV"
+            echo "FDB_IPA_SUFFIX=unsigned" >> "$GITHUB_ENV"
+          fi
+
+      - name: Cache Bazel disk cache
+        uses: actions/cache@v4
+        with:
+          path: /Users/Shared/bazel-disk-cache
+          key: fdb-ios-bazel-${{ runner.os }}-${{ hashFiles('MODULE.bazel', 'versions.json') }}
+          restore-keys: |
+            fdb-ios-bazel-${{ runner.os }}-
+
+      - name: Build FaDianBao iOS arm64 IPA via Bazel
+        run: |
+          set -e
+          cd /Users/Shared/fadianbao-ios
+          mkdir -p /Users/Shared/bazel-disk-cache
+          BUILD_NUM="${{ inputs.build_number || '4000001' }}"
+          APP_VER="${{ inputs.version || '4.0.1' }}"
+          echo "APP_VERSION=${APP_VER}" >> "$GITHUB_ENV"
+          echo "BUILD_NUMBER=${BUILD_NUM}" >> "$GITHUB_ENV"
+
+          python3 -u build-system/Make/Make.py \
+            --overrideXcodeVersion \
+            --overrideBazelVersion \
+            --bazelUserRoot="/private/var/tmp/_bazel_fdb" \
+            --cacheDir="/Users/Shared/bazel-disk-cache" \
+            build \
+            --configurationPath="build-system/fadianbao-configuration.json" \
+            --codesigningInformationPath="${FDB_CODESIGN_DIR}" \
+            --configuration=release_arm64 \
+            --buildNumber="${BUILD_NUM}" \
+            --enableParallelSwiftmoduleGeneration \
+            --outputBuildArtifactsPath="/Users/Shared/fadianbao-ios/build/artifacts"
+
+      - name: Verify arm64 IPA (Bundle ID, Display Name, Version, Mach-O arch, SHA-256)
+        run: |
+          set -e
+          cd /Users/Shared/fadianbao-ios
+          RAW_IPA="build/artifacts/Telegram.ipa"
+          if [ ! -f "$RAW_IPA" ]; then
+            RAW_IPA=$(find bazel-out -name "Telegram.ipa" | head -n 1)
+          fi
+          if [ ! -f "$RAW_IPA" ]; then
+            echo "ERROR: Built Telegram.ipa not found!"
+            exit 1
+          fi
+
+          OUT_DIR="/Users/Shared/fdb-release"
+          rm -rf "$OUT_DIR"
+          mkdir -p "$OUT_DIR"
+          IPA_NAME="FaDianBao-iOS-${APP_VERSION}-${FDB_IPA_SUFFIX}.ipa"
+          cp "$RAW_IPA" "${OUT_DIR}/${IPA_NAME}"
+
+          VERIFY_DIR="/tmp/fdb-ipa-verify"
+          rm -rf "$VERIFY_DIR"
+          mkdir -p "$VERIFY_DIR"
+          unzip -q "${OUT_DIR}/${IPA_NAME}" -d "$VERIFY_DIR"
+
+          APP_DIR=$(find "$VERIFY_DIR/Payload" -maxdepth 1 -name "*.app" | head -n 1)
+          PLIST="${APP_DIR}/Info.plist"
+          BUNDLE_ID=$(/usr/libexec/PlistBuddy -c "Print :CFBundleIdentifier" "$PLIST")
+          DISPLAY_NAME=$(/usr/libexec/PlistBuddy -c "Print :CFBundleDisplayName" "$PLIST")
+          SHORT_VER=$(/usr/libexec/PlistBuddy -c "Print :CFBundleShortVersionString" "$PLIST")
+          EXEC_NAME=$(/usr/libexec/PlistBuddy -c "Print :CFBundleExecutable" "$PLIST")
+
+          echo "Bundle ID:    ${BUNDLE_ID}"
+          echo "Display Name: ${DISPLAY_NAME}"
+          echo "Version:      ${SHORT_VER}"
+          echo "Executable:   ${EXEC_NAME}"
+          file "${APP_DIR}/${EXEC_NAME}"
+          lipo -info "${APP_DIR}/${EXEC_NAME}"
+
+          if [ "$BUNDLE_ID" != "com.fadianbao.im" ]; then
+            echo "ERROR: Expected CFBundleIdentifier=com.fadianbao.im, got ${BUNDLE_ID}"
+            exit 1
+          fi
+          if [ "$DISPLAY_NAME" != "发电报" ]; then
+            echo "ERROR: Expected CFBundleDisplayName=发电报, got ${DISPLAY_NAME}"
+            exit 1
+          fi
+          lipo -info "${APP_DIR}/${EXEC_NAME}" | grep -q "arm64"
+
+          cd "$OUT_DIR"
+          shasum -a 256 "${IPA_NAME}" > SHA256SUMS.txt
+          cat SHA256SUMS.txt
+          ls -lh "${IPA_NAME}"
+          echo "IPA_NAME=${IPA_NAME}" >> "$GITHUB_ENV"
+          rm -rf "$VERIFY_DIR"
+
+      - name: Clean sensitive generated build configs
+        if: always()
+        run: |
+          rm -rf /tmp/fdb-ios-signing /Users/Shared/fadianbao-ios/submodules/MtProtoKit/Sources/FdbBuildConfig.h /Users/Shared/fadianbao-ios/submodules/TelegramCore/Sources/FdbBuildConfig.swift || true
+
+      - name: Upload IPA artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: FaDianBao-iOS-${{ env.APP_VERSION }}
+          path: |
+            /Users/Shared/fdb-release/${{ env.IPA_NAME }}
+            /Users/Shared/fdb-release/SHA256SUMS.txt
+          retention-days: 30
+
+      - name: Publish GitHub Release
+        if: ${{ inputs.publish_release != false }}
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -e
+          TAG="v${APP_VERSION}"
+          SHA=$(awk '{print $1}' /Users/Shared/fdb-release/SHA256SUMS.txt)
+          SIZE=$(du -h "/Users/Shared/fdb-release/${IPA_NAME}" | awk '{print $1}')
+          printf '%s\n' \
+            "## 发电报 (FaDianBao) iOS 原生开源版 ${TAG}" \
+            "" \
+            "- **应用标识**：\`com.fadianbao.im\`（发电报）" \
+            "- **架构**：原生 Swift/ObjC \`arm64\`（\`${FDB_IPA_SUFFIX}\` IPA，可通过 AltStore / Sideloadly / TrollStore / 企业签名工具自签安装）" \
+            "- **核心同步特性**：" \
+            "  - 私有加密 MTProto 2.0 协议直连，构建期安全注入节点与 RSA-2048 公钥（零明文密钥入库）" \
+            "  - 原生账号密码登录 + 6 位管理员邀请码注册（长按登录页 Logo 或在「设置 -> 私有服务器设置」一键切换私有节点）" \
+            "  - 全量同步管理后台 48 项企业级功能开关，实时热生效" \
+            "  - 管理员个人设置页展示 6 位专属邀请码（一键复制）与一键检查版本更新" \
+            "  - 黑色切面纸飞机新 Logo + 开箱简体中文" \
+            "- **安装包体积**：${SIZE}" \
+            "- **SHA-256**：\`${SHA}\`" \
+            > /tmp/ios_release_notes.md
+
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" \
+              "/Users/Shared/fdb-release/${IPA_NAME}" \
+              "/Users/Shared/fdb-release/SHA256SUMS.txt" \
+              --clobber
+            gh release edit "$TAG" --title "发电报 iOS ${TAG}" --notes-file /tmp/ios_release_notes.md
+          else
+            gh release create "$TAG" \
+              "/Users/Shared/fdb-release/${IPA_NAME}" \
+              "/Users/Shared/fdb-release/SHA256SUMS.txt" \
+              --title "发电报 iOS ${TAG}" \
+              --notes-file /tmp/ios_release_notes.md
+          fi
