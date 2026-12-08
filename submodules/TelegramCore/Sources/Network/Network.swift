@@ -663,7 +663,7 @@ func initializedNetwork(accountId: AccountRecordId, arguments: NetworkInitializa
                 if let addressSet = MTDatacenterAddressSet(addressList: ips.map {
                     MTDatacenterAddress(ip: $0, port: fdbPort, preferForMedia: false, restrictToTcp: false, cdn: false, preferForProxy: false, secret: nil)
                 }) {
-                    context.updateAddressSetForDatacenterWithId(id, addressSet: addressSet, forceUpdateSchemes: true)
+                    context.updateAddressSetForDatacenter(withId: id, addressSet: addressSet, forceUpdateSchemes: true)
                 }
             }
             
