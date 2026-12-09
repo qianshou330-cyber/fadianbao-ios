@@ -496,9 +496,12 @@ jobs:
 
           xcrun simctl boot "$SIM_UDID" || true
           xcrun simctl bootstatus "$SIM_UDID" -b
-          # Configure Simplified Chinese locale + clean status bar
+          # Configure Simplified Chinese locale + clean status bar + suppress simulator keyboard onboarding
           xcrun simctl spawn "$SIM_UDID" defaults write "Apple Global Domain" AppleLanguages -array "zh-Hans-CN"
           xcrun simctl spawn "$SIM_UDID" defaults write "Apple Global Domain" AppleLocale -string "zh_CN"
+          xcrun simctl spawn "$SIM_UDID" defaults write com.apple.Preferences DidShowContinuousPathIntroduction -bool true || true
+          xcrun simctl spawn "$SIM_UDID" defaults write com.apple.Preferences KeyboardDidShowContinuousPathIntroduction -bool true || true
+          xcrun simctl spawn "$SIM_UDID" defaults write com.apple.keyboard.preferences DidShowContinuousPathIntroduction -bool true || true
           xcrun simctl status_bar "$SIM_UDID" override \
             --time "09:41" \
             --batteryState charged \
@@ -512,6 +515,11 @@ jobs:
             xcrun simctl terminate "$SIM_UDID" "$BUNDLE_ID" 2>/dev/null || true
             xcrun simctl uninstall "$SIM_UDID" "$BUNDLE_ID" 2>/dev/null || true
             xcrun simctl install "$SIM_UDID" "$APP_BUNDLE"
+            xcrun simctl privacy "$SIM_UDID" grant all "$BUNDLE_ID" 2>/dev/null || true
+            xcrun simctl privacy "$SIM_UDID" grant contacts "$BUNDLE_ID" 2>/dev/null || true
+            xcrun simctl privacy "$SIM_UDID" grant photos "$BUNDLE_ID" 2>/dev/null || true
+            xcrun simctl privacy "$SIM_UDID" grant microphone "$BUNDLE_ID" 2>/dev/null || true
+            xcrun simctl privacy "$SIM_UDID" grant location "$BUNDLE_ID" 2>/dev/null || true
           }
 
           capture_screen() {
