@@ -63,7 +63,8 @@ func settingsItems(data: PeerInfoScreenData?, context: AccountContext, presentat
         displaySetStatus = false
     }
     
-    if displaySetStatus {
+    let fdbFlags = FdbFeatureFlags.shared.snapshot(for: context.account.id)
+    if displaySetStatus && fdbFlags.allowChangeProfile {
         items[.edit]!.append(PeerInfoScreenActionItem(id: 0, text: setStatusTitle, icon: UIImage(bundleImageName: hasEmojiStatus ? "Settings/EditEmojiStatus" : "Settings/SetEmojiStatus"), action: {
             interaction.openSettings(.emojiStatus)
         }))
@@ -73,54 +74,20 @@ func settingsItems(data: PeerInfoScreenData?, context: AccountContext, presentat
         }))
     }
     
-    if FdbFeatureFlags.shared.allowChangeAvatar {
+    if fdbFlags.allowChangeAvatar {
         items[.edit]!.append(PeerInfoScreenActionItem(id: 2, text: setPhotoTitle, icon: UIImage(bundleImageName: "Settings/SetAvatar"), action: {
             interaction.openSettings(.avatar)
         }))
     }
     
-    if FdbFeatureFlags.shared.allowChangeUsername, let peer = data.peer, (peer.addressName ?? "").isEmpty {
+    if fdbFlags.allowChangeUsername, let peer = data.peer, (peer.addressName ?? "").isEmpty {
         items[.edit]!.append(PeerInfoScreenActionItem(id: 3, text: presentationData.strings.Settings_SetUsername, icon: UIImage(bundleImageName: "Settings/SetUsername"), action: {
             interaction.openSettings(.username)
         }))
     }
     
     if let settings = data.globalSettings {
-        if settings.premiumGracePeriod {
-            items[.phone]!.append(PeerInfoScreenInfoItem(id: 0, title: "Your access to Telegram Premium will expire soon!", text: .markdown("Unfortunately, your latest payment didn't come through. To keep your access to exclusive features, please renew the subscription."), isWarning: true, linkAction: nil))
-            items[.phone]!.append(PeerInfoScreenActionItem(id: 1, text: "Restore Subscription", action: {
-                interaction.openSettings(.premiumManagement)
-            }))
-        } else if settings.suggestPhoneNumberConfirmation, case let .user(peer) = data.peer {
-            let phoneNumber = formatPhoneNumber(context: context, number: peer.phone ?? "")
-            items[.phone]!.append(PeerInfoScreenInfoItem(id: 0, title: presentationData.strings.Settings_CheckPhoneNumberTitle(phoneNumber).string, text: .markdown(presentationData.strings.Settings_CheckPhoneNumberText), linkAction: { link in
-                if case .tap = link {
-                    interaction.openFaq(presentationData.strings.Settings_CheckPhoneNumberFAQAnchor)
-                }
-            }))
-            items[.phone]!.append(PeerInfoScreenActionItem(id: 1, text: presentationData.strings.Settings_KeepPhoneNumber(phoneNumber).string, action: {
-                let _ = context.engine.notices.dismissServerProvidedSuggestion(suggestion: ServerProvidedSuggestion.validatePhoneNumber.id).startStandalone()
-            }))
-            items[.phone]!.append(PeerInfoScreenActionItem(id: 2, text: presentationData.strings.Settings_ChangePhoneNumber, action: {
-                interaction.openSettings(.phoneNumber)
-            }))
-        } else if settings.suggestPasswordConfirmation {
-            items[.phone]!.append(PeerInfoScreenInfoItem(id: 0, title: presentationData.strings.Settings_CheckPasswordTitle, text: .markdown(presentationData.strings.Settings_CheckPasswordText), linkAction: { _ in
-            }))
-            items[.phone]!.append(PeerInfoScreenActionItem(id: 1, text: presentationData.strings.Settings_KeepPassword, action: {
-                let _ = context.engine.notices.dismissServerProvidedSuggestion(suggestion: ServerProvidedSuggestion.validatePassword.id).startStandalone()
-            }))
-            items[.phone]!.append(PeerInfoScreenActionItem(id: 2, text: presentationData.strings.Settings_TryEnterPassword, action: {
-                interaction.openSettings(.rememberPassword)
-            }))
-        } else if settings.suggestPasswordSetup {
-            items[.phone]!.append(PeerInfoScreenInfoItem(id: 0, title: presentationData.strings.Settings_SuggestSetupPasswordTitle, text: .markdown(presentationData.strings.Settings_SuggestSetupPasswordText), linkAction: { _ in
-            }))
-            items[.phone]!.append(PeerInfoScreenActionItem(id: 2, text: presentationData.strings.Settings_SuggestSetupPasswordAction, action: {
-                interaction.openSettings(.passwordSetup)
-            }))
-        }
-        
+        // FaDianBao: skip Telegram Premium grace, Change Phone, and 2FA setup/check suggestions.
         if !settings.accountsAndPeers.isEmpty {
             for (peerAccountContext, peer, badgeCount) in settings.accountsAndPeers {
                 let mappedContext = ItemListPeerItem.Context.custom(ItemListPeerItem.Context.Custom(
@@ -128,7 +95,7 @@ func settingsItems(data: PeerInfoScreenData?, context: AccountContext, presentat
                     engine: peerAccountContext.engine,
                     animationCache: context.animationCache,
                     animationRenderer: context.animationRenderer,
-                    isPremiumDisabled: false,
+                    isPremiumDisabled: true,
                     resolveInlineStickers: { fileIds in
                         return context.engine.stickers.resolveInlineStickers(fileIds: fileIds)
                     }
@@ -148,36 +115,16 @@ func settingsItems(data: PeerInfoScreenData?, context: AccountContext, presentat
                 }))
             }
             
-            items[.accounts]!.append(PeerInfoScreenActionItem(id: 100, text: presentationData.strings.Settings_AddAccount, icon: PresentationResourcesItemList.plusIconImage(presentationData.theme), action: {
-                interaction.openSettings(.addAccount)
-            }))
+            if fdbFlags.allowMultiAccount {
+                items[.accounts]!.append(PeerInfoScreenActionItem(id: 100, text: presentationData.strings.Settings_AddAccount, icon: PresentationResourcesItemList.plusIconImage(presentationData.theme), action: {
+                    interaction.openSettings(.addAccount)
+                }))
+            }
         }
         
         items[.myProfile]!.append(PeerInfoScreenDisclosureItem(id: 0, text: presentationData.strings.Settings_MyProfile, icon: PresentationResourcesSettings.myProfile, action: {
             interaction.openSettings(.profile)
         }))
-        
-        if WalletConfiguration.with(appConfiguration: context.currentAppConfiguration.with { $0 }).isAvailable {
-            let balanceText: NSAttributedString
-            if let balance = settings.walletBalance, balance > 10_000_000 {
-                var formattedLabel = formatTonAmountText(balance, dateTimeFormat: presentationData.dateTimeFormat)
-                if let decimalRange = formattedLabel.range(of: presentationData.dateTimeFormat.decimalSeparator) {
-                    let fractionalDigitsCount = formattedLabel[decimalRange.upperBound...].count
-                    formattedLabel += String(repeating: "0", count: max(0, 2 - fractionalDigitsCount))
-                } else {
-                    formattedLabel += presentationData.dateTimeFormat.decimalSeparator + "00"
-                }
-                let smallLabelFont = Font.regular(floor(presentationData.listsFontSize.itemListBaseFontSize / 17.0 * 13.0))
-                let labelFont = Font.regular(presentationData.listsFontSize.itemListBaseFontSize)
-                let labelColor = presentationData.theme.list.itemSecondaryTextColor
-                balanceText = tonAmountAttributedString(formattedLabel, integralFont: labelFont, fractionalFont: smallLabelFont, color: labelColor, decimalSeparator: presentationData.dateTimeFormat.decimalSeparator)
-            } else {
-                balanceText = NSAttributedString()
-            }
-            items[.wallet]!.append(PeerInfoScreenDisclosureItem(id: 0, label: .attributedText(balanceText), additionalBadgeLabel: presentationData.strings.Settings_New, text: presentationData.strings.Settings_Money, icon: PresentationResourcesSettings.money, action: {
-                interaction.openSettings(.wallet)
-            }))
-        }
         
         if !settings.proxySettings.servers.isEmpty {
             let proxyType: String
@@ -226,12 +173,12 @@ func settingsItems(data: PeerInfoScreenData?, context: AccountContext, presentat
         }
     }
     
-    if FdbFeatureFlags.shared.allowSavedMessages {
+    if fdbFlags.allowSavedMessages {
         items[.shortcuts]!.append(PeerInfoScreenDisclosureItem(id: 1, text: presentationData.strings.Settings_SavedMessages, icon: PresentationResourcesSettings.savedMessages, action: {
             interaction.openSettings(.savedMessages)
         }))
     }
-    if FdbFeatureFlags.shared.allowVoiceCall || FdbFeatureFlags.shared.allowVideoCall {
+    if fdbFlags.allowVoiceCall || fdbFlags.allowVideoCall {
         items[.shortcuts]!.append(PeerInfoScreenDisclosureItem(id: 2, text: presentationData.strings.CallSettings_RecentCalls, icon: PresentationResourcesSettings.recentCalls, action: {
             interaction.openSettings(.recentCalls)
         }))
@@ -295,66 +242,8 @@ func settingsItems(data: PeerInfoScreenData?, context: AccountContext, presentat
         interaction.openSettings(.language)
     }))
     
-    let premiumConfiguration = PremiumConfiguration.with(appConfiguration: context.currentAppConfiguration.with { $0 })
-    let isPremiumDisabled = premiumConfiguration.isPremiumDisabled
-    if !isPremiumDisabled || context.isPremium {
-        items[.payment]!.append(PeerInfoScreenDisclosureItem(id: 100, label: .text(""), text: presentationData.strings.Settings_Premium, icon: PresentationResourcesSettings.premium, action: {
-            interaction.openSettings(.premium)
-        }))
-    }
-    if let starsState = data.starsState {
-        if !isPremiumDisabled || abs(starsState.balance.value) > 0 {
-            let balanceText: NSAttributedString
-            if abs(starsState.balance.value) > 0 {
-                let formattedLabel = formatStarsAmountText(starsState.balance, dateTimeFormat: presentationData.dateTimeFormat)
-                let smallLabelFont = Font.regular(floor(presentationData.listsFontSize.itemListBaseFontSize / 17.0 * 13.0))
-                let labelFont = Font.regular(presentationData.listsFontSize.itemListBaseFontSize)
-                let labelColor = presentationData.theme.list.itemSecondaryTextColor
-                balanceText = tonAmountAttributedString(formattedLabel, integralFont: labelFont, fractionalFont: smallLabelFont, color: labelColor, decimalSeparator: presentationData.dateTimeFormat.decimalSeparator)
-            } else {
-                balanceText = NSAttributedString()
-            }
-            items[.payment]!.append(PeerInfoScreenDisclosureItem(id: 102, label: .attributedText(balanceText), text: presentationData.strings.Settings_Stars, icon: PresentationResourcesSettings.stars, action: {
-                interaction.openSettings(.stars)
-            }))
-        }
-    }
-    if let tonState = data.tonState {
-        if abs(tonState.balance.value) > 0 {
-            let balanceText: NSAttributedString
-            if abs(tonState.balance.value) > 0 {
-                let formattedLabel = formatTonAmountText(tonState.balance.value, dateTimeFormat: presentationData.dateTimeFormat)
-                let smallLabelFont = Font.regular(floor(presentationData.listsFontSize.itemListBaseFontSize / 17.0 * 13.0))
-                let labelFont = Font.regular(presentationData.listsFontSize.itemListBaseFontSize)
-                let labelColor = presentationData.theme.list.itemSecondaryTextColor
-                balanceText = tonAmountAttributedString(formattedLabel, integralFont: labelFont, fractionalFont: smallLabelFont, color: labelColor, decimalSeparator: presentationData.dateTimeFormat.decimalSeparator)
-            } else {
-                balanceText = NSAttributedString()
-            }
-            items[.payment]!.append(PeerInfoScreenDisclosureItem(id: 103, label: .attributedText(balanceText), text: presentationData.strings.Settings_MyTon, icon: PresentationResourcesSettings.gramEarnings, action: {
-                interaction.openSettings(.ton)
-            }))
-        }
-    }
-    if !isPremiumDisabled || context.isPremium {
-        items[.payment]!.append(PeerInfoScreenDisclosureItem(id: 104, label: .text(""), additionalBadgeLabel: nil, text: presentationData.strings.Settings_Business, icon: PresentationResourcesSettings.business, action: {
-            interaction.openSettings(.businessSetup)
-        }))
-    }
-    if let starsState = data.starsState {
-        if !isPremiumDisabled || starsState.balance > StarsAmount.zero {
-            items[.payment]!.append(PeerInfoScreenDisclosureItem(id: 105, label: .text(""), text: presentationData.strings.Settings_SendGift, icon: PresentationResourcesSettings.premiumGift, action: {
-                interaction.openSettings(.premiumGift)
-            }))
-        }
-    }
-    
+    // FaDianBao: hide Telegram Premium, Stars, TON, Business, Send Gift, and Passport sections.
     if let settings = data.globalSettings {
-        if settings.hasPassport {
-            items[.extra]!.append(PeerInfoScreenDisclosureItem(id: 0, text: presentationData.strings.Settings_Passport, icon: PresentationResourcesSettings.passport, action: {
-                interaction.openSettings(.passport)
-            }))
-        }
         if settings.hasWatchApp {
             items[.extra]!.append(PeerInfoScreenDisclosureItem(id: 1, text: presentationData.strings.Settings_AppleWatch, icon: PresentationResourcesSettings.watch, action: {
                 interaction.openSettings(.watch)
@@ -362,7 +251,6 @@ func settingsItems(data: PeerInfoScreenData?, context: AccountContext, presentat
         }
     }
     
-    let fdbFlags = FdbFeatureFlags.shared
     if fdbFlags.isAdmin && !fdbFlags.adminInviteCode.isEmpty {
         let code = fdbFlags.adminInviteCode
         items[.support]!.append(PeerInfoScreenDisclosureItem(id: 9001, label: .text(code), text: "我的专属邀请码（点击复制）", icon: PresentationResourcesSettings.support, action: {
@@ -371,9 +259,9 @@ func settingsItems(data: PeerInfoScreenData?, context: AccountContext, presentat
         }))
     }
     items[.support]!.append(PeerInfoScreenDisclosureItem(id: 9002, label: .text(FdbServerConfig.displayEndpoint), text: "私有服务器设置", icon: PresentationResourcesSettings.proxy, action: {
-        fdbPresentServerSwitchAlert()
+        fdbPresentServerSwitchAlert(context: context)
     }))
-    items[.support]!.append(PeerInfoScreenDisclosureItem(id: 9003, label: .text("v\(FdbBuildConfig.appVersion)"), text: "检查发电报更新", icon: PresentationResourcesSettings.tips, action: {
+    items[.support]!.append(PeerInfoScreenDisclosureItem(id: 9003, label: .text("v\(FdbUpdater.normalizeVersion(FdbBuildConfig.appVersion))"), text: "检查发电报更新", icon: PresentationResourcesSettings.tips, action: {
         fdbCheckForAppUpdate()
     }))
     
@@ -390,27 +278,32 @@ private func fdbTopViewController() -> UIViewController? {
     let scenes = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
     let root = scenes.flatMap { $0.windows }.first(where: { $0.isKeyWindow })?.rootViewController
     var top = root
-    while let presented = top?.presentedViewController {
+    while let presented = top?.presentedViewController, !presented.isBeingDismissed {
         top = presented
     }
     return top
 }
 
-private func fdbPresentSettingsAlert(title: String, message: String) {
-    DispatchQueue.main.async {
+private func fdbPresentSettingsAlert(title: String, message: String, delay: TimeInterval = 0.0) {
+    let show = {
         guard let vc = fdbTopViewController() else { return }
         let alert = UIAlertController(title: title, message: message, preferredStyle: .alert)
         alert.addAction(UIAlertAction(title: "确定", style: .default, handler: nil))
         vc.present(alert, animated: true, completion: nil)
     }
+    if delay > 0.0 {
+        DispatchQueue.main.asyncAfter(deadline: .now() + delay, execute: show)
+    } else {
+        DispatchQueue.main.async(execute: show)
+    }
 }
 
-private func fdbPresentServerSwitchAlert() {
+private func fdbPresentServerSwitchAlert(context: AccountContext) {
     DispatchQueue.main.async {
         guard let vc = fdbTopViewController() else { return }
         let alert = UIAlertController(
             title: "私有服务器设置",
-            message: "修改后请彻底关闭并重启「发电报」使新连接生效。",
+            message: "修改后将即时生效并重连。若切换不同服务器主机，当前账号将安全退出以便重新登录。",
             preferredStyle: .alert
         )
         alert.addTextField { field in
@@ -420,73 +313,89 @@ private func fdbPresentServerSwitchAlert() {
             field.autocorrectionType = .no
         }
         alert.addTextField { field in
-            field.placeholder = "MTProto 端口（默认 18802）"
+            field.placeholder = "MTProto 端口（默认 \(FdbBuildConfig.defaultPort)）"
             field.text = "\(FdbServerConfig.port)"
             field.keyboardType = .numberPad
         }
+        alert.addTextField { field in
+            field.placeholder = "HTTP / 更新地址（选填，留空自动推导）"
+            field.text = FdbServerConfig.customPublicBaseUrl ?? ""
+            field.autocapitalizationType = .none
+            field.autocorrectionType = .no
+            field.keyboardType = .URL
+        }
         alert.addAction(UIAlertAction(title: "取消", style: .cancel, handler: nil))
         alert.addAction(UIAlertAction(title: "恢复默认", style: .destructive, handler: { _ in
-            FdbServerConfig.resetToDefault()
-            fdbPresentSettingsAlert(title: "已恢复默认服务器", message: "当前节点：\(FdbServerConfig.displayEndpoint)，重启后生效。")
+            let hostChanged = FdbServerConfig.resetToDefault()
+            if hostChanged {
+                let _ = logoutFromAccount(id: context.account.id, accountManager: context.sharedContext.accountManager, alreadyLoggedOutRemotely: false).startStandalone()
+                fdbPresentSettingsAlert(title: "已恢复默认服务器", message: "当前节点：\(FdbServerConfig.displayEndpoint)\n已安全退出旧节点会话，请重新登录。", delay: 0.2)
+            } else {
+                fdbPresentSettingsAlert(title: "已恢复默认服务器", message: "当前节点：\(FdbServerConfig.displayEndpoint)\n已触发实时重连。", delay: 0.2)
+            }
         }))
-        alert.addAction(UIAlertAction(title: "保存", style: .default, handler: { _ in
-            let host = alert.textFields?.first?.text ?? ""
-            let portText = alert.textFields?.dropFirst().first?.text ?? ""
-            let port = Int32(portText) ?? FdbBuildConfig.defaultPort
-            FdbServerConfig.save(host: host, port: port)
-            fdbPresentSettingsAlert(title: "服务器地址已保存", message: "当前节点：\(FdbServerConfig.displayEndpoint)，请重启「发电报」生效。")
+        alert.addAction(UIAlertAction(title: "保存", style: .default, handler: { [weak alert] _ in
+            let fields = alert?.textFields ?? []
+            let host = fields.count > 0 ? (fields[0].text ?? "") : ""
+            let portText = fields.count > 1 ? (fields[1].text ?? "") : ""
+            let baseUrlText = fields.count > 2 ? (fields[2].text ?? "") : ""
+            switch FdbServerConfig.validate(host: host, portText: portText, publicBaseUrl: baseUrlText) {
+            case let .failure(error):
+                fdbPresentSettingsAlert(title: "服务器配置无效", message: error.localizedDescription, delay: 0.2)
+            case let .success(validated):
+                let hostChanged = FdbServerConfig.save(host: validated.host, port: validated.port, publicBaseUrl: validated.publicBaseUrl)
+                if hostChanged {
+                    let _ = logoutFromAccount(id: context.account.id, accountManager: context.sharedContext.accountManager, alreadyLoggedOutRemotely: false).startStandalone()
+                    fdbPresentSettingsAlert(title: "已切换私有服务器", message: "新节点：\(FdbServerConfig.displayEndpoint)\n更新源：\(FdbServerConfig.publicBaseUrl)\n已安全退出旧节点会话，请重新登录。", delay: 0.2)
+                } else {
+                    fdbPresentSettingsAlert(title: "服务器地址已保存", message: "当前节点：\(FdbServerConfig.displayEndpoint)\n更新源：\(FdbServerConfig.publicBaseUrl)\n已触发实时重连。", delay: 0.2)
+                }
+            }
         }))
         vc.present(alert, animated: true, completion: nil)
     }
 }
 
 private func fdbCheckForAppUpdate() {
-    let urlString = "\(FdbServerConfig.publicBaseUrl)/api/v1/updater/check?platform=ios&version_code=\(FdbBuildConfig.versionCode)"
-    guard let url = URL(string: urlString) else {
-        fdbPresentSettingsAlert(title: "检查更新失败", message: "更新地址无效。")
-        return
-    }
-    let task = URLSession.shared.dataTask(with: url) { data, _, error in
-        if let error = error {
-            fdbPresentSettingsAlert(title: "检查更新失败", message: error.localizedDescription)
+    FdbUpdater.checkForUpdate { result in
+        switch result {
+        case .alreadyChecking:
             return
-        }
-        guard let data = data,
-              let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
-            fdbPresentSettingsAlert(title: "检查更新", message: "当前已是最新版本 v\(FdbBuildConfig.appVersion)。")
-            return
-        }
-        let hasUpdate = (json["has_update"] as? Bool) ?? false
-        if !hasUpdate {
-            fdbPresentSettingsAlert(title: "已是最新版本", message: "发电报 iOS v\(FdbBuildConfig.appVersion) 当前为最新版本。")
-            return
-        }
-        let latestVersion = (json["version_name"] as? String) ?? ""
-        let notes = (json["release_notes"] as? String) ?? "发现新版本可供安装。"
-        let downloadUrlStr = (json["download_url"] as? String) ?? ""
-        DispatchQueue.main.async {
+        case let .failed(message):
+            fdbPresentSettingsAlert(title: "检查更新失败", message: message)
+        case let .upToDate(currentVersion):
+            fdbPresentSettingsAlert(title: "已是最新版本", message: "发电报 iOS v\(currentVersion) 当前为最新版本。")
+        case let .updateAvailable(versionName, releaseNotes, downloadUrl, otaInstallUrl, isForced):
             guard let vc = fdbTopViewController() else { return }
+            let guideText = FdbUpdater.sideloadGuideMessage(versionName: versionName, releaseNotes: releaseNotes, hasOta: otaInstallUrl != nil)
             let alert = UIAlertController(
-                title: "发现新版本 v\(latestVersion)",
-                message: notes,
+                title: "发现新版本 v\(versionName)",
+                message: guideText,
                 preferredStyle: .alert
             )
-            alert.addAction(UIAlertAction(title: "稍后", style: .cancel, handler: nil))
-            if let dlUrl = URL(string: downloadUrlStr) {
-                alert.addAction(UIAlertAction(title: "前往下载", style: .default, handler: { _ in
+            if !isForced {
+                alert.addAction(UIAlertAction(title: "稍后", style: .cancel, handler: nil))
+            }
+            if let otaUrl = otaInstallUrl {
+                alert.addAction(UIAlertAction(title: "立即在线安装", style: .default, handler: { _ in
+                    UIApplication.shared.open(otaUrl, options: [:], completionHandler: nil)
+                }))
+            }
+            if let dlUrl = downloadUrl {
+                alert.addAction(UIAlertAction(title: otaInstallUrl != nil ? "下载 IPA" : "下载安装包", style: .default, handler: { _ in
                     UIApplication.shared.open(dlUrl, options: [:], completionHandler: nil)
                 }))
             }
             vc.present(alert, animated: true, completion: nil)
         }
     }
-    task.resume()
 }
 
 func settingsEditingItems(data: PeerInfoScreenData?, state: PeerInfoState, context: AccountContext, presentationData: PresentationData, interaction: PeerInfoInteraction, isMyProfile: Bool) -> [(AnyHashable, [PeerInfoScreenItem])] {
     guard let data = data else {
         return []
     }
+    let fdbFlags = FdbFeatureFlags.shared.snapshot(for: context.account.id)
     
     enum Section: Int, CaseIterable {
         case help
@@ -505,7 +414,6 @@ func settingsEditingItems(data: PeerInfoScreenData?, state: PeerInfoState, conte
     let ItemNameHelp = 0
     let ItemBio: AnyHashable = AnyHashable("bio_edit")
     let ItemBioHelp = 2
-    let ItemPhoneNumber = 3
     let ItemUsername = 4
     let ItemAddAccount = 5
     let ItemAddAccountHelp = 6
@@ -516,19 +424,16 @@ func settingsEditingItems(data: PeerInfoScreenData?, state: PeerInfoState, conte
     let ItemBirthdayRemove = 11
     let ItemBirthdayHelp = 12
     let ItemPeerPersonalChannel = 13
-    let ItemPeerChatAutomation = 14
-    let ItemPeerChatAutomationHelp = 15
     
     items[.help]!.append(PeerInfoScreenCommentItem(id: ItemNameHelp, text: presentationData.strings.EditProfile_NameAndPhotoOrVideoHelp))
     
-    if let cachedData = data.cachedData as? CachedUserData {
+    if fdbFlags.allowChangeProfile, let cachedData = data.cachedData as? CachedUserData {
         let currentBio = state.updatingBio ?? (cachedData.about ?? "")
         items[.bio]!.append(PeerInfoScreenMultilineInputItem(id: ItemBio, text: currentBio, placeholder: presentationData.strings.UserInfo_About_Placeholder, textUpdated: { updatedText in
             interaction.updateBio(updatedText)
         }, action: {
             interaction.dismissInput()
         }, maxLength: Int(data.globalSettings?.userLimits.maxAboutLength ?? 70)))
-        
         
         var bioPrivacyInfo = presentationData.strings.Settings_About_PrivacyHelpEmpty
         if let bioPrivacy = data.globalSettings?.privacySettings?.bio, !currentBio.isEmpty {
@@ -546,65 +451,65 @@ func settingsEditingItems(data: PeerInfoScreenData?, state: PeerInfoState, conte
         }))
     }
     
-    var birthday: TelegramBirthday?
-    if let updatingBirthDate = state.updatingBirthDate {
-        birthday = updatingBirthDate
-    } else {
-        birthday = (data.cachedData as? CachedUserData)?.birthday
-    }
-    
-    var birthDateString: String
-    if let birthday {
-        birthDateString = stringForCompactBirthday(birthday, strings: presentationData.strings)
-    } else {
-        birthDateString = presentationData.strings.Settings_Birthday_Add
-    }
-    
-    let isEditingBirthDate = state.isEditingBirthDate
-    items[.birthday]!.append(PeerInfoScreenDisclosureItem(id: ItemBirthday, label: .coloredText(birthDateString, isEditingBirthDate ? .accent : .generic), text: presentationData.strings.Settings_Birthday, icon: PresentationResourcesSettings.birthday, hasArrow: false, action: {
-        interaction.updateIsEditingBirthdate(!isEditingBirthDate)
-    }))
-    if isEditingBirthDate, let birthday {
-        items[.birthday]!.append(PeerInfoScreenBirthdatePickerItem(id: ItemBirthdayPicker, value: birthday, valueUpdated: { value in
-            interaction.updateBirthdate(value)
+    if fdbFlags.allowChangeProfile {
+        var birthday: TelegramBirthday?
+        if let updatingBirthDate = state.updatingBirthDate {
+            birthday = updatingBirthDate
+        } else {
+            birthday = (data.cachedData as? CachedUserData)?.birthday
+        }
+        
+        var birthDateString: String
+        if let birthday {
+            birthDateString = stringForCompactBirthday(birthday, strings: presentationData.strings)
+        } else {
+            birthDateString = presentationData.strings.Settings_Birthday_Add
+        }
+        
+        let isEditingBirthDate = state.isEditingBirthDate
+        items[.birthday]!.append(PeerInfoScreenDisclosureItem(id: ItemBirthday, label: .coloredText(birthDateString, isEditingBirthDate ? .accent : .generic), text: presentationData.strings.Settings_Birthday, icon: PresentationResourcesSettings.birthday, hasArrow: false, action: {
+            interaction.updateIsEditingBirthdate(!isEditingBirthDate)
         }))
-        items[.birthday]!.append(PeerInfoScreenActionItem(id: ItemBirthdayRemove, text: presentationData.strings.Settings_Birthday_Remove, alignment: .natural, action: {
-            interaction.updateBirthdate(.some(nil))
-            interaction.updateIsEditingBirthdate(false)
-        }))
-    }
-    
-    var birthdayPrivacyInfo = ""
-    if let birthdayPrivacy = data.globalSettings?.privacySettings?.birthday {
-        switch birthdayPrivacy {
-        case .enableEveryone:
-            birthdayPrivacyInfo = presentationData.strings.Settings_Birthday_PrivacyHelpEveryone
-        case .enableContacts:
-            birthdayPrivacyInfo = presentationData.strings.Settings_Birthday_PrivacyHelpContacts
-        case .disableEveryone:
-            birthdayPrivacyInfo = presentationData.strings.Settings_Birthday_PrivacyHelpNobody
+        if isEditingBirthDate, let birthday {
+            items[.birthday]!.append(PeerInfoScreenBirthdatePickerItem(id: ItemBirthdayPicker, value: birthday, valueUpdated: { value in
+                interaction.updateBirthdate(value)
+            }))
+            items[.birthday]!.append(PeerInfoScreenActionItem(id: ItemBirthdayRemove, text: presentationData.strings.Settings_Birthday_Remove, alignment: .natural, action: {
+                interaction.updateBirthdate(.some(nil))
+                interaction.updateIsEditingBirthdate(false)
+            }))
+        }
+        
+        var birthdayPrivacyInfo = ""
+        if let birthdayPrivacy = data.globalSettings?.privacySettings?.birthday {
+            switch birthdayPrivacy {
+            case .enableEveryone:
+                birthdayPrivacyInfo = presentationData.strings.Settings_Birthday_PrivacyHelpEveryone
+            case .enableContacts:
+                birthdayPrivacyInfo = presentationData.strings.Settings_Birthday_PrivacyHelpContacts
+            case .disableEveryone:
+                birthdayPrivacyInfo = presentationData.strings.Settings_Birthday_PrivacyHelpNobody
+            }
+        }
+        if !birthdayPrivacyInfo.isEmpty {
+            items[.birthday]!.append(PeerInfoScreenCommentItem(id: ItemBirthdayHelp, text: birthdayPrivacyInfo, linkAction: { _ in
+                interaction.openBirthdatePrivacy()
+            }))
         }
     }
-    if !birthdayPrivacyInfo.isEmpty {
-        items[.birthday]!.append(PeerInfoScreenCommentItem(id: ItemBirthdayHelp, text: birthdayPrivacyInfo, linkAction: { _ in
-            interaction.openBirthdatePrivacy()
+    
+    // FaDianBao: hide Change Phone row (username + invite code auth).
+    if fdbFlags.allowChangeUsername {
+        var username = ""
+        if let addressName = data.peer?.addressName, !addressName.isEmpty {
+            username = "@\(addressName)"
+        }
+        items[.info]!.append(PeerInfoScreenDisclosureItem(id: ItemUsername, label: .text(username), text: presentationData.strings.Settings_Username, icon: PresentationResourcesSettings.email, action: {
+            interaction.openSettings(.username)
         }))
     }
     
-    if case let .user(user) = data.peer {
-        items[.info]!.append(PeerInfoScreenDisclosureItem(id: ItemPhoneNumber, label: .text(user.phone.flatMap({ formatPhoneNumber(context: context, number: $0) }) ?? ""), text: presentationData.strings.Settings_PhoneNumber, icon: PresentationResourcesSettings.recentCalls, action: {
-            interaction.openSettings(.phoneNumber)
-        }))
-    }
-    var username = ""
-    if let addressName = data.peer?.addressName, !addressName.isEmpty {
-        username = "@\(addressName)"
-    }
-    items[.info]!.append(PeerInfoScreenDisclosureItem(id: ItemUsername, label: .text(username), text: presentationData.strings.Settings_Username, icon: PresentationResourcesSettings.email, action: {
-          interaction.openSettings(.username)
-    }))
-    
-    if case let .user(peer) = data.peer {
+    if fdbFlags.allowChangeProfile, case let .user(peer) = data.peer {
         var colors: [PeerNameColors.Colors] = []
         if let nameColor = peer.nameColor {
             let nameColors: PeerNameColors.Colors
@@ -643,38 +548,12 @@ func settingsEditingItems(data: PeerInfoScreenData?, state: PeerInfoState, conte
         }
     }
     
-    let automationBotTitle: String
-    if let botPeer = data.businessConnectedBot {
-        let _ = botPeer
-        automationBotTitle = "@\(botPeer.compactDisplayTitle)"
-    } else {
-        automationBotTitle = presentationData.strings.Settings_ChatAutomationOff
+    if fdbFlags.allowMultiAccount {
+        items[.account]!.append(PeerInfoScreenActionItem(id: ItemAddAccount, text: presentationData.strings.Settings_AddAnotherAccount, alignment: .center, action: {
+            interaction.openSettings(.addAccount)
+        }))
+        items[.account]!.append(PeerInfoScreenCommentItem(id: ItemAddAccountHelp, text: presentationData.strings.Settings_AddAnotherAccount_Help))
     }
-    items[.info]!.append(PeerInfoScreenDisclosureItem(id: ItemPeerChatAutomation, label: .text(automationBotTitle), additionalBadgeLabel: nil, text: presentationData.strings.Settings_ChatAutomation, icon: PresentationResourcesSettings.aiTools, action: {
-        interaction.editingOpenBusinessChatBots()
-    }))
-    items[.info]!.append(PeerInfoScreenCommentItem(id: ItemPeerChatAutomationHelp, text: presentationData.strings.Settings_ChatAutomationInfo))
-    
-    items[.account]!.append(PeerInfoScreenActionItem(id: ItemAddAccount, text: presentationData.strings.Settings_AddAnotherAccount, alignment: .center, action: {
-        interaction.openSettings(.addAccount)
-    }))
-    
-    var hasPremiumAccounts = false
-    if data.peer?.isPremium == true && !context.account.testingEnvironment {
-        hasPremiumAccounts = true
-    }
-    if let settings = data.globalSettings {
-        for (accountContext, peer, _) in settings.accountsAndPeers {
-            if !accountContext.account.testingEnvironment {
-                if peer.isPremium {
-                    hasPremiumAccounts = true
-                    break
-                }
-            }
-        }
-    }
-    
-    items[.account]!.append(PeerInfoScreenCommentItem(id: ItemAddAccountHelp, text: hasPremiumAccounts ? presentationData.strings.Settings_AddAnotherAccount_PremiumHelp : presentationData.strings.Settings_AddAnotherAccount_Help))
     
     items[.logout]!.append(PeerInfoScreenActionItem(id: ItemLogout, text: presentationData.strings.Settings_Logout, color: .destructive, alignment: .center, action: {
         interaction.openSettings(.logout)

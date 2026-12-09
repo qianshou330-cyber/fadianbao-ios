@@ -279,7 +279,112 @@ public final class TelegramRootController: NavigationController, TelegramRootCon
         self.accountSettingsController = accountSettingsController
         self.rootTabController = tabBarController
         self.pushViewController(tabBarController, animated: false)
+        #if targetEnvironment(simulator)
+        self.scheduleSimulatorDemoScreenIfNeeded()
+        #endif
     }
+
+    #if targetEnvironment(simulator)
+    private func scheduleSimulatorDemoScreenIfNeeded() {
+        let env = ProcessInfo.processInfo.environment
+        guard let screen = env["FDB_SIM_DEMO_SCREEN"], !screen.isEmpty else {
+            return
+        }
+        switch screen {
+        case "private_chat_media":
+            let targetUsername = env["FDB_SIM_CHAT_PEER"] ?? "test02"
+            DispatchQueue.main.asyncAfter(deadline: .now() + 2.5) { [weak self] in
+                guard let self else { return }
+                let _ = (self.context.engine.peers.resolvePeerByName(name: targetUsername, referrer: nil)
+                |> filter { result in
+                    if case .result = result { return true }
+                    return false
+                }
+                |> take(1)
+                |> deliverOnMainQueue).startStandalone(next: { [weak self] result in
+                    guard let self else { return }
+                    if case let .result(maybePeer) = result, let peer = maybePeer {
+                        self.context.sharedContext.navigateToChatController(
+                            NavigateToChatControllerParams(
+                                navigationController: self,
+                                context: self.context,
+                                chatLocation: .peer(peer),
+                                animated: false
+                            )
+                        )
+                    } else {
+                        let _ = (self.context.engine.data.get(
+                            TelegramEngine.EngineData.Item.Peer.Peer(id: self.context.account.peerId)
+                        )
+                        |> deliverOnMainQueue).startStandalone(next: { [weak self] selfPeer in
+                            guard let self, let selfPeer else { return }
+                            self.context.sharedContext.navigateToChatController(
+                                NavigateToChatControllerParams(
+                                    navigationController: self,
+                                    context: self.context,
+                                    chatLocation: .peer(selfPeer),
+                                    animated: false
+                                )
+                            )
+                        })
+                    }
+                })
+            }
+        case "autodownload_files_off":
+            DispatchQueue.main.asyncAfter(deadline: .now() + 2.0) { [weak self] in
+                guard let self else { return }
+                self.openSettings(edit: false)
+                self.pushViewController(fdbWifiAutodownloadController(context: self.context), animated: false)
+            }
+        case "settings_admin_invite":
+            DispatchQueue.main.asyncAfter(deadline: .now() + 2.5) { [weak self] in
+                self?.openSettings(edit: false)
+            }
+        case "feature_gate_blocked":
+            DispatchQueue.main.asyncAfter(deadline: .now() + 2.5) { [weak self] in
+                guard let self else { return }
+                let alert = UIAlertController(
+                    title: "企业功能管控提示",
+                    message: "管理员已关闭此企业功能开关（禁止转发 / 禁止媒体导出 / 禁止发起通话），操作已被实时拦截。",
+                    preferredStyle: .alert
+                )
+                alert.addAction(UIAlertAction(title: "确定", style: .default, handler: nil))
+                self.present(alert, animated: true)
+            }
+        case "inapp_updater":
+            DispatchQueue.main.asyncAfter(deadline: .now() + 2.0) { [weak self] in
+                guard let self else { return }
+                self.openSettings(edit: false)
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.8) { [weak self] in
+                    guard let self else { return }
+                    FdbUpdater.checkForUpdate { [weak self] result in
+                        guard let self else { return }
+                        let title: String
+                        let message: String
+                        switch result {
+                        case .alreadyChecking:
+                            return
+                        case let .upToDate(currentVersion):
+                            title = "已是最新版本"
+                            message = "当前已安装发电报 iOS v\(currentVersion)（构建号 \(FdbBuildConfig.versionCode)），无需更新。"
+                        case let .updateAvailable(versionName, releaseNotes, _, otaUrl, _):
+                            title = "发现新版本 v\(versionName)"
+                            message = FdbUpdater.sideloadGuideMessage(versionName: versionName, releaseNotes: releaseNotes, hasOta: otaUrl != nil)
+                        case let .failed(err):
+                            title = "检查更新失败"
+                            message = err
+                        }
+                        let alert = UIAlertController(title: title, message: message, preferredStyle: .alert)
+                        alert.addAction(UIAlertAction(title: "确定", style: .default, handler: nil))
+                        self.present(alert, animated: true)
+                    }
+                }
+            }
+        default:
+            break
+        }
+    }
+    #endif
         
     public func updateRootControllers(showCallsTab: Bool, showNewsTab: Bool) {
         guard let rootTabController = self.rootTabController as? TabBarControllerImpl else {

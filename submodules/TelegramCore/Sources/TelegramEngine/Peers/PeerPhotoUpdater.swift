@@ -19,6 +19,9 @@ public enum UploadPeerPhotoMarkup {
 }
 
 func _internal_updateAccountPhoto(account: Account, resource: MediaResource?, videoResource: MediaResource?, videoStartTimestamp: Double?, markup: UploadPeerPhotoMarkup?, fallback: Bool, mapResourceToAvatarSizes: @escaping (MediaResource, [TelegramMediaImageRepresentation]) -> Signal<[Int: Data], NoError>) -> Signal<UpdatePeerPhotoStatus, UploadPeerPhotoError> {
+    if !FdbFeatureFlags.shared.snapshot(for: account.id).allowChangeAvatar {
+        return .fail(.generic)
+    }
     let photo: Signal<UploadedPeerPhotoData, NoError>?
     if videoResource == nil && markup != nil, let resource = resource {
         photo = .single(UploadedPeerPhotoData.withResource(resource))

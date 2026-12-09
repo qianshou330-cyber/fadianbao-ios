@@ -159,6 +159,9 @@ public enum UpdateAddressNameError {
 }
 
 func _internal_updateAddressName(account: Account, domain: AddressNameDomain, name: String?) -> Signal<Void, UpdateAddressNameError> {
+    if case .account = domain, !FdbFeatureFlags.shared.snapshot(for: account.id).allowChangeUsername {
+        return .fail(.generic)
+    }
     let accountPeerId = account.peerId
     return account.postbox.transaction { transaction -> Signal<Void, UpdateAddressNameError> in
         switch domain {

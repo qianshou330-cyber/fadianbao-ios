@@ -1652,7 +1652,7 @@ public final class PresentationCallImpl: PresentationCall {
     }
     
     public func requestVideo() {
-        if self.isMovedToConference {
+        if self.isMovedToConference || !FdbFeatureFlags.shared.snapshot(for: self.context.account.id).allowVideoCall {
             return
         }
         if self.videoCapturer == nil {
@@ -1669,7 +1669,7 @@ public final class PresentationCallImpl: PresentationCall {
     }
     
     public func requestVideo(capturer: OngoingCallVideoCapturer) {
-        if self.isMovedToConference {
+        if self.isMovedToConference || !FdbFeatureFlags.shared.snapshot(for: self.context.account.id).allowVideoCall {
             return
         }
         if self.videoCapturer == nil {
@@ -1707,7 +1707,7 @@ public final class PresentationCallImpl: PresentationCall {
     }
 
     private func resetScreencastContext() {
-        if self.isMovedToConference {
+        if self.isMovedToConference || !FdbFeatureFlags.shared.snapshot(for: self.context.account.id).allowScreenShare {
             return
         }
         let basePath = self.context.sharedContext.basePath + "/broadcast-coordination"

@@ -1493,15 +1493,35 @@ struct ctr_state {
 
 - (void)requestSocksConnection {
     struct socks5_req req;
+    memset(&req, 0, sizeof(req));
     
     req.Version = 5;
     req.Cmd = 1;
     req.Reserved = 0;
-    req.AddrType = 1;
     
+    NSString *destHost = _scheme.address.ip.length > 0 ? _scheme.address.ip : _scheme.address.host;
     struct in_addr ip4;
-    inet_aton(_scheme.address.ip.UTF8String, &ip4);
-    req.DestAddr.IPv4 = ip4;
+    struct in6_addr ip6;
+    if (destHost.length > 0 && inet_pton(AF_INET, destHost.UTF8String, &ip4) == 1) {
+        req.AddrType = 1;
+        req.DestAddr.IPv4 = ip4;
+    } else if (destHost.length > 0 && inet_pton(AF_INET6, destHost.UTF8String, &ip6) == 1) {
+        req.AddrType = 4;
+        req.DestAddr.IPv6 = ip6;
+    } else if (destHost.length > 0) {
+        const char *domainUtf8 = destHost.UTF8String;
+        size_t domainLen = domainUtf8 != NULL ? strlen(domainUtf8) : 0;
+        if (domainLen == 0 || domainLen > 255) {
+            [self closeAndNotifyWithError:true];
+            return;
+        }
+        req.AddrType = 3;
+        req.DestAddr.DomainLen = (unsigned char)domainLen;
+        memcpy(req.DestAddr.Domain, domainUtf8, domainLen);
+    } else {
+        [self closeAndNotifyWithError:true];
+        return;
+    }
     req.DestPort = _scheme.address.port;
     
     NSMutableData *reqData = [[NSMutableData alloc] init];

@@ -76,6 +76,11 @@ func _internal_requestChatContextResults(account: Account, botId: PeerId, peerId
         guard let (bot, peer) = botAndPeer, let inputBot = apiInputUser(bot) else {
             return .single(nil)
         }
+        if !FdbFeatureFlags.shared.snapshot(for: account.id).allowGifSearch,
+           let botUsername = bot.addressName?.lowercased(),
+           (botUsername == "gif" || botUsername == "tenor") {
+            return .single(nil)
+        }
         
         return account.postbox.transaction { transaction -> Signal<RequestChatContextResultsResult?, RequestChatContextResultsError> in
             var staleResult: RequestChatContextResultsResult?

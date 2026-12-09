@@ -98,6 +98,9 @@ public func fetchMediaData(context: AccountContext, userLocation: MediaResourceU
 }
 
 public func saveToCameraRoll(context: AccountContext, userLocation: MediaResourceUserLocation, customUserContentType: MediaResourceUserContentType? = nil, mediaReference: AnyMediaReference, video: AnyMediaReference? = nil) -> Signal<Float, NoError> {
+    if !FdbFeatureFlags.shared.snapshot(for: context.account.id).allowMediaDownload {
+        return .complete()
+    }
     let mediaData: Signal<(FetchMediaDataState, Bool), NoError> = fetchMediaData(context: context, userLocation: userLocation, customUserContentType: customUserContentType, mediaReference: mediaReference)
     let videoData: Signal<FetchMediaDataState?, NoError>
     if let video {

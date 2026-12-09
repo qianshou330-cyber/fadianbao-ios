@@ -120,7 +120,7 @@ public func parseConfirmationCodeUrl(sharedContext: SharedAccountContext, url: U
             return code
         }
     }
-    if url.scheme == "tg" {
+    if let scheme = url.scheme?.lowercased(), scheme == "fdb" || scheme == "tg" {
         if let host = url.host, let query = url.query, let parsedUrl = parseInternalUrl(sharedContext: sharedContext, context: nil, query: host + "?" + query) {
             switch parsedUrl {
             case let .confirmationCode(code):

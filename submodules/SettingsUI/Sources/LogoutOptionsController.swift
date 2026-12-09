@@ -192,20 +192,15 @@ public func logoutOptionsController(context: AccountContext, navigationControlle
         }))
         dismissImpl?()
     }, changePhoneNumber: {
-        let introController = PrivacyIntroController(context: context, mode: .changePhoneNumber(phoneNumber), proceedAction: {
-            replaceTopControllerImpl?(ChangePhoneNumberController(context: context))
-        })
-        pushControllerImpl?(introController)
         dismissImpl?()
     }, contactSupport: { [weak navigationController] in
+        let _ = navigationController
+        let presentationData = context.sharedContext.currentPresentationData.with { $0 }
+        presentControllerImpl?(textAlertController(context: context, title: "发电报帮助", text: "如需账号协助或企业管理支持，请联系您的企业管理员。", actions: [TextAlertAction(type: .defaultAction, title: presentationData.strings.Common_OK, action: {})]), nil)
+        return
         let supportPeer = Promise<EnginePeer.Id?>()
         supportPeer.set(context.engine.peers.supportPeerId())
-        let presentationData = context.sharedContext.currentPresentationData.with { $0 }
-        
-        var faqUrl = presentationData.strings.Settings_FAQ_URL
-        if faqUrl == "Settings.FAQ_URL" || faqUrl.isEmpty {
-            faqUrl = "https://telegram.org/faq#general"
-        }
+        var faqUrl = FdbServerConfig.publicBaseUrl
         let resolvedUrl = resolveInstantViewUrl(account: context.account, url: faqUrl)
         |> mapToSignal { result -> Signal<ResolvedUrl, NoError> in
             guard case let .result(result) = result else {

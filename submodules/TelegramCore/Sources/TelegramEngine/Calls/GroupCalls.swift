@@ -308,6 +308,9 @@ public enum CreateGroupCallError {
 }
 
 func _internal_createGroupCall(account: Account, peerId: PeerId, title: String?, scheduleDate: Int32?, isExternalStream: Bool) -> Signal<GroupCallInfo, CreateGroupCallError> {
+    if !FdbFeatureFlags.shared.snapshot(for: account.id).allowGroupCall {
+        return .fail(.generic)
+    }
     return account.postbox.transaction { transaction -> Api.InputPeer? in
         let callPeer = transaction.getPeer(peerId).flatMap(apiInputPeer)
         return callPeer

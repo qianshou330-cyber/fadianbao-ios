@@ -578,7 +578,7 @@ func initializedNetwork(accountId: AccountRecordId, arguments: NetworkInitializa
             apiEnvironment.langPack = arguments.languagesCategory
             apiEnvironment.layer = NSNumber(value: Int(serialization.currentLayer()))
             apiEnvironment.disableUpdates = supplementary
-            apiEnvironment = apiEnvironment.withUpdatedLangPackCode(languageCode ?? "en")
+            apiEnvironment = apiEnvironment.withUpdatedLangPackCode(languageCode ?? "zh-hans")
             
             if let effectiveActiveServer = proxySettings?.effectiveActiveServer {
                 apiEnvironment = apiEnvironment.withUpdatedSocksProxySettings(effectiveActiveServer.mtProxySettings)
@@ -965,6 +965,7 @@ public final class Network: NSObject {
     public let useExperimentalFeatures: Bool
     
     private let appDataDisposable: Disposable
+    private var fdbServerObserver: NSObjectProtocol?
     
     private var _multiplexedRequestManager: MultiplexedRequestManager?
     var multiplexedRequestManager: MultiplexedRequestManager {
@@ -1212,6 +1213,40 @@ public final class Network: NSObject {
         self.webProxyCarrierDemandDisposable.set(webProxyCarrierDemand.start(next: { wanted in
             WebProxyTransport.shared.setCarrierDemand(leaseToken, wanted: wanted && !leaseIsAppExtension)
         }))
+
+        self.fdbServerObserver = NotificationCenter.default.addObserver(
+            forName: FdbServerConfig.didChangeNotification,
+            object: nil,
+            queue: nil
+        ) { [weak self] notification in
+            guard let strongSelf = self else {
+                return
+            }
+            let hostChanged = (notification.userInfo?["hostChanged"] as? Bool) ?? false
+            strongSelf.queue.async {
+                let newHost = FdbServerConfig.host
+                let newPort = UInt16(clamping: FdbServerConfig.port)
+                strongSelf.dropConnectionStatus()
+                strongSelf.context.performBatchUpdates {
+                    for id in 1 ... 5 {
+                        if let addressSet = MTDatacenterAddressSet(addressList: [
+                            MTDatacenterAddress(ip: newHost, port: newPort, preferForMedia: false, restrictToTcp: false, cdn: false, preferForProxy: false, secret: nil)
+                        ]) {
+                            strongSelf.context.setSeedAddressSetForDatacenterWithId(id, seedAddressSet: addressSet)
+                            strongSelf.context.updateAddressSetForDatacenter(withId: id, addressSet: addressSet, forceUpdateSchemes: true)
+                        }
+                        if hostChanged {
+                            strongSelf.context.updateAuthInfoForDatacenter(withId: id, authInfo: nil, selector: .persistent)
+                            strongSelf.context.updateAuthInfoForDatacenter(withId: id, authInfo: nil, selector: .ephemeralMain)
+                            strongSelf.context.updateAuthInfoForDatacenter(withId: id, authInfo: nil, selector: .ephemeralMedia)
+                        }
+                    }
+                    strongSelf.context.invalidateTransportSchemesForKnownDatacenterIds()
+                }
+                strongSelf.mainSession.setPaused(true)
+                strongSelf.mainSession.setPaused(false)
+            }
+        }
     }
 
     func updateProxySettings(_ activeServer: ProxyServerSettings?) {
@@ -1252,6 +1287,9 @@ public final class Network: NSObject {
     }
     
     deinit {
+        if let observer = self.fdbServerObserver {
+            NotificationCenter.default.removeObserver(observer)
+        }
         self.livenessMonitor?.stop()
         self.accountRecordRemovalDisposable.dispose()
         self.shouldKeepConnectionDisposable.dispose()

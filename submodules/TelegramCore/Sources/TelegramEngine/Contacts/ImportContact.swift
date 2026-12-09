@@ -55,6 +55,9 @@ public enum AddContactError {
 }
 
 func _internal_addContactInteractively(account: Account, peerId: PeerId, firstName: String, lastName: String, phoneNumber: String, noteText: String, noteEntities: [MessageTextEntity], addToPrivacyExceptions: Bool) -> Signal<Never, AddContactError> {
+    if !FdbFeatureFlags.shared.snapshot(for: account.id).allowAddContact {
+        return .fail(.generic)
+    }
     let accountPeerId = account.peerId
     
     return account.postbox.transaction { transaction -> (Api.InputUser, String)? in

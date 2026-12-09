@@ -217,12 +217,10 @@
 
 + (NSArray<NSNumber *> *)alternatePortsForProxySettings:(MTSocksProxySettings *)proxySettings
 {
-    // Ports 80 and 5222 exist to get past local port filtering. A proxy already does that,
-    // and through one they only triple the connections each discovery round opens.
-    if (proxySettings != nil) {
-        return @[];
-    }
-    return @[@80, @5222];
+    // FaDianBao private MTProto servers listen on the explicitly configured port only;
+    // do not probe dead fallback ports 80/5222.
+    (void)proxySettings;
+    return @[];
 }
 
 + (void)_startBackoffRoundOf:(MTSignal *)signal delay:(NSTimeInterval)delay maxDelay:(NSTimeInterval)maxDelay queue:(MTQueue *)queue subscriber:(MTSubscriber *)subscriber currentDisposable:(MTMetaDisposable *)currentDisposable isDisposed:(MTAtomic *)isDisposed

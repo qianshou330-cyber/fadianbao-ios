@@ -9202,6 +9202,107 @@ public final class ChatControllerImpl: TelegramBaseController, ChatController, G
     }
     
     func sendMessages(_ messages: [EnqueueMessage], media: Bool = false, postpone: Bool = false, commit: Bool = false, presentSchedulePickerInOverlay: Bool = false) {
+        let fdbFlags = FdbFeatureFlags.shared.snapshot(for: self.context.account.id)
+        func presentFdbBlocked(_ text: String) {
+            let presentationData = self.context.sharedContext.currentPresentationData.with { $0 }
+            self.present(UndoOverlayController(presentationData: presentationData, content: .banned(text: text), elevatedLayout: false, animateInAsReplacement: false, action: { _ in return false }), in: .window(.root))
+        }
+
+        if let peerId = self.chatLocation.peerId {
+            if peerId == self.context.account.peerId && !fdbFlags.allowSavedMessages {
+                presentFdbBlocked("管理员已关闭收藏夹功能。")
+                return
+            }
+            if peerId.namespace == Namespaces.Peer.CloudUser && peerId != self.context.account.peerId && !fdbFlags.allowStrangerDm {
+                if let user = self.presentationInterfaceState.renderedPeer?.chatMainPeer as? TelegramUser,
+                   user.botInfo == nil,
+                   !user.flags.contains(.isSupport),
+                   self.presentationInterfaceState.contactStatus?.canAddContact == true {
+                    presentFdbBlocked("管理员已禁止向非联系人发送私聊消息。")
+                    return
+                }
+            }
+        }
+
+        var normalizedMessages: [EnqueueMessage] = []
+        normalizedMessages.reserveCapacity(messages.count)
+        for message in messages {
+            switch message {
+            case .forward:
+                if !fdbFlags.allowForward {
+                    presentFdbBlocked("管理员已关闭消息转发功能。")
+                    return
+                }
+                normalizedMessages.append(message)
+            case let .message(_, _, _, mediaReference, _, _, _, _, _, _):
+                if let media = mediaReference?.media {
+                    if media is TelegramMediaImage {
+                        if !fdbFlags.allowSendImage {
+                            presentFdbBlocked("管理员已关闭发送图片功能。")
+                            return
+                        }
+                    } else if media is TelegramMediaPoll {
+                        if !fdbFlags.allowCreatePoll {
+                            presentFdbBlocked("管理员已关闭发起投票功能。")
+                            return
+                        }
+                    } else if media is TelegramMediaTodo {
+                        if !fdbFlags.allowTodoLists {
+                            presentFdbBlocked("管理员已关闭待办清单功能。")
+                            return
+                        }
+                    } else if let file = media as? TelegramMediaFile {
+                        if file.isVoice {
+                            if !fdbFlags.allowSendVoice {
+                                presentFdbBlocked("管理员已关闭发送语音消息功能。")
+                                return
+                            }
+                        } else if file.isSticker || file.isAnimated {
+                            if !fdbFlags.allowStickersAndGif {
+                                presentFdbBlocked("管理员已关闭发送贴纸与动图功能。")
+                                return
+                            }
+                        } else if file.isVideo || file.isInstantVideo {
+                            if !fdbFlags.allowSendVideo {
+                                presentFdbBlocked("管理员已关闭发送视频功能。")
+                                return
+                            }
+                        } else if file.mimeType.hasPrefix("image/") {
+                            if !fdbFlags.allowSendOriginalImage {
+                                presentFdbBlocked("管理员已关闭发送原图功能。")
+                                return
+                            }
+                        } else if !fdbFlags.allowSendFile {
+                            presentFdbBlocked("管理员已关闭发送文件功能。")
+                            return
+                        }
+                    }
+                }
+                if !fdbFlags.allowLinkPreview {
+                    normalizedMessages.append(message.withUpdatedAttributes { attributes in
+                        var updated = attributes
+                        var found = false
+                        for i in 0 ..< updated.count {
+                            if let contentInfo = updated[i] as? OutgoingContentInfoMessageAttribute {
+                                var flags = contentInfo.flags
+                                flags.insert(.disableLinkPreviews)
+                                updated[i] = contentInfo.withUpdatedFlags(flags)
+                                found = true
+                                break
+                            }
+                        }
+                        if !found {
+                            updated.append(OutgoingContentInfoMessageAttribute(flags: [.disableLinkPreviews]))
+                        }
+                        return updated
+                    })
+                } else {
+                    normalizedMessages.append(message)
+                }
+            }
+        }
+        let messages = normalizedMessages
+
         if case let .customChatContents(customChatContents) = self.subject {
             customChatContents.enqueueMessages(messages: messages)
             return

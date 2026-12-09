@@ -263,10 +263,7 @@ final class RustNetworkSession: NetworkEngineSession, RustEngineEventHandler {
         } else {
             rustEngineLog("\(self.logPrefix) created, key \(authInfo != nil ? "present" : "missing") selector \(self.selector.rawValue)\(self.runsPfs ? ", PFS in the engine" : ""), \(addresses.count) addresses, token \(self.requiresForeignAuthToken ? (self.authTokenReady ? "ready" : "missing") : "not required")")
             if let engine = self.engine, !self.isCdn {
-                mt_session_set_transport(engine, handle, UInt8(MTTransportAuto), self.httpPort)
-                if #available(macOS 10.14, iOS 12.0, *) {
-                    RustNetworkSession.setWebEndpoint(engine: engine, handle: handle, isTestingEnvironment: context.isTestingEnvironment)
-                }
+                mt_session_set_transport(engine, handle, UInt8(MTTransportAuto), 0)
             }
         }
 
@@ -1926,8 +1923,8 @@ extension RustNetworkSession {
     static var webEndpointOverride: (host: String, port: UInt16, path: String, wsPath: String, address: String)?
 
     static func setWebEndpoint(engine: OpaquePointer, handle: MTSessionHandle, isTestingEnvironment: Bool) {
+        let _ = isTestingEnvironment
         guard let override = RustNetworkSession.webEndpointOverride else {
-            mt_session_use_telegram_web(engine, handle, isTestingEnvironment ? 1 : 0)
             return
         }
         let arena = RustEngineArena()

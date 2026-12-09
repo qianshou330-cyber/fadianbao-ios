@@ -923,6 +923,7 @@ public final class SharedAccountContextImpl: SharedAccountContext {
                 }
                 for id in removedIds {
                     hadUpdates = true
+                    FdbFeatureFlags.shared.clearAccount(id)
                     if let index = self.activeAccountsValue?.accounts.firstIndex(where: { $0.0 == id }) {
                         self.activeAccountsValue?.accounts.remove(at: index)
                         self.managedAccountDisposables.set(nil, forKey: id)
@@ -942,6 +943,7 @@ public final class SharedAccountContextImpl: SharedAccountContext {
                     self.activeAccountsValue!.primary?.account.postbox.clearCaches()
                     self.activeAccountsValue!.primary?.account.resetCachedData()
                     self.activeAccountsValue!.primary = primary
+                    FdbFeatureFlags.shared.setActiveAccount(primary?.account.id)
                 }
                 if self.activeAccountsValue!.currentAuth?.id != authRecord?.0 {
                     hadUpdates = true

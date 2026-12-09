@@ -136,7 +136,7 @@ func getLocalization(_ transaction: AccountManagerModifier<TelegramAccountManage
     if let localizationSettings = localizationSettings {
         return (primary: (localizationSettings.primaryComponent.languageCode, localizationSettings.primaryComponent.localization.version, localizationSettings.primaryComponent.localization.entries), secondary: localizationSettings.secondaryComponent.flatMap({ ($0.languageCode, $0.localization.version, $0.localization.entries) }))
     } else {
-        return (primary: ("en", 0, []), secondary: nil)
+        return (primary: ("zh-hans", 0, []), secondary: nil)
     }
 }
 

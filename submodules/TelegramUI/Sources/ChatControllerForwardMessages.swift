@@ -16,6 +16,11 @@ import ChatMessagePaymentAlertController
 
 extension ChatControllerImpl {
     func forwardMessages(messageIds: [EngineMessage.Id], options: ChatInterfaceForwardOptionsState? = nil, resetCurrent: Bool = false) {
+        if !FdbFeatureFlags.shared.snapshot(for: self.context.account.id).allowForward {
+            let presentationData = self.context.sharedContext.currentPresentationData.with { $0 }
+            self.present(UndoOverlayController(presentationData: presentationData, content: .banned(text: "管理员已关闭消息转发功能。"), elevatedLayout: false, animateInAsReplacement: false, action: { _ in return false }), in: .window(.root))
+            return
+        }
         let _ = (self.context.engine.data.get(EngineDataMap(
             messageIds.map(TelegramEngine.EngineData.Item.Messages.Message.init)
         ))
@@ -28,6 +33,11 @@ extension ChatControllerImpl {
     }
 
     func forwardMessages(messages: [EngineRawMessage], options: ChatInterfaceForwardOptionsState? = nil, resetCurrent: Bool) {
+        if !FdbFeatureFlags.shared.snapshot(for: self.context.account.id).allowForward {
+            let presentationData = self.context.sharedContext.currentPresentationData.with { $0 }
+            self.present(UndoOverlayController(presentationData: presentationData, content: .banned(text: "管理员已关闭消息转发功能。"), elevatedLayout: false, animateInAsReplacement: false, action: { _ in return false }), in: .window(.root))
+            return
+        }
         let _ = self.presentVoiceMessageDiscardAlert(action: { [weak self] in
             guard let self else {
                 return

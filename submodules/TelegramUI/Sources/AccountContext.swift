@@ -430,6 +430,9 @@ public final class AccountContextImpl: AccountContext {
         
         let updatedAppConfiguration = getAppConfiguration(engine: self.engine)
         self.currentAppConfiguration = Atomic(value: appConfiguration)
+        if !temp {
+            FdbFeatureFlags.shared.apply(appConfiguration: appConfiguration, accountId: account.id)
+        }
         self._appConfiguration.set(.single(appConfiguration) |> then(updatedAppConfiguration))
         // The widget switches are process-wide and the configuration is this account's: each live account sets its own,
         // the strictest applies, and a temporary context sets none (its default configuration turned isolation off).
@@ -445,6 +448,9 @@ public final class AccountContextImpl: AccountContext {
         self.appConfigurationDisposable = (self._appConfiguration.get()
         |> deliverOnMainQueue).start(next: { value in
             let _ = currentAppConfiguration.swap(value)
+            if !temp {
+                FdbFeatureFlags.shared.apply(appConfiguration: value, accountId: account.id)
+            }
             
             // Switches off the on-disk archive of compiled Metal pipelines (now, and on later launches until the key
             // is removed); pipelines are then compiled on first use as before.
@@ -1063,6 +1069,17 @@ public final class AccountContextImpl: AccountContext {
     }
     
     public func requestCall(peerId: EnginePeer.Id, isVideo: Bool, completion: @escaping () -> Void) {
+        let fdbFlags = FdbFeatureFlags.shared.snapshot(for: self.account.id)
+        if isVideo && !fdbFlags.allowVideoCall {
+            let presentationData = self.sharedContext.currentPresentationData.with { $0 }
+            self.sharedContext.mainWindow?.present(textAlertController(context: self, title: "无法发起视频通话", text: "管理员已关闭视频通话功能。", actions: [TextAlertAction(type: .defaultAction, title: presentationData.strings.Common_OK, action: {})]), on: .root)
+            return
+        }
+        if !isVideo && !fdbFlags.allowVoiceCall {
+            let presentationData = self.sharedContext.currentPresentationData.with { $0 }
+            self.sharedContext.mainWindow?.present(textAlertController(context: self, title: "无法发起语音通话", text: "管理员已关闭语音通话功能。", actions: [TextAlertAction(type: .defaultAction, title: presentationData.strings.Common_OK, action: {})]), on: .root)
+            return
+        }
         guard let callResult = self.sharedContext.callManager?.requestCall(context: self, peerId: peerId, isVideo: isVideo, endCurrentIfAny: false) else {
             return
         }

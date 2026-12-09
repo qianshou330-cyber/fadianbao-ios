@@ -1,5 +1,6 @@
 import Foundation
 import UIKit
+import SwiftSignalKit
 import Display
 import ComponentFlow
 import TelegramCore
@@ -80,47 +81,30 @@ enum SettingsRowBuilder {
         let accountsAndPeers = data.globalSettings?.accountsAndPeers ?? []
         let bots = data.globalSettings?.bots ?? []
 
+        let fdbFlags = FdbFeatureFlags.shared.snapshot(for: context.account.id)
         for (section, rows) in model {
             var cardRows: [ProfileInfoCardView.Row] = []
             for row in rows {
                 switch row {
                 case let .setEmojiStatus(hasStatus):
-                    cardRows.append(action("edit.emojiStatus", title: hasStatus ? strings.PeerInfo_ChangeEmojiStatus : strings.PeerInfo_SetEmojiStatus, image: UIImage(bundleImageName: hasStatus ? "Settings/EditEmojiStatus" : "Settings/SetEmojiStatus"), destination: .emojiStatus))
-                case .profileColor:
-                    cardRows.append(action("edit.profileColor", title: strings.PeerInfo_ChangeProfileColor, image: UIImage(bundleImageName: "Premium/BoostPerk/CoverColor"), destination: .profileColor))
-                case let .photo(hasPhoto):
-                    cardRows.append(action("edit.photo", title: hasPhoto ? strings.Settings_ChangeProfilePhoto : strings.Settings_SetProfilePhotoOrVideo, image: UIImage(bundleImageName: "Settings/SetAvatar"), destination: .avatar))
-                case .setUsername:
-                    cardRows.append(action("edit.username", title: strings.Settings_SetUsername, image: UIImage(bundleImageName: "Settings/SetUsername"), destination: .username))
-                case let .suggestion(suggestion):
-                    // Today's notices (`PeerInfoSettingsItems.swift:86-121`), the grace period's strings in English as
-                    // today's.
-                    switch suggestion {
-                    case .gracePremium:
-                        cardRows.append(notice("phone.notice", title: "Your access to Telegram Premium will expire soon!", text: "Unfortunately, your latest payment didn't come through. To keep your access to exclusive features, please renew the subscription.", isWarning: true, linkAction: nil))
-                        cardRows.append(actionRow("phone.action1", title: "Restore Subscription", image: nil, action: .open(.premiumManagement)))
-                    case .validatePhone:
-                        var phone = ""
-                        if case let .user(user) = data.peer {
-                            phone = user.phone ?? ""
-                        }
-                        let phoneNumber = formatPhoneNumber(context: context, number: phone)
-                        let anchor = strings.Settings_CheckPhoneNumberFAQAnchor
-                        cardRows.append(notice("phone.notice", title: strings.Settings_CheckPhoneNumberTitle(phoneNumber).string, text: strings.Settings_CheckPhoneNumberText, isWarning: false, linkAction: { link in
-                            if case .tap = link {
-                                openFaq(anchor)
-                            }
-                        }))
-                        cardRows.append(actionRow("phone.action1", title: strings.Settings_KeepPhoneNumber(phoneNumber).string, image: nil, action: .dismissSuggestion(.validatePhoneNumber)))
-                        cardRows.append(actionRow("phone.action2", title: strings.Settings_ChangePhoneNumber, image: nil, action: .open(.phoneNumber)))
-                    case .validatePassword:
-                        cardRows.append(notice("phone.notice", title: strings.Settings_CheckPasswordTitle, text: strings.Settings_CheckPasswordText, isWarning: false, linkAction: { _ in }))
-                        cardRows.append(actionRow("phone.action1", title: strings.Settings_KeepPassword, image: nil, action: .dismissSuggestion(.validatePassword)))
-                        cardRows.append(actionRow("phone.action2", title: strings.Settings_TryEnterPassword, image: nil, action: .open(.rememberPassword)))
-                    case .setupPassword:
-                        cardRows.append(notice("phone.notice", title: strings.Settings_SuggestSetupPasswordTitle, text: strings.Settings_SuggestSetupPasswordText, isWarning: false, linkAction: { _ in }))
-                        cardRows.append(actionRow("phone.action2", title: strings.Settings_SuggestSetupPasswordAction, image: nil, action: .open(.passwordSetup)))
+                    if fdbFlags.allowChangeProfile {
+                        cardRows.append(action("edit.emojiStatus", title: hasStatus ? strings.PeerInfo_ChangeEmojiStatus : strings.PeerInfo_SetEmojiStatus, image: UIImage(bundleImageName: hasStatus ? "Settings/EditEmojiStatus" : "Settings/SetEmojiStatus"), destination: .emojiStatus))
                     }
+                case .profileColor:
+                    if fdbFlags.allowChangeProfile {
+                        cardRows.append(action("edit.profileColor", title: strings.PeerInfo_ChangeProfileColor, image: UIImage(bundleImageName: "Premium/BoostPerk/CoverColor"), destination: .profileColor))
+                    }
+                case let .photo(hasPhoto):
+                    if fdbFlags.allowChangeAvatar {
+                        cardRows.append(action("edit.photo", title: hasPhoto ? strings.Settings_ChangeProfilePhoto : strings.Settings_SetProfilePhotoOrVideo, image: UIImage(bundleImageName: "Settings/SetAvatar"), destination: .avatar))
+                    }
+                case .setUsername:
+                    if fdbFlags.allowChangeUsername {
+                        cardRows.append(action("edit.username", title: strings.Settings_SetUsername, image: UIImage(bundleImageName: "Settings/SetUsername"), destination: .username))
+                    }
+                case .suggestion:
+                    // FaDianBao: hide Telegram Premium grace, Change Phone, and 2FA setup/check suggestions.
+                    break
                 case let .account(account):
                     // Today's `PeerInfoScreenMemberItem(isAccount: true)`: the account's avatar and name on its own
                     // engine, its unread count as a badge; a tap switches to it, a long press opens its menu.
@@ -139,7 +123,7 @@ enum SettingsRowBuilder {
                         engine: accountContext.engine,
                         animationCache: context.animationCache,
                         animationRenderer: context.animationRenderer,
-                        isPremiumDisabled: false,
+                        isPremiumDisabled: true,
                         resolveInlineStickers: { fileIds in
                             return context.engine.stickers.resolveInlineStickers(fileIds: fileIds)
                         }
@@ -155,7 +139,9 @@ enum SettingsRowBuilder {
                     accountMenus[id] = accountContext.account.id
                     cardRows.append(ProfileInfoCardView.Row(id: id, label: "", value: NSAttributedString(), hasTap: true, hasMenu: true, accessibilityLabel: content.accessibilityText, accessibilityMoreLabel: strings.Common_More, custom: content, separatorInset: 65.0))
                 case .addAccount:
-                    cardRows.append(actionRow("addAccount", title: strings.Settings_AddAccount, image: PresentationResourcesItemList.plusIconImage(theme), action: .open(.addAccount)))
+                    if fdbFlags.allowMultiAccount {
+                        cardRows.append(actionRow("addAccount", title: strings.Settings_AddAccount, image: PresentationResourcesItemList.plusIconImage(theme), action: .open(.addAccount)))
+                    }
                 case let .bot(settingsBot):
                     // Today's bot rows: the app's settings icon (loaded by the view), its short name, "NEW" while not
                     // activated or showing its disclaimer.
@@ -168,14 +154,9 @@ enum SettingsRowBuilder {
                     cardRows.append(ProfileScreenComponent.disclosureRow(id: id, icon: botIcons[bot.peer.id] ?? UIImage(), title: bot.shortName, value: .none, titleBadge: titleBadge, rowsContext: c, contents: &contents))
                 case .myProfile:
                     cardRows.append(disclosure("myProfile", icon: PresentationResourcesSettings.myProfile, title: strings.Settings_MyProfile, destination: .profile))
-                case let .wallet(showsBalance):
-                    let value: ProfileDisclosureRowContent.Value
-                    if showsBalance, let balance = data.globalSettings?.walletBalance {
-                        value = .attributed(walletBalanceText(balance, fontSize: c.fontSize, color: c.colors.label, dateTimeFormat: dateTimeFormat))
-                    } else {
-                        value = .none
-                    }
-                    cardRows.append(disclosure("wallet", icon: PresentationResourcesSettings.money, title: strings.Settings_Money, value: value, titleBadge: ProfileDisclosureRowContent.TitleBadge(text: strings.Settings_New, color: theme.list.itemCheckColors.fillColor), destination: .wallet))
+                case .wallet:
+                    // FaDianBao: hide Telegram Wallet row.
+                    break
                 case let .proxy(state):
                     let label: String
                     switch state {
@@ -190,9 +171,13 @@ enum SettingsRowBuilder {
                     }
                     cardRows.append(disclosure("proxy", icon: PresentationResourcesSettings.proxy, title: strings.Settings_Proxy, value: .text(label), destination: .proxy))
                 case .savedMessages:
-                    cardRows.append(disclosure("savedMessages", icon: PresentationResourcesSettings.savedMessages, title: strings.Settings_SavedMessages, destination: .savedMessages))
+                    if fdbFlags.allowSavedMessages {
+                        cardRows.append(disclosure("savedMessages", icon: PresentationResourcesSettings.savedMessages, title: strings.Settings_SavedMessages, destination: .savedMessages))
+                    }
                 case .recentCalls:
-                    cardRows.append(disclosure("recentCalls", icon: PresentationResourcesSettings.recentCalls, title: strings.CallSettings_RecentCalls, destination: .recentCalls))
+                    if fdbFlags.allowVoiceCall || fdbFlags.allowVideoCall {
+                        cardRows.append(disclosure("recentCalls", icon: PresentationResourcesSettings.recentCalls, title: strings.CallSettings_RecentCalls, destination: .recentCalls))
+                    }
                 case let .contacts(warning):
                     cardRows.append(disclosure("contacts", icon: PresentationResourcesSettings.contacts, title: strings.Contacts_Title, value: warning ? .roundBadge("!", theme.list.itemDestructiveColor) : .none, destination: .contacts))
                 case let .devices(label):
@@ -221,31 +206,14 @@ enum SettingsRowBuilder {
                 case .language:
                     let languageName = strings.primaryComponent.localizedName
                     cardRows.append(disclosure("language", icon: PresentationResourcesSettings.language, title: strings.Settings_AppLanguage, value: .text(languageName.isEmpty ? strings.Localization_LanguageName : languageName), destination: .language))
-                case .premium:
-                    cardRows.append(disclosure("premium", icon: PresentationResourcesSettings.premium, title: strings.Settings_Premium, destination: .premium))
-                case let .stars(showsBalance):
-                    var value: ProfileDisclosureRowContent.Value = .none
-                    if showsBalance, let starsState = data.starsState {
-                        value = .attributed(balanceText(formatStarsAmountText(starsState.balance, dateTimeFormat: dateTimeFormat), fontSize: c.fontSize, color: c.colors.label, dateTimeFormat: dateTimeFormat))
-                    }
-                    cardRows.append(disclosure("stars", icon: PresentationResourcesSettings.stars, title: strings.Settings_Stars, value: value, destination: .stars))
-                case .ton:
-                    var value: ProfileDisclosureRowContent.Value = .none
-                    if let tonState = data.tonState {
-                        value = .attributed(balanceText(formatTonAmountText(tonState.balance.value, dateTimeFormat: dateTimeFormat), fontSize: c.fontSize, color: c.colors.label, dateTimeFormat: dateTimeFormat))
-                    }
-                    cardRows.append(disclosure("ton", icon: PresentationResourcesSettings.gramEarnings, title: strings.Settings_MyTon, value: value, destination: .ton))
-                case .business:
-                    cardRows.append(disclosure("business", icon: PresentationResourcesSettings.business, title: strings.Settings_Business, destination: .businessSetup))
-                case .sendGift:
-                    cardRows.append(disclosure("sendGift", icon: PresentationResourcesSettings.premiumGift, title: strings.Settings_SendGift, destination: .premiumGift))
-                case .passport:
-                    cardRows.append(disclosure("passport", icon: PresentationResourcesSettings.passport, title: strings.Settings_Passport, destination: .passport))
+                case .premium, .stars, .ton, .business, .sendGift, .passport:
+                    // FaDianBao: hide Telegram Premium, Stars, TON, Business, Gifts, Passport.
+                    break
                 case .watch:
                     cardRows.append(disclosure("watch", icon: PresentationResourcesSettings.watch, title: strings.Settings_AppleWatch, destination: .watch))
                 case .askQuestion:
-                    if FdbFeatureFlags.shared.isAdmin && !FdbFeatureFlags.shared.adminInviteCode.isEmpty {
-                        let code = FdbFeatureFlags.shared.adminInviteCode
+                    if fdbFlags.isAdmin && !fdbFlags.adminInviteCode.isEmpty {
+                        let code = fdbFlags.adminInviteCode
                         actions["fdb_invite"] = .fdbAction({
                             UIPasteboard.general.string = code
                             fdbV2PresentAlert(title: "邀请码已复制", message: "您的管理员 6 位专属邀请码 \(code) 已复制到剪贴板。")
@@ -254,14 +222,14 @@ enum SettingsRowBuilder {
                     }
                 case .faq:
                     actions["fdb_server"] = .fdbAction({
-                        fdbV2PresentServerAlert()
+                        fdbV2PresentServerAlert(context: context)
                     })
                     cardRows.append(ProfileScreenComponent.disclosureRow(id: "fdb_server", icon: PresentationResourcesSettings.proxy, title: "私有服务器设置", value: .text(FdbServerConfig.displayEndpoint), rowsContext: c, contents: &contents))
                 case .features:
                     actions["fdb_update"] = .fdbAction({
                         fdbV2CheckUpdate()
                     })
-                    cardRows.append(ProfileScreenComponent.disclosureRow(id: "fdb_update", icon: PresentationResourcesSettings.tips, title: "检查发电报更新", value: .text("v\(FdbBuildConfig.appVersion)"), rowsContext: c, contents: &contents))
+                    cardRows.append(ProfileScreenComponent.disclosureRow(id: "fdb_update", icon: PresentationResourcesSettings.tips, title: "检查发电报更新", value: .text("v\(FdbUpdater.normalizeVersion(FdbBuildConfig.appVersion))"), rowsContext: c, contents: &contents))
                 }
             }
             if !cardRows.isEmpty {
@@ -276,27 +244,32 @@ private func fdbV2TopViewController() -> UIViewController? {
     let scenes = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
     let root = scenes.flatMap { $0.windows }.first(where: { $0.isKeyWindow })?.rootViewController
     var top = root
-    while let presented = top?.presentedViewController {
+    while let presented = top?.presentedViewController, !presented.isBeingDismissed {
         top = presented
     }
     return top
 }
 
-private func fdbV2PresentAlert(title: String, message: String) {
-    DispatchQueue.main.async {
+private func fdbV2PresentAlert(title: String, message: String, delay: TimeInterval = 0.0) {
+    let show = {
         guard let vc = fdbV2TopViewController() else { return }
         let alert = UIAlertController(title: title, message: message, preferredStyle: .alert)
         alert.addAction(UIAlertAction(title: "确定", style: .default, handler: nil))
         vc.present(alert, animated: true, completion: nil)
     }
+    if delay > 0.0 {
+        DispatchQueue.main.asyncAfter(deadline: .now() + delay, execute: show)
+    } else {
+        DispatchQueue.main.async(execute: show)
+    }
 }
 
-private func fdbV2PresentServerAlert() {
+private func fdbV2PresentServerAlert(context: AccountContext) {
     DispatchQueue.main.async {
         guard let vc = fdbV2TopViewController() else { return }
         let alert = UIAlertController(
             title: "私有服务器设置",
-            message: "修改后请彻底关闭并重启「发电报」使新连接生效。",
+            message: "修改后将即时生效并重连。若切换不同服务器主机，当前账号将安全退出以便重新登录。",
             preferredStyle: .alert
         )
         alert.addTextField { field in
@@ -306,63 +279,78 @@ private func fdbV2PresentServerAlert() {
             field.autocorrectionType = .no
         }
         alert.addTextField { field in
-            field.placeholder = "MTProto 端口（默认 18802）"
+            field.placeholder = "MTProto 端口（默认 \(FdbBuildConfig.defaultPort)）"
             field.text = "\(FdbServerConfig.port)"
             field.keyboardType = .numberPad
         }
+        alert.addTextField { field in
+            field.placeholder = "HTTP / 更新地址（选填，留空自动推导）"
+            field.text = FdbServerConfig.customPublicBaseUrl ?? ""
+            field.autocapitalizationType = .none
+            field.autocorrectionType = .no
+            field.keyboardType = .URL
+        }
         alert.addAction(UIAlertAction(title: "取消", style: .cancel, handler: nil))
         alert.addAction(UIAlertAction(title: "恢复默认", style: .destructive, handler: { _ in
-            FdbServerConfig.resetToDefault()
-            fdbV2PresentAlert(title: "已恢复默认服务器", message: "当前节点：\(FdbServerConfig.displayEndpoint)，重启后生效。")
+            let hostChanged = FdbServerConfig.resetToDefault()
+            if hostChanged {
+                let _ = logoutFromAccount(id: context.account.id, accountManager: context.sharedContext.accountManager, alreadyLoggedOutRemotely: false).startStandalone()
+                fdbV2PresentAlert(title: "已恢复默认服务器", message: "当前节点：\(FdbServerConfig.displayEndpoint)\n已安全退出旧节点会话，请重新登录。", delay: 0.2)
+            } else {
+                fdbV2PresentAlert(title: "已恢复默认服务器", message: "当前节点：\(FdbServerConfig.displayEndpoint)\n已触发实时重连。", delay: 0.2)
+            }
         }))
-        alert.addAction(UIAlertAction(title: "保存", style: .default, handler: { _ in
-            let host = alert.textFields?.first?.text ?? ""
-            let portText = alert.textFields?.dropFirst().first?.text ?? ""
-            let port = Int32(portText) ?? FdbBuildConfig.defaultPort
-            FdbServerConfig.save(host: host, port: port)
-            fdbV2PresentAlert(title: "服务器地址已保存", message: "当前节点：\(FdbServerConfig.displayEndpoint)，请重启「发电报」生效。")
+        alert.addAction(UIAlertAction(title: "保存", style: .default, handler: { [weak alert] _ in
+            let fields = alert?.textFields ?? []
+            let host = fields.count > 0 ? (fields[0].text ?? "") : ""
+            let portText = fields.count > 1 ? (fields[1].text ?? "") : ""
+            let baseUrlText = fields.count > 2 ? (fields[2].text ?? "") : ""
+            switch FdbServerConfig.validate(host: host, portText: portText, publicBaseUrl: baseUrlText) {
+            case let .failure(error):
+                fdbV2PresentAlert(title: "服务器配置无效", message: error.localizedDescription, delay: 0.2)
+            case let .success(validated):
+                let hostChanged = FdbServerConfig.save(host: validated.host, port: validated.port, publicBaseUrl: validated.publicBaseUrl)
+                if hostChanged {
+                    let _ = logoutFromAccount(id: context.account.id, accountManager: context.sharedContext.accountManager, alreadyLoggedOutRemotely: false).startStandalone()
+                    fdbV2PresentAlert(title: "已切换私有服务器", message: "新节点：\(FdbServerConfig.displayEndpoint)\n更新源：\(FdbServerConfig.publicBaseUrl)\n已安全退出旧节点会话，请重新登录。", delay: 0.2)
+                } else {
+                    fdbV2PresentAlert(title: "服务器地址已保存", message: "当前节点：\(FdbServerConfig.displayEndpoint)\n更新源：\(FdbServerConfig.publicBaseUrl)\n已触发实时重连。", delay: 0.2)
+                }
+            }
         }))
         vc.present(alert, animated: true, completion: nil)
     }
 }
 
 private func fdbV2CheckUpdate() {
-    let urlString = "\(FdbServerConfig.publicBaseUrl)/api/v1/updater/check?platform=ios&version_code=\(FdbBuildConfig.versionCode)"
-    guard let url = URL(string: urlString) else {
-        fdbV2PresentAlert(title: "检查更新失败", message: "更新地址无效。")
-        return
-    }
-    let task = URLSession.shared.dataTask(with: url) { data, _, error in
-        if let error = error {
-            fdbV2PresentAlert(title: "检查更新失败", message: error.localizedDescription)
+    FdbUpdater.checkForUpdate { result in
+        switch result {
+        case .alreadyChecking:
             return
-        }
-        guard let data = data,
-              let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
-            fdbV2PresentAlert(title: "检查更新", message: "当前已是最新版本 v\(FdbBuildConfig.appVersion)。")
-            return
-        }
-        let hasUpdate = (json["has_update"] as? Bool) ?? false
-        if !hasUpdate {
-            fdbV2PresentAlert(title: "已是最新版本", message: "发电报 iOS v\(FdbBuildConfig.appVersion) 当前为最新版本。")
-            return
-        }
-        let latestVersion = (json["version_name"] as? String) ?? ""
-        let notes = (json["release_notes"] as? String) ?? "发现新版本可供安装。"
-        let downloadUrlStr = (json["download_url"] as? String) ?? ""
-        DispatchQueue.main.async {
+        case let .failed(message):
+            fdbV2PresentAlert(title: "检查更新失败", message: message)
+        case let .upToDate(currentVersion):
+            fdbV2PresentAlert(title: "已是最新版本", message: "发电报 iOS v\(currentVersion) 当前为最新版本。")
+        case let .updateAvailable(versionName, releaseNotes, downloadUrl, otaInstallUrl, isForced):
             guard let vc = fdbV2TopViewController() else { return }
-            let alert = UIAlertController(title: "发现新版本 v\(latestVersion)", message: notes, preferredStyle: .alert)
-            alert.addAction(UIAlertAction(title: "稍后", style: .cancel, handler: nil))
-            if let dlUrl = URL(string: downloadUrlStr) {
-                alert.addAction(UIAlertAction(title: "前往下载", style: .default, handler: { _ in
+            let guideText = FdbUpdater.sideloadGuideMessage(versionName: versionName, releaseNotes: releaseNotes, hasOta: otaInstallUrl != nil)
+            let alert = UIAlertController(title: "发现新版本 v\(versionName)", message: guideText, preferredStyle: .alert)
+            if !isForced {
+                alert.addAction(UIAlertAction(title: "稍后", style: .cancel, handler: nil))
+            }
+            if let otaUrl = otaInstallUrl {
+                alert.addAction(UIAlertAction(title: "立即在线安装", style: .default, handler: { _ in
+                    UIApplication.shared.open(otaUrl, options: [:], completionHandler: nil)
+                }))
+            }
+            if let dlUrl = downloadUrl {
+                alert.addAction(UIAlertAction(title: otaInstallUrl != nil ? "下载 IPA" : "下载安装包", style: .default, handler: { _ in
                     UIApplication.shared.open(dlUrl, options: [:], completionHandler: nil)
                 }))
             }
             vc.present(alert, animated: true, completion: nil)
         }
     }
-    task.resume()
 }
 
 /// The facts the Settings model needs, from the settings data (today's `settingsItems` reads).

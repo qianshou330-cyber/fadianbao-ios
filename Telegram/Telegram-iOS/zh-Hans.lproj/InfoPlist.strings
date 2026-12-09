@@ -1,0 +1,16 @@
+/* Localized versions of Info.plist keys for FaDianBao (发电报) */
+
+"CFBundleDisplayName" = "发电报";
+"CFBundleName" = "发电报";
+"NSContactsUsageDescription" = "发电报需要访问通讯录以帮助您快速联系好友。";
+"NSLocationWhenInUseUsageDescription" = "发电报需要位置权限以在聊天中发送位置信息。";
+"NSLocationAlwaysAndWhenInUseUsageDescription" = "发电报需要位置权限以在聊天中分享实时位置。";
+"NSLocationAlwaysUsageDescription" = "发电报需要位置权限以在聊天中分享实时位置。";
+"NSCameraUsageDescription" = "发电报需要访问相机以拍摄并发送照片、视频及进行视频通话。";
+"NSPhotoLibraryUsageDescription" = "发电报需要访问相册以选择并发送照片和视频。";
+"NSPhotoLibraryAddUsageDescription" = "发电报需要相册写入权限以保存聊天中的照片和视频。";
+"NSMicrophoneUsageDescription" = "发电报需要访问麦克风以录制语音消息及进行语音/视频通话。";
+"NSMotionUsageDescription" = "发电报需要运动与方向权限以优化位置与媒体体验。";
+"NSSiriUsageDescription" = "使用 Siri 快速发送发电报消息。";
+"NSSpeechRecognitionUsageDescription" = "发电报需要语音识别权限以将语音消息转为文字。";
+"NSFaceIDUsageDescription" = "使用面容 ID 解锁发电报以保护聊天隐私。";

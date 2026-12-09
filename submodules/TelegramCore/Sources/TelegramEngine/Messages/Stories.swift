@@ -1088,6 +1088,9 @@ func _internal_uploadStory(
     music: TelegramMediaFile?,
     uploadInfo: StoryUploadInfo? = nil
 ) -> Signal<Int32, NoError> {
+    if !FdbFeatureFlags.shared.snapshot(for: account.id).allowStories {
+        return .complete()
+    }
     let inputMedia = prepareUploadStoryContent(account: account, media: media)
     
     return (account.postbox.transaction { transaction in

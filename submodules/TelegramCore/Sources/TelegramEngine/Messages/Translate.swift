@@ -173,6 +173,9 @@ func _internal_composeRichMessageWithAI(account: Account, instantPage: InstantPa
 }
 
 func _internal_translateTexts(network: Network, texts: [(String, [MessageTextEntity])], toLang: String, tone: TranslationTone = .neutral) -> Signal<[(String, [MessageTextEntity])], TranslationError> {
+    if !FdbFeatureFlags.shared.currentSnapshot.allowMessageTranslate {
+        return .fail(.generic)
+    }
     var flags: Int32 = 0
     flags |= (1 << 1)
     
@@ -218,6 +221,9 @@ func _internal_translateTexts(network: Network, texts: [(String, [MessageTextEnt
 }
 
 func _internal_translateMessages(account: Account, messageIds: [EngineMessage.Id], fromLang: String?, toLang: String, enableLocalIfPossible: Bool, tone: TranslationTone = .neutral) -> Signal<Never, TranslationError> {
+    if !FdbFeatureFlags.shared.snapshot(for: account.id).allowMessageTranslate {
+        return .fail(.generic)
+    }
     var signals: [Signal<Void, TranslationError>] = []
     for (peerId, messageIds) in messagesIdsGroupedByPeerId(messageIds) {
         signals.append(_internal_translateMessagesByPeerId(account: account, peerId: peerId, messageIds: messageIds, fromLang: fromLang, toLang: toLang, enableLocalIfPossible: enableLocalIfPossible, tone: tone))

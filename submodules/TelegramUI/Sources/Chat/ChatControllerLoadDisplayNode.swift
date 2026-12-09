@@ -2649,6 +2649,15 @@ extension ChatControllerImpl {
             guard let strongSelf = self else {
                 return
             }
+            let fdbFlags = FdbFeatureFlags.shared.snapshot(for: strongSelf.context.account.id)
+            if !isVideo && !fdbFlags.allowSendVoice {
+                strongSelf.controllerInteraction?.displayUndo(.banned(text: "管理员已关闭发送语音消息功能。"))
+                return
+            }
+            if isVideo && !fdbFlags.allowSendVideo {
+                strongSelf.controllerInteraction?.displayUndo(.banned(text: "管理员已关闭发送视频功能。"))
+                return
+            }
             
             strongSelf.dismissAllTooltips()
             

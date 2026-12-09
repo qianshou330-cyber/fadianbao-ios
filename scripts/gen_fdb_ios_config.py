@@ -9,12 +9,16 @@ Outputs:
   2. submodules/TelegramCore/Sources/FdbBuildConfig.swift
 """
 
+import argparse
+import json
 import os
 import sys
 
 DEFAULT_HOST = "127.0.0.1"
 DEFAULT_PORT = "18802"
 DEFAULT_BASE_URL = "http://127.0.0.1:18801"
+DEFAULT_APP_VERSION = "4.0.2"
+DEFAULT_VERSION_CODE = "4000002"
 # Safe RFC-example-style placeholder PKCS#1 RSA-2048 key (never used in production;
 # CI overwrites via FDB_RSA_PUBKEY_PEM secret).
 DEFAULT_RSA_PEM = (
@@ -52,7 +56,24 @@ def swift_escape(s: str) -> str:
     return s.replace("\\", "\\\\").replace('"', '\\"')
 
 
+def load_versions_json_app_version(repo_root: str) -> str:
+    versions_path = os.path.join(repo_root, "versions.json")
+    try:
+        with open(versions_path, "r", encoding="utf-8") as f:
+            val = str(json.load(f).get("app", "")).strip()
+            if val:
+                return val
+    except Exception:
+        pass
+    return DEFAULT_APP_VERSION
+
+
 def main() -> int:
+    parser = argparse.ArgumentParser(description="Generate FaDianBao iOS build configuration")
+    parser.add_argument("--version", default="", help="Override app version (e.g. 4.0.2)")
+    parser.add_argument("--version-code", default="", help="Override numeric version code (e.g. 4000002)")
+    args = parser.parse_args()
+
     repo_root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
     host = os.environ.get("FDB_MTPROTO_HOST", "").strip() or DEFAULT_HOST
@@ -67,6 +88,24 @@ def main() -> int:
 
     base_url = (os.environ.get("FDB_PUBLIC_BASE_URL", "").strip() or DEFAULT_BASE_URL).rstrip("/")
     rsa_pem = normalize_pem(os.environ.get("FDB_RSA_PUBKEY_PEM", "") or DEFAULT_RSA_PEM)
+
+    app_version = (
+        args.version.strip()
+        or os.environ.get("FDB_APP_VERSION", "").strip()
+        or load_versions_json_app_version(repo_root)
+    ).lstrip("vV")
+    version_code_str = (
+        args.version_code.strip()
+        or os.environ.get("FDB_VERSION_CODE", "").strip()
+        or DEFAULT_VERSION_CODE
+    )
+    try:
+        version_code = int(version_code_str)
+        if version_code <= 0:
+            raise ValueError("version_code must be positive")
+    except ValueError:
+        print(f"ERROR: invalid FDB_VERSION_CODE={version_code_str!r}", file=sys.stderr)
+        return 1
 
     if "BEGIN RSA PUBLIC KEY" not in rsa_pem:
         print("ERROR: FDB_RSA_PUBKEY_PEM must be a PKCS#1 'BEGIN RSA PUBLIC KEY' PEM", file=sys.stderr)
@@ -91,17 +130,21 @@ def main() -> int:
         f'    public static let defaultHost: String = "{swift_escape(host)}"\n'
         f"    public static let defaultPort: Int32 = {port}\n"
         f'    public static let publicBaseUrl: String = "{swift_escape(base_url)}"\n'
-        '    public static let appVersion: String = "4.0.1"\n'
-        "    public static let versionCode: Int32 = 4000001\n"
+        f'    public static let appVersion: String = "{swift_escape(app_version)}"\n'
+        f"    public static let versionCode: Int32 = {version_code}\n"
         "}\n"
     )
     with open(swift_path, "w", encoding="utf-8") as f:
         f.write(swift_content)
 
     is_placeholder = (host == DEFAULT_HOST)
-    print(f"[gen_fdb_ios_config] Generated headers (placeholder={is_placeholder}, port={port}, pem_len={len(rsa_pem)})")
+    print(
+        f"[gen_fdb_ios_config] Generated headers (placeholder={is_placeholder}, port={port}, "
+        f"version={app_version}, versionCode={version_code}, pem_len={len(rsa_pem)})"
+    )
     return 0
 
 
 if __name__ == "__main__":
     sys.exit(main())
+

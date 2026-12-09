@@ -1568,7 +1568,7 @@ public func parseProxyUrl(sharedContext: SharedAccountContext, url: String) -> (
             }
         }
     }
-    if let parsedUrl = URL(string: url), parsedUrl.scheme == "tg", let host = parsedUrl.host, let query = parsedUrl.query {
+    if let parsedUrl = URL(string: url), let scheme = parsedUrl.scheme?.lowercased(), (scheme == "fdb" || scheme == "tg"), let host = parsedUrl.host, let query = parsedUrl.query {
         if let internalUrl = parseInternalUrl(sharedContext: sharedContext, context: nil, query: host + "?" + query), case let .proxy(host, port, username, password, secret) = internalUrl {
             return (host, port, username, password, secret)
         }
@@ -1589,7 +1589,7 @@ public func parseStickerPackUrl(sharedContext: SharedAccountContext, url: String
             }
         }
     }
-    if let parsedUrl = URL(string: url), parsedUrl.scheme == "tg", let host = parsedUrl.host, let query = parsedUrl.query {
+    if let parsedUrl = URL(string: url), let scheme = parsedUrl.scheme?.lowercased(), (scheme == "fdb" || scheme == "tg"), let host = parsedUrl.host, let query = parsedUrl.query {
         if let internalUrl = parseInternalUrl(sharedContext: sharedContext, context: nil, query: host + "?" + query), case let .stickerPack(name, _) = internalUrl {
             return name
         }
@@ -1610,7 +1610,7 @@ public func parseWallpaperUrl(sharedContext: SharedAccountContext, url: String) 
             }
         }
     }
-    if let parsedUrl = URL(string: url), parsedUrl.scheme == "tg", let host = parsedUrl.host, let query = parsedUrl.query {
+    if let parsedUrl = URL(string: url), let scheme = parsedUrl.scheme?.lowercased(), (scheme == "fdb" || scheme == "tg"), let host = parsedUrl.host, let query = parsedUrl.query {
         if let internalUrl = parseInternalUrl(sharedContext: sharedContext, context: nil, query: host + "?" + query), case let .wallpaper(wallpaper) = internalUrl {
             return wallpaper
         }
@@ -1631,7 +1631,7 @@ public func parseAdUrl(sharedContext: SharedAccountContext, context: AccountCont
             }
         }
     }
-    if let parsedUrl = URL(string: url), parsedUrl.scheme == "tg", let host = parsedUrl.host, let query = parsedUrl.query {
+    if let parsedUrl = URL(string: url), let scheme = parsedUrl.scheme?.lowercased(), (scheme == "fdb" || scheme == "tg"), let host = parsedUrl.host, let query = parsedUrl.query {
         if let internalUrl = parseInternalUrl(sharedContext: sharedContext, context: context, query: host + "?" + query), case .peer = internalUrl {
             return internalUrl
         }
@@ -1646,6 +1646,12 @@ public func parseFullInternalUrl(sharedContext: SharedAccountContext, context: A
 
 // Like parseInternalUrl(context:query:), callable from tests without a shared context.
 func parseFullInternalUrl(context: AccountContext?, url: String) -> ParsedInternalUrl? {
+    if let parsedUrl = URL(string: url), parsedUrl.scheme?.lowercased() == "fdb", let host = parsedUrl.host {
+        let queryPart = parsedUrl.query.map { "?\($0)" } ?? ""
+        if let internalUrl = parseInternalUrl(context: context, query: host + parsedUrl.path + queryPart) {
+            return internalUrl
+        }
+    }
     let schemes = ["http://", "https://", ""]
     for basePath in baseTelegramMePaths {
         for scheme in schemes {

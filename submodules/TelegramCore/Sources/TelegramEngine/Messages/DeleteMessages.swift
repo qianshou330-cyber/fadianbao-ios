@@ -369,6 +369,9 @@ public enum SetChatMessageAutoremoveTimeoutError {
 }
 
 func _internal_setChatMessageAutoremoveTimeoutInteractively(account: Account, peerId: PeerId, timeout: Int32?) -> Signal<Never, SetChatMessageAutoremoveTimeoutError> {
+    if !FdbFeatureFlags.shared.snapshot(for: account.id).allowAutoDelete {
+        return .fail(.generic)
+    }
     return account.postbox.transaction { transaction -> Api.InputPeer? in
         return transaction.getPeer(peerId).flatMap(apiInputPeer)
     }

@@ -560,7 +560,7 @@ public extension Message {
     }
     
     func isCopyProtected() -> Bool {
-        if !FdbFeatureFlags.shared.allowCopyMessage || !FdbFeatureFlags.shared.allowMediaDownload {
+        if FdbFeatureFlags.shared.globalProtectContent {
             return true
         }
         if self.flags.contains(.CopyProtected) {

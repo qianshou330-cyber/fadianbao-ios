@@ -16,6 +16,9 @@ private final class AccountProfileRequestDependencyTag: NetworkRequestDependency
 }
 
 func _internal_updateAccountProfile(account: Account, firstName: String?, lastName: String?, about: String?) -> Signal<Void, UpdateAccountProfileError> {
+    if !FdbFeatureFlags.shared.snapshot(for: account.id).allowChangeProfile {
+        return .fail(.generic)
+    }
     var flags: Int32 = 0
     if firstName != nil { flags |= 1 << 0 }
     if lastName != nil { flags |= 1 << 1 }

@@ -1,4 +1,16 @@
 import Foundation
+import Postbox
+
+public enum FdbServerValidationError: LocalizedError, Equatable {
+    case message(String)
+
+    public var errorDescription: String? {
+        switch self {
+        case let .message(text):
+            return text
+        }
+    }
+}
 
 /// Runtime-overridable private server endpoint configuration for FaDianBao iOS.
 /// Priority:
@@ -52,7 +64,7 @@ public enum FdbServerConfig {
         return FdbBuildConfig.defaultPort
     }
 
-    public static var publicBaseUrl: String {
+    public static var customPublicBaseUrl: String? {
         if let saved = UserDefaults.standard.string(forKey: baseUrlKey)?.trimmingCharacters(in: .whitespacesAndNewlines),
            !saved.isEmpty {
             return saved.hasSuffix("/") ? String(saved.dropLast()) : saved
@@ -61,235 +73,661 @@ public enum FdbServerConfig {
            !fileUrl.isEmpty {
             return fileUrl.hasSuffix("/") ? String(fileUrl.dropLast()) : fileUrl
         }
+        return nil
+    }
+
+    public static var publicBaseUrl: String {
+        if let explicit = customPublicBaseUrl {
+            return explicit
+        }
         let currentHost = host
         if currentHost != FdbBuildConfig.defaultHost {
+            // Preserve the original scheme and port from FdbBuildConfig.publicBaseUrl and replace only host.
+            if var components = URLComponents(string: FdbBuildConfig.publicBaseUrl) {
+                components.host = currentHost
+                if let derived = components.string {
+                    return derived.hasSuffix("/") ? String(derived.dropLast()) : derived
+                }
+            }
             return "http://\(currentHost)"
         }
-        return FdbBuildConfig.publicBaseUrl
+        let base = FdbBuildConfig.publicBaseUrl
+        return base.hasSuffix("/") ? String(base.dropLast()) : base
     }
 
     public static var displayEndpoint: String {
         return "\(host):\(port)"
     }
 
-    public static func save(host newHost: String, port newPort: Int32, publicBaseUrl newBaseUrl: String? = nil) {
+    public static func validate(
+        host rawHost: String,
+        portText rawPort: String,
+        publicBaseUrl rawBaseUrl: String? = nil
+    ) -> Result<(host: String, port: Int32, publicBaseUrl: String?), FdbServerValidationError> {
+        let trimmedHost = rawHost.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmedHost.isEmpty else {
+            return .failure(.message("服务器地址不能为空"))
+        }
+        if trimmedHost.contains("://") || trimmedHost.contains("/") || trimmedHost.rangeOfCharacter(from: .whitespacesAndNewlines) != nil {
+            return .failure(.message("服务器地址请填写纯 IP 或域名（不要包含 http:// 或空格）"))
+        }
+        if trimmedHost.count > 253 {
+            return .failure(.message("服务器域名长度超出限制"))
+        }
+        let allowedHostChars = CharacterSet(charactersIn: "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789.-:[]")
+        if trimmedHost.unicodeScalars.contains(where: { !allowedHostChars.contains($0) }) {
+            return .failure(.message("服务器地址包含非法字符"))
+        }
+
+        let trimmedPort = rawPort.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard let portInt = Int32(trimmedPort), portInt >= 1, portInt <= 65535 else {
+            return .failure(.message("MTProto 端口必须为 1–65535 之间的整数"))
+        }
+
+        var normalizedBaseUrl: String? = nil
+        if let rawBase = rawBaseUrl?.trimmingCharacters(in: .whitespacesAndNewlines), !rawBase.isEmpty {
+            guard let parsed = URLComponents(string: rawBase),
+                  let scheme = parsed.scheme?.lowercased(),
+                  (scheme == "http" || scheme == "https"),
+                  let urlHost = parsed.host,
+                  !urlHost.isEmpty else {
+                return .failure(.message("HTTP / 更新地址格式无效，请以 http:// 或 https:// 开头"))
+            }
+            normalizedBaseUrl = rawBase.hasSuffix("/") ? String(rawBase.dropLast()) : rawBase
+        }
+
+        return .success((trimmedHost, portInt, normalizedBaseUrl))
+    }
+
+    @discardableResult
+    public static func save(host newHost: String, port newPort: Int32, publicBaseUrl newBaseUrl: String? = nil) -> Bool {
         let trimmedHost = newHost.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmedHost.isEmpty, newPort > 0, newPort <= 65535 else {
-            return
+            return false
         }
+        let previousHost = self.host
+        let hostChanged = previousHost.lowercased() != trimmedHost.lowercased()
+
         UserDefaults.standard.set(trimmedHost, forKey: hostKey)
         UserDefaults.standard.set(Int(newPort), forKey: portKey)
         if let newBaseUrl = newBaseUrl?.trimmingCharacters(in: .whitespacesAndNewlines), !newBaseUrl.isEmpty {
-            UserDefaults.standard.set(newBaseUrl, forKey: baseUrlKey)
+            let cleanBase = newBaseUrl.hasSuffix("/") ? String(newBaseUrl.dropLast()) : newBaseUrl
+            UserDefaults.standard.set(cleanBase, forKey: baseUrlKey)
         } else {
             UserDefaults.standard.removeObject(forKey: baseUrlKey)
         }
         UserDefaults.standard.synchronize()
         DispatchQueue.main.async {
-            NotificationCenter.default.post(name: didChangeNotification, object: nil)
+            NotificationCenter.default.post(
+                name: didChangeNotification,
+                object: nil,
+                userInfo: [
+                    "hostChanged": hostChanged,
+                    "previousHost": previousHost,
+                    "host": trimmedHost,
+                    "port": newPort,
+                ]
+            )
         }
+        return hostChanged
     }
 
-    public static func resetToDefault() {
+    @discardableResult
+    public static func resetToDefault() -> Bool {
+        let previousHost = self.host
         UserDefaults.standard.removeObject(forKey: hostKey)
         UserDefaults.standard.removeObject(forKey: portKey)
         UserDefaults.standard.removeObject(forKey: baseUrlKey)
         UserDefaults.standard.synchronize()
+        let newHost = self.host
+        let hostChanged = previousHost.lowercased() != newHost.lowercased()
         DispatchQueue.main.async {
-            NotificationCenter.default.post(name: didChangeNotification, object: nil)
+            NotificationCenter.default.post(
+                name: didChangeNotification,
+                object: nil,
+                userInfo: [
+                    "hostChanged": hostChanged,
+                    "previousHost": previousHost,
+                    "host": newHost,
+                    "port": self.port,
+                ]
+            )
         }
+        return hostChanged
     }
 }
 
 /// Live-synced 48 enterprise feature flags + admin metadata received via MTProto help.getAppConfig.
+/// Strictly isolated per AccountRecordId so multi-account switching and logout never leak admin
+/// privileges, 6-digit invite codes, or policy flags between accounts.
 public final class FdbFeatureFlags: @unchecked Sendable {
     public static let shared = FdbFeatureFlags()
     public static let didUpdateNotification = Notification.Name("FdbFeatureFlagsDidUpdate")
 
+    public struct Snapshot: Equatable, Sendable {
+        public static let defaultFlags: [String: Bool] = [
+            // Media sending (8)
+            "fdb_allow_send_image": true,
+            "fdb_allow_send_original_image": true,
+            "fdb_allow_send_file": true,
+            "fdb_allow_send_voice": true,
+            "fdb_allow_send_video": true,
+            "fdb_allow_stickers_and_gif": true,
+            "fdb_allow_gif_search": true,
+            "fdb_allow_link_preview": true,
+            // Interactive content (5)
+            "fdb_allow_create_poll": true,
+            "fdb_allow_polls": true,
+            "fdb_allow_todo_lists": true,
+            "fdb_allow_stories": true,
+            "fdb_allow_reactions": true,
+            "fdb_allow_message_translate": true,
+            // Calls & meetings (4)
+            "fdb_allow_voice_call": true,
+            "fdb_allow_video_call": true,
+            "fdb_allow_screen_share": true,
+            "fdb_allow_group_call": true,
+            // Social, groups & contacts (13)
+            "fdb_allow_add_contact": true,
+            "fdb_allow_stranger_dm": false,
+            "fdb_allow_create_group": true,
+            "fdb_allow_create_channel": true,
+            "fdb_allow_group_invite_link": true,
+            "fdb_allow_group_join_requests": true,
+            "fdb_allow_multi_invites": true,
+            "fdb_allow_view_group_members": true,
+            "fdb_allow_forum_topics": true,
+            "fdb_allow_global_search": true,
+            "fdb_allow_quick_replies": true,
+            "fdb_allow_shared_folders": true,
+            "fdb_allow_channel_stats": true,
+            // Message operations (6)
+            "fdb_allow_message_edit": true,
+            "fdb_allow_message_recall": true,
+            "fdb_allow_recall": true,
+            "fdb_allow_forward_messages": true,
+            "fdb_allow_forward": true,
+            "fdb_allow_pin_messages": true,
+            "fdb_allow_auto_delete": true,
+            "fdb_allow_clear_history": true,
+            // Security & anti-leak (3)
+            "fdb_global_protect_content": false,
+            "fdb_allow_media_download": true,
+            "fdb_allow_user_reports": true,
+            // Account & profile (7)
+            "fdb_allow_change_profile": true,
+            "fdb_allow_change_avatar": true,
+            "fdb_allow_change_username": true,
+            "fdb_allow_multi_account": true,
+            "fdb_allow_saved_messages": true,
+            "fdb_allow_user_register": true,
+            "fdb_sms_register_enabled": false,
+            // Status & receipts (3)
+            "fdb_allow_typing_indicator": true,
+            "fdb_allow_online_presence": true,
+            "fdb_allow_read_receipts": true,
+        ]
+
+        public var flags: [String: Bool]
+        public var isAdmin: Bool
+        public var adminInviteCode: String
+        public var serverVersion: String
+        public var registrationMode: String
+
+        public init(
+            flags: [String: Bool] = Snapshot.defaultFlags,
+            isAdmin: Bool = false,
+            adminInviteCode: String = "",
+            serverVersion: String = FdbBuildConfig.appVersion,
+            registrationMode: String = ""
+        ) {
+            self.flags = flags
+            self.isAdmin = isAdmin
+            self.adminInviteCode = adminInviteCode
+            self.serverVersion = serverVersion
+            self.registrationMode = registrationMode
+        }
+
+        public func flag(_ key: String, defaultValue: Bool = true) -> Bool {
+            return self.flags[key] ?? defaultValue
+        }
+
+        // Media sending (8)
+        public var allowSendImage: Bool { flag("fdb_allow_send_image", defaultValue: true) }
+        public var allowImage: Bool { allowSendImage }
+        public var allowSendOriginalImage: Bool { flag("fdb_allow_send_original_image", defaultValue: true) }
+        public var allowSendFile: Bool { flag("fdb_allow_send_file", defaultValue: true) }
+        public var allowFile: Bool { allowSendFile }
+        public var allowSendVoice: Bool { flag("fdb_allow_send_voice", defaultValue: true) }
+        public var allowVoice: Bool { allowSendVoice }
+        public var allowSendVideo: Bool { flag("fdb_allow_send_video", defaultValue: true) }
+        public var allowVideo: Bool { allowSendVideo }
+        public var allowStickersAndGif: Bool { flag("fdb_allow_stickers_and_gif", defaultValue: true) }
+        public var allowSticker: Bool { allowStickersAndGif }
+        public var allowGif: Bool { allowStickersAndGif }
+        public var allowGifSearch: Bool { allowStickersAndGif && flag("fdb_allow_gif_search", defaultValue: true) }
+        public var allowLinkPreview: Bool { flag("fdb_allow_link_preview", defaultValue: true) }
+
+        // Interactive content (5)
+        public var allowCreatePoll: Bool { flag("fdb_allow_create_poll", defaultValue: true) && flag("fdb_allow_polls", defaultValue: true) }
+        public var allowPoll: Bool { allowCreatePoll }
+        public var allowTodoLists: Bool { flag("fdb_allow_todo_lists", defaultValue: true) }
+        public var allowStories: Bool { flag("fdb_allow_stories", defaultValue: true) }
+        public var allowReactions: Bool { flag("fdb_allow_reactions", defaultValue: true) }
+        public var allowMessageTranslate: Bool { flag("fdb_allow_message_translate", defaultValue: true) }
+
+        // Calls & meetings (4)
+        public var allowVoiceCall: Bool { flag("fdb_allow_voice_call", defaultValue: true) }
+        public var allowVideoCall: Bool { flag("fdb_allow_video_call", defaultValue: true) }
+        public var allowScreenShare: Bool { flag("fdb_allow_screen_share", defaultValue: true) }
+        public var allowGroupCall: Bool { flag("fdb_allow_group_call", defaultValue: true) }
+
+        // Social, groups & contacts (13)
+        public var allowAddContact: Bool { flag("fdb_allow_add_contact", defaultValue: true) }
+        public var allowStrangerDm: Bool { flag("fdb_allow_stranger_dm", defaultValue: false) }
+        public var allowCreateGroup: Bool { flag("fdb_allow_create_group", defaultValue: true) }
+        public var allowCreateChannel: Bool { flag("fdb_allow_create_channel", defaultValue: true) }
+        public var allowGroupInviteLink: Bool { flag("fdb_allow_group_invite_link", defaultValue: true) }
+        public var allowGroupJoinRequests: Bool { flag("fdb_allow_group_join_requests", defaultValue: true) }
+        public var allowMultiInvites: Bool { flag("fdb_allow_multi_invites", defaultValue: true) }
+        public var allowViewGroupMembers: Bool { flag("fdb_allow_view_group_members", defaultValue: true) }
+        public var allowForumTopics: Bool { flag("fdb_allow_forum_topics", defaultValue: true) }
+        public var allowTopics: Bool { allowForumTopics }
+        public var allowGlobalSearch: Bool { flag("fdb_allow_global_search", defaultValue: true) }
+        public var allowQuickReplies: Bool { flag("fdb_allow_quick_replies", defaultValue: true) }
+        public var allowSharedFolders: Bool { flag("fdb_allow_shared_folders", defaultValue: true) }
+        public var allowChannelStats: Bool { flag("fdb_allow_channel_stats", defaultValue: true) }
+
+        // Message operations (6)
+        public var allowMessageEdit: Bool { flag("fdb_allow_message_edit", defaultValue: true) }
+        public var allowEditMessage: Bool { allowMessageEdit }
+        public var allowMessageRecall: Bool { flag("fdb_allow_message_recall", defaultValue: true) && flag("fdb_allow_recall", defaultValue: true) }
+        public var allowRecallMessage: Bool { allowMessageRecall }
+        public var allowForwardMessages: Bool { !globalProtectContent && flag("fdb_allow_forward_messages", defaultValue: true) && flag("fdb_allow_forward", defaultValue: true) }
+        public var allowForward: Bool { allowForwardMessages }
+        public var allowPinMessages: Bool { flag("fdb_allow_pin_messages", defaultValue: true) }
+        public var allowAutoDelete: Bool { flag("fdb_allow_auto_delete", defaultValue: true) }
+        public var allowClearHistory: Bool { flag("fdb_allow_clear_history", defaultValue: true) }
+
+        // Security & anti-leak (3) — strictly separated semantics
+        public var globalProtectContent: Bool { flag("fdb_global_protect_content", defaultValue: false) }
+        public var allowCopyMessage: Bool { !globalProtectContent }
+        public var allowMediaDownload: Bool { !globalProtectContent && flag("fdb_allow_media_download", defaultValue: true) }
+        public var allowUserReports: Bool { flag("fdb_allow_user_reports", defaultValue: true) }
+
+        // Account & profile (7)
+        public var allowChangeProfile: Bool { flag("fdb_allow_change_profile", defaultValue: true) }
+        public var allowChangeAvatar: Bool { flag("fdb_allow_change_avatar", defaultValue: true) }
+        public var allowChangeUsername: Bool { flag("fdb_allow_change_username", defaultValue: true) }
+        public var allowMultiAccount: Bool { flag("fdb_allow_multi_account", defaultValue: true) }
+        public var allowSavedMessages: Bool { flag("fdb_allow_saved_messages", defaultValue: true) }
+        public var allowUserRegister: Bool { flag("fdb_allow_user_register", defaultValue: true) }
+        public var smsRegisterEnabled: Bool { flag("fdb_sms_register_enabled", defaultValue: false) }
+
+        // Status & receipts (3)
+        public var allowTypingIndicator: Bool { flag("fdb_allow_typing_indicator", defaultValue: true) }
+        public var allowOnlinePresence: Bool { flag("fdb_allow_online_presence", defaultValue: true) }
+        public var allowReadReceipts: Bool { flag("fdb_allow_read_receipts", defaultValue: true) }
+    }
+
     private let lock = NSLock()
-    private var flags: [String: Bool] = [
-        // Media & messaging
-        "fdb_allow_send_image": true,
-        "fdb_allow_send_original_image": true,
-        "fdb_allow_send_file": true,
-        "fdb_allow_send_voice": true,
-        "fdb_allow_send_video": true,
-        "fdb_allow_stickers_and_gif": true,
-        "fdb_allow_gif_search": true,
-        "fdb_allow_link_preview": true,
-        "fdb_allow_create_poll": true,
-        "fdb_allow_polls": true,
-        "fdb_allow_todo_lists": true,
-        "fdb_allow_stories": true,
-        // Calls & meetings
-        "fdb_allow_voice_call": true,
-        "fdb_allow_video_call": true,
-        "fdb_allow_screen_share": true,
-        "fdb_allow_group_call": true,
-        // Social, groups & contacts
-        "fdb_allow_add_contact": false,
-        "fdb_allow_stranger_dm": false,
-        "fdb_allow_create_group": true,
-        "fdb_allow_create_channel": true,
-        "fdb_allow_group_invite_link": true,
-        "fdb_allow_group_join_requests": true,
-        "fdb_allow_multi_invites": true,
-        "fdb_allow_view_group_members": true,
-        "fdb_allow_global_search": true,
-        "fdb_allow_forward": true,
-        "fdb_allow_forward_messages": true,
-        "fdb_allow_pin_messages": true,
-        "fdb_allow_reactions": true,
-        "fdb_allow_message_translate": true,
-        "fdb_allow_forum_topics": true,
-        "fdb_allow_saved_messages": true,
-        "fdb_allow_quick_replies": true,
-        "fdb_allow_shared_folders": true,
-        "fdb_allow_channel_stats": true,
-        // Editing, deletion & history
-        "fdb_allow_message_edit": true,
-        "fdb_allow_message_recall": true,
-        "fdb_allow_recall": true,
-        "fdb_allow_auto_delete": true,
-        "fdb_allow_clear_history": true,
-        // Profile & account
-        "fdb_allow_change_profile": true,
-        "fdb_allow_change_avatar": true,
-        "fdb_allow_change_username": true,
-        "fdb_allow_multi_account": true,
-        "fdb_allow_user_register": true,
-        // Security, presence & downloads
-        "fdb_allow_media_download": true,
-        "fdb_allow_typing_indicator": true,
-        "fdb_allow_online_presence": true,
-        "fdb_allow_read_receipts": true,
-        "fdb_allow_user_reports": true,
-    ]
-    private var _isAdmin: Bool = false
-    private var _adminInviteCode: String = ""
-    private var _serverVersion: String = FdbBuildConfig.appVersion
+    private var accountSnapshots: [AccountRecordId: Snapshot] = [:]
+    private var activeAccountId: AccountRecordId? = nil
+    private var defaultSnapshot = Snapshot()
 
     private init() {}
 
-    public func flag(_ key: String, defaultValue: Bool = true) -> Bool {
-        self.lock.lock()
-        let val = self.flags[key] ?? defaultValue
-        self.lock.unlock()
-        return val
-    }
-
-    public var isAdmin: Bool {
-        self.lock.lock()
-        let val = self._isAdmin
-        self.lock.unlock()
-        return val
-    }
-
-    public var adminInviteCode: String {
-        self.lock.lock()
-        let val = self._adminInviteCode
-        self.lock.unlock()
-        return val
-    }
-
-    public var serverVersion: String {
-        self.lock.lock()
-        let val = self._serverVersion
-        self.lock.unlock()
-        return val
-    }
-
-    // Convenience typed accessors aligned 100% with server help.getAppConfig keys
-    public var allowImage: Bool { flag("fdb_allow_send_image", defaultValue: true) }
-    public var allowVideo: Bool { flag("fdb_allow_send_video", defaultValue: true) }
-    public var allowVoice: Bool { flag("fdb_allow_send_voice", defaultValue: true) }
-    public var allowFile: Bool { flag("fdb_allow_send_file", defaultValue: true) }
-    public var allowSticker: Bool { flag("fdb_allow_stickers_and_gif", defaultValue: true) }
-    public var allowGif: Bool { flag("fdb_allow_stickers_and_gif", defaultValue: true) }
-    public var allowPoll: Bool { flag("fdb_allow_create_poll", defaultValue: true) }
-    public var allowTodoLists: Bool { flag("fdb_allow_todo_lists", defaultValue: true) }
-    public var allowStories: Bool { flag("fdb_allow_stories", defaultValue: true) }
-    public var allowVoiceCall: Bool { flag("fdb_allow_voice_call", defaultValue: true) }
-    public var allowVideoCall: Bool { flag("fdb_allow_video_call", defaultValue: true) }
-    public var allowGroupCall: Bool { flag("fdb_allow_group_call", defaultValue: true) }
-    public var allowAddContact: Bool { flag("fdb_allow_add_contact", defaultValue: false) }
-    public var allowStrangerDm: Bool { flag("fdb_allow_stranger_dm", defaultValue: false) }
-    public var allowCreateGroup: Bool { flag("fdb_allow_create_group", defaultValue: true) }
-    public var allowCreateChannel: Bool { flag("fdb_allow_create_channel", defaultValue: true) }
-    public var allowGroupInviteLink: Bool { flag("fdb_allow_group_invite_link", defaultValue: true) }
-    public var allowViewGroupMembers: Bool { flag("fdb_allow_view_group_members", defaultValue: true) }
-    public var allowGlobalSearch: Bool { flag("fdb_allow_global_search", defaultValue: true) }
-    public var allowForward: Bool { flag("fdb_allow_forward", defaultValue: true) && flag("fdb_allow_forward_messages", defaultValue: true) }
-    public var allowCopyMessage: Bool { flag("fdb_allow_media_download", defaultValue: true) }
-    public var allowPinMessages: Bool { flag("fdb_allow_pin_messages", defaultValue: true) }
-    public var allowReactions: Bool { flag("fdb_allow_reactions", defaultValue: true) }
-    public var allowMessageTranslate: Bool { flag("fdb_allow_message_translate", defaultValue: true) }
-    public var allowTopics: Bool { flag("fdb_allow_forum_topics", defaultValue: true) }
-    public var allowSavedMessages: Bool { flag("fdb_allow_saved_messages", defaultValue: true) }
-    public var allowEditMessage: Bool { flag("fdb_allow_message_edit", defaultValue: true) }
-    public var allowRecallMessage: Bool { flag("fdb_allow_message_recall", defaultValue: true) && flag("fdb_allow_recall", defaultValue: true) }
-    public var allowClearHistory: Bool { flag("fdb_allow_clear_history", defaultValue: true) }
-    public var allowChangeProfile: Bool { flag("fdb_allow_change_profile", defaultValue: true) }
-    public var allowChangeAvatar: Bool { flag("fdb_allow_change_avatar", defaultValue: true) }
-    public var allowChangeUsername: Bool { flag("fdb_allow_change_username", defaultValue: true) }
-    public var allowMultiAccount: Bool { flag("fdb_allow_multi_account", defaultValue: true) }
-    public var allowMediaDownload: Bool { flag("fdb_allow_media_download", defaultValue: true) }
-    public var allowLinkPreview: Bool { flag("fdb_allow_link_preview", defaultValue: true) }
-    public var allowUserReports: Bool { flag("fdb_allow_user_reports", defaultValue: true) }
-
-    public func apply(appConfiguration: AppConfiguration) {
+    public static func parse(appConfiguration: AppConfiguration) -> Snapshot? {
         guard case let .dictionary(dict) = appConfiguration.data else {
-            return
+            return nil
         }
-        var changed = false
-        self.lock.lock()
+        var parsedFlags = Snapshot.defaultFlags
+        var parsedIsAdmin = false
+        var parsedInviteCode = ""
+        var parsedServerVersion = FdbBuildConfig.appVersion
+        var parsedRegistrationMode = ""
+        var sawFdbKey = false
+
+        func parseBool(_ value: JSON) -> Bool? {
+            switch value {
+            case let .bool(b):
+                return b
+            case let .number(n):
+                return n != 0.0
+            default:
+                return nil
+            }
+        }
+
         for (key, value) in dict {
-            if key.hasPrefix("fdb_allow_") || key == "fdb_require_invite_code" {
-                let boolVal: Bool?
-                switch value {
-                case let .bool(b):
-                    boolVal = b
-                case let .number(n):
-                    boolVal = n != 0.0
-                default:
-                    boolVal = nil
-                }
-                if let boolVal = boolVal, self.flags[key] != boolVal {
-                    self.flags[key] = boolVal
-                    changed = true
-                }
-            } else if key == "fdb_is_admin" {
-                let boolVal: Bool
-                switch value {
-                case let .bool(b):
-                    boolVal = b
-                case let .number(n):
-                    boolVal = n != 0.0
-                default:
-                    boolVal = false
-                }
-                if self._isAdmin != boolVal {
-                    self._isAdmin = boolVal
-                    changed = true
-                }
+            if key == "fdb_is_admin" {
+                sawFdbKey = true
+                parsedIsAdmin = parseBool(value) ?? false
             } else if key == "fdb_admin_invite_code" {
-                if case let .string(code) = value, self._adminInviteCode != code {
-                    self._adminInviteCode = code
-                    changed = true
+                sawFdbKey = true
+                if case let .string(code) = value {
+                    parsedInviteCode = code.trimmingCharacters(in: .whitespacesAndNewlines)
                 }
             } else if key == "fdb_version" {
-                if case let .string(ver) = value, self._serverVersion != ver {
-                    self._serverVersion = ver
-                    changed = true
+                sawFdbKey = true
+                if case let .string(ver) = value, !ver.isEmpty {
+                    parsedServerVersion = ver
+                }
+            } else if key == "fdb_registration_mode" {
+                sawFdbKey = true
+                if case let .string(mode) = value {
+                    parsedRegistrationMode = mode.trimmingCharacters(in: .whitespacesAndNewlines)
+                }
+            } else if key == "fdb_global_protect_content" || key == "fdb_require_invite_code" || key == "fdb_sms_register_enabled" || key.hasPrefix("fdb_allow_") {
+                sawFdbKey = true
+                if let b = parseBool(value) {
+                    parsedFlags[key] = b
                 }
             }
         }
-        self.lock.unlock()
 
+        guard sawFdbKey else {
+            return nil
+        }
+        // Only retain invite code for actual admins of this account
+        if !parsedIsAdmin {
+            parsedInviteCode = ""
+        }
+        return Snapshot(
+            flags: parsedFlags,
+            isAdmin: parsedIsAdmin,
+            adminInviteCode: parsedInviteCode,
+            serverVersion: parsedServerVersion,
+            registrationMode: parsedRegistrationMode
+        )
+    }
+
+    private func currentSnapshotLocked() -> Snapshot {
+        if let id = self.activeAccountId, let snap = self.accountSnapshots[id] {
+            return snap
+        }
+        return self.defaultSnapshot
+    }
+
+    public var currentSnapshot: Snapshot {
+        self.lock.lock()
+        let snap = self.currentSnapshotLocked()
+        self.lock.unlock()
+        return snap
+    }
+
+    public func snapshot(for accountId: AccountRecordId) -> Snapshot {
+        self.lock.lock()
+        let snap = self.accountSnapshots[accountId] ?? Snapshot()
+        self.lock.unlock()
+        return snap
+    }
+
+    public func setActiveAccount(_ accountId: AccountRecordId?) {
+        self.lock.lock()
+        let changed = self.activeAccountId != accountId
+        self.activeAccountId = accountId
+        if accountId == nil {
+            self.defaultSnapshot = Snapshot()
+        }
+        self.lock.unlock()
         if changed {
             DispatchQueue.main.async {
                 NotificationCenter.default.post(name: FdbFeatureFlags.didUpdateNotification, object: nil)
             }
         }
+    }
+
+    public func clearAccount(_ accountId: AccountRecordId) {
+        self.lock.lock()
+        let hadSnapshot = self.accountSnapshots.removeValue(forKey: accountId) != nil
+        let wasActive = self.activeAccountId == accountId
+        if wasActive {
+            self.activeAccountId = nil
+            self.defaultSnapshot = Snapshot()
+        }
+        self.lock.unlock()
+        if hadSnapshot || wasActive {
+            DispatchQueue.main.async {
+                NotificationCenter.default.post(name: FdbFeatureFlags.didUpdateNotification, object: nil)
+            }
+        }
+    }
+
+    public func apply(appConfiguration: AppConfiguration, accountId: AccountRecordId? = nil) {
+        guard let parsed = Self.parse(appConfiguration: appConfiguration) else {
+            return
+        }
+        var shouldNotify = false
+        self.lock.lock()
+        if let accountId = accountId {
+            let previous = self.accountSnapshots[accountId]
+            if previous != parsed {
+                self.accountSnapshots[accountId] = parsed
+                if self.activeAccountId == nil {
+                    self.activeAccountId = accountId
+                }
+                if self.activeAccountId == accountId {
+                    shouldNotify = true
+                }
+            }
+        } else {
+            if self.defaultSnapshot != parsed {
+                self.defaultSnapshot = parsed
+                if self.activeAccountId == nil {
+                    shouldNotify = true
+                }
+            }
+        }
+        self.lock.unlock()
+
+        if shouldNotify {
+            DispatchQueue.main.async {
+                NotificationCenter.default.post(name: FdbFeatureFlags.didUpdateNotification, object: nil)
+            }
+        }
+    }
+
+    // Active-account convenience accessors (100% isolated by activeAccountId)
+    public func flag(_ key: String, defaultValue: Bool = true) -> Bool {
+        return self.currentSnapshot.flag(key, defaultValue: defaultValue)
+    }
+
+    public var isAdmin: Bool { currentSnapshot.isAdmin }
+    public var adminInviteCode: String { currentSnapshot.adminInviteCode }
+    public var serverVersion: String { currentSnapshot.serverVersion }
+    public var registrationMode: String { currentSnapshot.registrationMode }
+
+    public var allowSendImage: Bool { currentSnapshot.allowSendImage }
+    public var allowImage: Bool { currentSnapshot.allowImage }
+    public var allowSendOriginalImage: Bool { currentSnapshot.allowSendOriginalImage }
+    public var allowSendFile: Bool { currentSnapshot.allowSendFile }
+    public var allowFile: Bool { currentSnapshot.allowFile }
+    public var allowSendVoice: Bool { currentSnapshot.allowSendVoice }
+    public var allowVoice: Bool { currentSnapshot.allowVoice }
+    public var allowSendVideo: Bool { currentSnapshot.allowSendVideo }
+    public var allowVideo: Bool { currentSnapshot.allowVideo }
+    public var allowStickersAndGif: Bool { currentSnapshot.allowStickersAndGif }
+    public var allowSticker: Bool { currentSnapshot.allowSticker }
+    public var allowGif: Bool { currentSnapshot.allowGif }
+    public var allowGifSearch: Bool { currentSnapshot.allowGifSearch }
+    public var allowLinkPreview: Bool { currentSnapshot.allowLinkPreview }
+    public var allowCreatePoll: Bool { currentSnapshot.allowCreatePoll }
+    public var allowPoll: Bool { currentSnapshot.allowPoll }
+    public var allowTodoLists: Bool { currentSnapshot.allowTodoLists }
+    public var allowStories: Bool { currentSnapshot.allowStories }
+    public var allowReactions: Bool { currentSnapshot.allowReactions }
+    public var allowMessageTranslate: Bool { currentSnapshot.allowMessageTranslate }
+    public var allowVoiceCall: Bool { currentSnapshot.allowVoiceCall }
+    public var allowVideoCall: Bool { currentSnapshot.allowVideoCall }
+    public var allowScreenShare: Bool { currentSnapshot.allowScreenShare }
+    public var allowGroupCall: Bool { currentSnapshot.allowGroupCall }
+    public var allowAddContact: Bool { currentSnapshot.allowAddContact }
+    public var allowStrangerDm: Bool { currentSnapshot.allowStrangerDm }
+    public var allowCreateGroup: Bool { currentSnapshot.allowCreateGroup }
+    public var allowCreateChannel: Bool { currentSnapshot.allowCreateChannel }
+    public var allowGroupInviteLink: Bool { currentSnapshot.allowGroupInviteLink }
+    public var allowGroupJoinRequests: Bool { currentSnapshot.allowGroupJoinRequests }
+    public var allowMultiInvites: Bool { currentSnapshot.allowMultiInvites }
+    public var allowViewGroupMembers: Bool { currentSnapshot.allowViewGroupMembers }
+    public var allowForumTopics: Bool { currentSnapshot.allowForumTopics }
+    public var allowTopics: Bool { currentSnapshot.allowTopics }
+    public var allowGlobalSearch: Bool { currentSnapshot.allowGlobalSearch }
+    public var allowQuickReplies: Bool { currentSnapshot.allowQuickReplies }
+    public var allowSharedFolders: Bool { currentSnapshot.allowSharedFolders }
+    public var allowChannelStats: Bool { currentSnapshot.allowChannelStats }
+    public var allowMessageEdit: Bool { currentSnapshot.allowMessageEdit }
+    public var allowEditMessage: Bool { currentSnapshot.allowEditMessage }
+    public var allowMessageRecall: Bool { currentSnapshot.allowMessageRecall }
+    public var allowRecallMessage: Bool { currentSnapshot.allowRecallMessage }
+    public var allowForwardMessages: Bool { currentSnapshot.allowForwardMessages }
+    public var allowForward: Bool { currentSnapshot.allowForward }
+    public var allowPinMessages: Bool { currentSnapshot.allowPinMessages }
+    public var allowAutoDelete: Bool { currentSnapshot.allowAutoDelete }
+    public var allowClearHistory: Bool { currentSnapshot.allowClearHistory }
+    public var globalProtectContent: Bool { currentSnapshot.globalProtectContent }
+    public var allowCopyMessage: Bool { currentSnapshot.allowCopyMessage }
+    public var allowMediaDownload: Bool { currentSnapshot.allowMediaDownload }
+    public var allowUserReports: Bool { currentSnapshot.allowUserReports }
+    public var allowChangeProfile: Bool { currentSnapshot.allowChangeProfile }
+    public var allowChangeAvatar: Bool { currentSnapshot.allowChangeAvatar }
+    public var allowChangeUsername: Bool { currentSnapshot.allowChangeUsername }
+    public var allowMultiAccount: Bool { currentSnapshot.allowMultiAccount }
+    public var allowSavedMessages: Bool { currentSnapshot.allowSavedMessages }
+    public var allowUserRegister: Bool { currentSnapshot.allowUserRegister }
+    public var smsRegisterEnabled: Bool { currentSnapshot.smsRegisterEnabled }
+    public var allowTypingIndicator: Bool { currentSnapshot.allowTypingIndicator }
+    public var allowOnlinePresence: Bool { currentSnapshot.allowOnlinePresence }
+    public var allowReadReceipts: Bool { currentSnapshot.allowReadReceipts }
+}
+
+public enum FdbUpdateCheckResult {
+    case alreadyChecking
+    case upToDate(currentVersion: String)
+    case updateAvailable(versionName: String, releaseNotes: String, downloadUrl: URL?, otaInstallUrl: URL?, isForced: Bool)
+    case failed(message: String)
+}
+
+/// Shared iOS in-app update checker with re-entrancy guard, strict HTTP 200 verification,
+/// version prefix normalization, unsigned .ipa sideload guide, and future enterprise OTA itms-services:// hook.
+public enum FdbUpdater {
+    private static let lock = NSLock()
+    private static var isChecking = false
+
+    public static func normalizeVersion(_ raw: String) -> String {
+        var cleaned = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        while cleaned.hasPrefix("v") || cleaned.hasPrefix("V") {
+            cleaned.removeFirst()
+        }
+        return cleaned
+    }
+
+    public static func makeOtaInstallUrl(manifestUrlString: String) -> URL? {
+        let trimmed = manifestUrlString.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else {
+            return nil
+        }
+        if trimmed.lowercased().hasPrefix("itms-services://") {
+            return URL(string: trimmed)
+        }
+        guard let encoded = trimmed.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) else {
+            return nil
+        }
+        return URL(string: "itms-services://?action=download-manifest&url=\(encoded)")
+    }
+
+    public static func sideloadGuideMessage(versionName: String, releaseNotes: String, hasOta: Bool) -> String {
+        let ver = normalizeVersion(versionName)
+        let notes = releaseNotes.trimmingCharacters(in: .whitespacesAndNewlines)
+        let notesBlock = notes.isEmpty ? "发现新版本 v\(ver) 可供安装。" : notes
+        if hasOta {
+            return "\(notesBlock)\n\n点击「立即在线安装」即可通过企业签名 OTA 自动安装更新。"
+        }
+        return "\(notesBlock)\n\n【自签安装指引】\n1. 点击「下载安装包」获取 .ipa 文件；\n2. 使用 AltStore / Sideloadly / TrollStore（巨魔）导入签名安装；\n3. 安装完成后保留现有聊天数据，无需卸载旧版。"
+    }
+
+    public static func checkForUpdate(completion: @escaping (FdbUpdateCheckResult) -> Void) {
+        self.lock.lock()
+        if self.isChecking {
+            self.lock.unlock()
+            DispatchQueue.main.async {
+                completion(.alreadyChecking)
+            }
+            return
+        }
+        self.isChecking = true
+        self.lock.unlock()
+
+        func finish(_ result: FdbUpdateCheckResult) {
+            self.lock.lock()
+            self.isChecking = false
+            self.lock.unlock()
+            DispatchQueue.main.async {
+                completion(result)
+            }
+        }
+
+        let currentVer = normalizeVersion(FdbBuildConfig.appVersion)
+        let encodedVer = currentVer.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? currentVer
+        let urlString = "\(FdbServerConfig.publicBaseUrl)/api/v1/updater/check?platform=ios&version=\(encodedVer)&version_code=\(FdbBuildConfig.versionCode)"
+        guard let url = URL(string: urlString) else {
+            finish(.failed(message: "更新检查地址无效，请检查私有服务器配置。"))
+            return
+        }
+
+        var request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 15.0)
+        request.httpMethod = "GET"
+
+        let task = URLSession.shared.dataTask(with: request) { data, response, error in
+            if let error = error {
+                finish(.failed(message: "网络连接失败：\(error.localizedDescription)"))
+                return
+            }
+            guard let httpResponse = response as? HTTPURLResponse else {
+                finish(.failed(message: "无法读取更新服务器响应，请稍后重试。"))
+                return
+            }
+            guard httpResponse.statusCode == 200 else {
+                finish(.failed(message: "更新服务暂不可用（HTTP \(httpResponse.statusCode)），请稍后重试。"))
+                return
+            }
+            guard let data = data,
+                  let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
+                finish(.failed(message: "更新清单格式异常，请联系管理员。"))
+                return
+            }
+
+            let hasUpdate = (json["has_update"] as? Bool) ?? false
+            if !hasUpdate {
+                finish(.upToDate(currentVersion: currentVer))
+                return
+            }
+
+            let latestRaw = (json["version_name"] as? String) ?? (json["version"] as? String) ?? ""
+            let latestVersion = normalizeVersion(latestRaw)
+            let notes = (json["release_notes"] as? String) ?? ""
+            let isForced = (json["force_update"] as? Bool) ?? (json["mandatory"] as? Bool) ?? false
+
+            let downloadUrlStr = ((json["download_url"] as? String) ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+            let fallbackUrlStr = ((json["fallback_url"] as? String) ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+            let manifestStr = ((json["ota_manifest_url"] as? String) ?? (json["manifest_url"] as? String) ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+
+            var otaInstallUrl: URL? = nil
+            if !manifestStr.isEmpty {
+                otaInstallUrl = makeOtaInstallUrl(manifestUrlString: manifestStr)
+            } else if downloadUrlStr.lowercased().hasSuffix(".plist") || downloadUrlStr.lowercased().hasPrefix("itms-services://") {
+                otaInstallUrl = makeOtaInstallUrl(manifestUrlString: downloadUrlStr)
+            }
+
+            let downloadUrl = URL(string: downloadUrlStr) ?? URL(string: fallbackUrlStr)
+            finish(.updateAvailable(
+                versionName: latestVersion.isEmpty ? currentVer : latestVersion,
+                releaseNotes: notes,
+                downloadUrl: downloadUrl,
+                otaInstallUrl: otaInstallUrl,
+                isForced: isForced
+            ))
+        }
+        task.resume()
     }
 }

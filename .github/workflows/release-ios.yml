@@ -1,16 +1,16 @@
-name: Build & Release FaDianBao iOS (Native Swift/ObjC arm64 IPA)
+name: Build & Release FaDianBao iOS (Native Swift/ObjC arm64 IPA + Simulator Screenshots)
 
 on:
   workflow_dispatch:
     inputs:
       version:
-        description: "Release version (e.g. 4.0.1)"
+        description: "Release version (e.g. 4.0.2)"
         required: false
-        default: "4.0.1"
+        default: "4.0.2"
       build_number:
-        description: "Numeric build number (e.g. 4000001)"
+        description: "Numeric build number (e.g. 4000002)"
         required: false
-        default: "4000001"
+        default: "4000002"
       publish_release:
         description: "Publish GitHub Release with unsigned arm64 IPA and SHA256SUMS"
         type: boolean
@@ -52,12 +52,14 @@ jobs:
           sudo rm -rf /Users/Shared/fadianbao-ios
           cp -R "$GITHUB_WORKSPACE" /Users/Shared/fadianbao-ios
 
-      - name: Materialize private MTProto build config from Secrets (never logged)
+      - name: Sync dynamic release version & materialize private MTProto config (never logged)
         env:
           FDB_MTPROTO_HOST: ${{ secrets.FDB_MTPROTO_HOST }}
           FDB_MTPROTO_PORT: ${{ secrets.FDB_MTPROTO_PORT }}
           FDB_PUBLIC_BASE_URL: ${{ secrets.FDB_PUBLIC_BASE_URL }}
           FDB_RSA_PUBKEY_PEM: ${{ secrets.FDB_RSA_PUBKEY_PEM }}
+          FDB_APP_VERSION: ${{ inputs.version || '4.0.2' }}
+          FDB_VERSION_CODE: ${{ inputs.build_number || '4000002' }}
         run: |
           set -e
           cd /Users/Shared/fadianbao-ios
@@ -65,13 +67,29 @@ jobs:
             echo "ERROR: Missing required secrets FDB_MTPROTO_HOST or FDB_RSA_PUBKEY_PEM"
             exit 1
           fi
-          python3 scripts/gen_fdb_ios_config.py
+          python3 - <<'PY'
+          import json, os
+          ver = os.environ["FDB_APP_VERSION"].strip().lstrip("vV")
+          with open("versions.json", "r", encoding="utf-8") as f:
+              data = json.load(f)
+          data["app"] = ver
+          with open("versions.json", "w", encoding="utf-8") as f:
+              json.dump(data, f, indent=4)
+              f.write("\n")
+          print(f"[ci] Synced versions.json app={ver}")
+          PY
+          python3 scripts/gen_fdb_ios_config.py \
+            --version "${FDB_APP_VERSION}" \
+            --version-code "${FDB_VERSION_CODE}"
+          echo "APP_VERSION=${FDB_APP_VERSION}" >> "$GITHUB_ENV"
+          echo "BUILD_NUMBER=${FDB_VERSION_CODE}" >> "$GITHUB_ENV"
 
       - name: Configure codesigning (fake self-signed for unsigned IPA or optional Apple cert)
         env:
           IOS_CERT_P12_B64: ${{ secrets.IOS_CERT_P12_B64 }}
           IOS_CERT_P12_PASS: ${{ secrets.IOS_CERT_P12_PASS }}
           IOS_PROVISION_PROFILE_B64: ${{ secrets.IOS_PROVISION_PROFILE_B64 }}
+          IOS_EXTENSION_PROFILES_TAR_B64: ${{ secrets.IOS_EXTENSION_PROFILES_TAR_B64 }}
         run: |
           set -e
           cd /Users/Shared/fadianbao-ios
@@ -80,6 +98,60 @@ jobs:
             mkdir -p /tmp/fdb-ios-signing/certs /tmp/fdb-ios-signing/profiles
             printf '%s' "$IOS_CERT_P12_B64" | base64 --decode > /tmp/fdb-ios-signing/certs/Distribution.p12
             printf '%s' "$IOS_PROVISION_PROFILE_B64" | base64 --decode > /tmp/fdb-ios-signing/profiles/Telegram.mobileprovision
+
+            if [ -n "$IOS_EXTENSION_PROFILES_TAR_B64" ]; then
+              printf '%s' "$IOS_EXTENSION_PROFILES_TAR_B64" | base64 --decode | tar -xz -C /tmp/fdb-ios-signing/profiles
+            fi
+
+            # Import Distribution.p12 into a dedicated build keychain for codesign
+            KEYCHAIN_PATH="/tmp/fdb-ios-signing/fdb-build.keychain-db"
+            KEYCHAIN_PASS="fdb-ci-temp-$(date +%s)"
+            security create-keychain -p "$KEYCHAIN_PASS" "$KEYCHAIN_PATH"
+            security set-keychain-settings -lut 3600 "$KEYCHAIN_PATH"
+            security unlock-keychain -p "$KEYCHAIN_PASS" "$KEYCHAIN_PATH"
+            security import /tmp/fdb-ios-signing/certs/Distribution.p12 \
+              -k "$KEYCHAIN_PATH" \
+              -P "${IOS_CERT_P12_PASS}" \
+              -T /usr/bin/codesign \
+              -T /usr/bin/security
+            security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k "$KEYCHAIN_PASS" "$KEYCHAIN_PATH"
+            security list-keychains -d user -s "$KEYCHAIN_PATH" $(security list-keychains -d user | tr -d '"')
+
+            # Sync team_id in fadianbao-configuration.json from Telegram.mobileprovision so DirectoryCodesigningSource matches
+            python3 - <<'PY'
+          import json, os, plistlib, subprocess
+          prof_path = "/tmp/fdb-ios-signing/profiles/Telegram.mobileprovision"
+          raw = subprocess.check_output(["security", "cms", "-D", "-i", prof_path])
+          plist = plistlib.loads(raw)
+          team_ids = plist.get("TeamIdentifier") or []
+          if team_ids:
+              cfg_path = "build-system/fadianbao-configuration.json"
+              with open(cfg_path, "r", encoding="utf-8") as f:
+                  cfg = json.load(f)
+              cfg["team_id"] = team_ids[0]
+              with open(cfg_path, "w", encoding="utf-8") as f:
+                  json.dump(cfg, f, indent="\t")
+                  f.write("\n")
+              print(f"[ci] Synced custom signing team_id={team_ids[0]}")
+          PY
+
+            # If extension provisioning profiles were not supplied alongside the main app profile,
+            # automatically disable extensions so Bazel signing never fails on missing extension profiles.
+            MISSING_EXT=0
+            for ext in Share NotificationService NotificationContent Intents Widget BroadcastUpload; do
+              if ! find /tmp/fdb-ios-signing/profiles -maxdepth 1 -name "*.mobileprovision" -print0 | xargs -0 -I{} sh -c 'security cms -D -i "$1" 2>/dev/null | grep -q "\.'"$ext"'<"' _ {}; then
+                MISSING_EXT=1
+                break
+              fi
+            done
+            if [ "$MISSING_EXT" -eq 1 ]; then
+              echo "Custom signing profile does not bundle all extension profiles; enabling --disableExtensions."
+              echo "FDB_EXTRA_BUILD_FLAGS=--disableExtensions" >> "$GITHUB_ENV"
+            else
+              echo "All custom extension provisioning profiles detected."
+              echo "FDB_EXTRA_BUILD_FLAGS=" >> "$GITHUB_ENV"
+            fi
+
             echo "FDB_CODESIGN_DIR=/tmp/fdb-ios-signing" >> "$GITHUB_ENV"
             echo "FDB_IPA_SUFFIX=signed" >> "$GITHUB_ENV"
           else
@@ -88,6 +160,7 @@ jobs:
             python3 build-system/Make/ImportCertificates.py --path build-system/fake-codesigning/certs
             echo "FDB_CODESIGN_DIR=build-system/fake-codesigning" >> "$GITHUB_ENV"
             echo "FDB_IPA_SUFFIX=unsigned" >> "$GITHUB_ENV"
+            echo "FDB_EXTRA_BUILD_FLAGS=" >> "$GITHUB_ENV"
           fi
 
       - name: Restore Bazel disk cache
@@ -104,10 +177,6 @@ jobs:
           set -e
           cd /Users/Shared/fadianbao-ios
           mkdir -p /Users/Shared/bazel-disk-cache
-          BUILD_NUM="${{ inputs.build_number || '4000001' }}"
-          APP_VER="${{ inputs.version || '4.0.1' }}"
-          echo "APP_VERSION=${APP_VER}" >> "$GITHUB_ENV"
-          echo "BUILD_NUMBER=${BUILD_NUM}" >> "$GITHUB_ENV"
 
           python3 -u build-system/Make/Make.py \
             --overrideXcodeVersion \
@@ -118,8 +187,9 @@ jobs:
             --configurationPath="build-system/fadianbao-configuration.json" \
             --codesigningInformationPath="${FDB_CODESIGN_DIR}" \
             --configuration=release_arm64 \
-            --buildNumber="${BUILD_NUM}" \
+            --buildNumber="${BUILD_NUMBER}" \
             --enableParallelSwiftmoduleGeneration \
+            ${FDB_EXTRA_BUILD_FLAGS} \
             --outputBuildArtifactsPath="/Users/Shared/fadianbao-ios/build/artifacts"
 
       - name: Save Bazel disk cache (always)
@@ -130,7 +200,7 @@ jobs:
           path: /Users/Shared/bazel-disk-cache
           key: fdb-ios-bazel-v2-${{ runner.os }}-${{ hashFiles('MODULE.bazel', 'versions.json') }}-${{ github.run_id }}
 
-      - name: Verify arm64 IPA (Bundle ID, Display Name, Version, Mach-O arch, SHA-256)
+      - name: Verify arm64 IPA (Bundle ID, Display Name, Version, zh-Hans, fdb:// scheme, Mach-O arch, SHA-256)
         run: |
           set -e
           cd /Users/Shared/fadianbao-ios
@@ -176,6 +246,22 @@ jobs:
             echo "ERROR: Expected CFBundleDisplayName=发电报, got ${DISPLAY_NAME}"
             exit 1
           fi
+          if [ ! -f "${APP_DIR}/zh-Hans.lproj/Localizable.strings" ]; then
+            echo "ERROR: Missing bundled zh-Hans.lproj/Localizable.strings in IPA!"
+            exit 1
+          fi
+          python3 - "$PLIST" <<'PY'
+          import plistlib, sys
+          with open(sys.argv[1], "rb") as f:
+              pl = plistlib.load(f)
+          schemes = []
+          for ut in pl.get("CFBundleURLTypes", []):
+              schemes.extend(ut.get("CFBundleURLSchemes", []))
+          print("Registered URL schemes:", schemes)
+          assert "fdb" in schemes, f"Missing fdb scheme: {schemes}"
+          for forbidden in ("tg", "telegram", "ton", "tonsite"):
+              assert forbidden not in schemes, f"Forbidden residual scheme {forbidden}: {schemes}"
+          PY
           lipo -info "${APP_DIR}/${EXEC_NAME}" | grep -q "arm64"
 
           cd "$OUT_DIR"
@@ -211,14 +297,14 @@ jobs:
           printf '%s\n' \
             "## 发电报 (FaDianBao) iOS 原生开源版 ${TAG}" \
             "" \
-            "- **应用标识**：\`com.fadianbao.im\`（发电报）" \
-            "- **架构**：原生 Swift/ObjC \`arm64\`（\`${FDB_IPA_SUFFIX}\` IPA，可通过 AltStore / Sideloadly / TrollStore / 企业签名工具自签安装）" \
-            "- **核心同步特性**：" \
-            "  - 私有加密 MTProto 2.0 协议直连，构建期安全注入节点与 RSA-2048 公钥（零明文密钥入库）" \
-            "  - 原生账号密码登录 + 6 位管理员邀请码注册（长按登录页 Logo 或在「设置 -> 私有服务器设置」一键切换私有节点）" \
-            "  - 全量同步管理后台 48 项企业级功能开关，实时热生效" \
-            "  - 管理员个人设置页展示 6 位专属邀请码（一键复制）与一键检查版本更新" \
-            "  - 黑色切面纸飞机新 Logo + 开箱简体中文" \
+            "- **应用标识**：\`com.fadianbao.im\`（发电报 · 仅注册 \`fdb://\` 协议，与官方 Telegram 零冲突共存）" \
+            "- **架构**：原生 Swift/ObjC \`arm64\`（\`${FDB_IPA_SUFFIX}\` IPA，可通过 AltStore / Sideloadly / TrollStore 自签安装，已预留企业签名 \`itms-services://\` OTA 在线安装钩子）" \
+            "- **核心同步特性 (${TAG})**：" \
+            "  - **开箱 100% 简体中文**：内置完整去品牌化 \`zh-Hans.lproj\`（14,300+ 词条），保留设置内切换英文能力" \
+            "  - **全量 48 项企业功能开关 + 账号级严格隔离**：解析 \`fdb_global_protect_content\`，防转发/防下载/全局保护三项严格解耦，登出与切号彻底隔离管理员邀请码" \
+            "  - **文件自动下载默认关闭**：蜂窝/Wi-Fi/漫游全场景默认关闭文件自动下载并同步服务端策略" \
+            "  - **无感换服即时重连**：锁定私有节点不被旧 \`help.getConfig\` 覆盖，支持自定义更新源 URL 与换服自动登出" \
+            "  - **零外泄净化**：禁用 Rust 引擎外部 Web 回退、清除旧蓝标与外部链接" \
             "- **安装包体积**：${SIZE}" \
             "- **SHA-256**：\`${SHA}\`" \
             > /tmp/ios_release_notes.md
@@ -236,3 +322,245 @@ jobs:
               --title "发电报 iOS ${TAG}" \
               --notes-file /tmp/ios_release_notes.md
           fi
+
+  verify-simulator-screenshots:
+    name: Verify iOS Simulator & Capture 10 Real Screenshots (ios_sim_arm64)
+    runs-on: macos-26
+    timeout-minutes: 180
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          submodules: 'recursive'
+          fetch-depth: 1
+
+      - name: Select Xcode & verify iOS Simulator runtime
+        run: |
+          set -e
+          sw_vers
+          ls -la /Applications | grep Xcode || true
+          XCODE_VERSION=$(python3 -c 'import json; print(json.load(open("versions.json"))["xcode"])')
+          if [ -d "/Applications/Xcode_${XCODE_VERSION}.app/Contents/Developer" ]; then
+            sudo xcode-select -s "/Applications/Xcode_${XCODE_VERSION}.app/Contents/Developer"
+          else
+            LATEST_XCODE=$(ls -d /Applications/Xcode*.app 2>/dev/null | sort -V | tail -n 1 || true)
+            if [ -n "$LATEST_XCODE" ] && [ -d "${LATEST_XCODE}/Contents/Developer" ]; then
+              sudo xcode-select -s "${LATEST_XCODE}/Contents/Developer"
+            fi
+          fi
+          xcode-select -p
+          xcodebuild -version
+          xcrun --sdk iphonesimulator --show-sdk-version
+          xcrun simctl list runtimes available
+
+      - name: Prepare canonical simulator workspace
+        run: |
+          df -h
+          sudo mkdir -p /Users/Shared
+          sudo rm -rf /Users/Shared/fadianbao-ios-sim
+          cp -R "$GITHUB_WORKSPACE" /Users/Shared/fadianbao-ios-sim
+
+      - name: Materialize MTProto build config for simulator build
+        env:
+          FDB_MTPROTO_HOST: ${{ secrets.FDB_MTPROTO_HOST }}
+          FDB_MTPROTO_PORT: ${{ secrets.FDB_MTPROTO_PORT }}
+          FDB_PUBLIC_BASE_URL: ${{ secrets.FDB_PUBLIC_BASE_URL }}
+          FDB_RSA_PUBKEY_PEM: ${{ secrets.FDB_RSA_PUBKEY_PEM }}
+          FDB_APP_VERSION: ${{ inputs.version || '4.0.2' }}
+          FDB_VERSION_CODE: ${{ inputs.build_number || '4000002' }}
+        run: |
+          set -e
+          cd /Users/Shared/fadianbao-ios-sim
+          python3 - <<'PY'
+          import json, os
+          ver = os.environ["FDB_APP_VERSION"].strip().lstrip("vV")
+          with open("versions.json", "r", encoding="utf-8") as f:
+              data = json.load(f)
+          data["app"] = ver
+          with open("versions.json", "w", encoding="utf-8") as f:
+              json.dump(data, f, indent=4)
+              f.write("\n")
+          PY
+          python3 scripts/gen_fdb_ios_config.py \
+            --version "${FDB_APP_VERSION}" \
+            --version-code "${FDB_VERSION_CODE}"
+          echo "APP_VERSION=${FDB_APP_VERSION}" >> "$GITHUB_ENV"
+          echo "BUILD_NUMBER=${FDB_VERSION_CODE}" >> "$GITHUB_ENV"
+
+      - name: Restore isolated Simulator Bazel disk cache
+        uses: actions/cache/restore@v4
+        with:
+          path: /Users/Shared/bazel-sim-disk-cache
+          key: fdb-ios-sim-bazel-v2-${{ runner.os }}-${{ hashFiles('MODULE.bazel', 'versions.json') }}-${{ github.run_id }}
+          restore-keys: |
+            fdb-ios-sim-bazel-v2-${{ runner.os }}-${{ hashFiles('MODULE.bazel', 'versions.json') }}-
+            fdb-ios-sim-bazel-v2-${{ runner.os }}-
+
+      - name: Build FaDianBao iOS Simulator App (debug_sim_arm64)
+        run: |
+          set -e
+          cd /Users/Shared/fadianbao-ios-sim
+          mkdir -p /Users/Shared/bazel-sim-disk-cache
+
+          python3 -u build-system/Make/Make.py \
+            --overrideXcodeVersion \
+            --overrideBazelVersion \
+            --bazelUserRoot="/private/var/tmp/_bazel_fdb_sim" \
+            --cacheDir="/Users/Shared/bazel-sim-disk-cache" \
+            build \
+            --configurationPath="build-system/fadianbao-configuration.json" \
+            --xcodeManagedCodesigning \
+            --disableExtensions \
+            --disableProvisioningProfiles \
+            --configuration=debug_sim_arm64 \
+            --buildNumber="${BUILD_NUMBER}" \
+            --enableParallelSwiftmoduleGeneration \
+            --outputBuildArtifactsPath="/Users/Shared/fadianbao-ios-sim/build/sim-artifacts"
+
+      - name: Save isolated Simulator Bazel disk cache (always)
+        if: always()
+        uses: actions/cache/save@v4
+        continue-on-error: true
+        with:
+          path: /Users/Shared/bazel-sim-disk-cache
+          key: fdb-ios-sim-bazel-v2-${{ runner.os }}-${{ hashFiles('MODULE.bazel', 'versions.json') }}-${{ github.run_id }}
+
+      - name: Boot iPhone Simulator, install FaDianBao.app, and capture 10 real PNG screenshots
+        env:
+          FDB_CI_TEST_USER: ${{ secrets.FDB_CI_TEST_USER }}
+          FDB_CI_TEST_PASS: ${{ secrets.FDB_CI_TEST_PASS }}
+          FDB_CI_ADMIN_USER: ${{ secrets.FDB_CI_ADMIN_USER }}
+          FDB_CI_ADMIN_PASS: ${{ secrets.FDB_CI_ADMIN_PASS }}
+        run: |
+          set -e
+          cd /Users/Shared/fadianbao-ios-sim
+          SIM_IPA="build/sim-artifacts/Telegram.ipa"
+          if [ ! -f "$SIM_IPA" ]; then
+            SIM_IPA=$(find bazel-out -name "Telegram.ipa" | head -n 1)
+          fi
+          if [ ! -f "$SIM_IPA" ]; then
+            echo "ERROR: Built simulator Telegram.ipa not found!"
+            exit 1
+          fi
+
+          EXTRACT_DIR="/tmp/fdb-sim-app"
+          SHOTS_DIR="/Users/Shared/fdb-ios-screenshots"
+          rm -rf "$EXTRACT_DIR" "$SHOTS_DIR"
+          mkdir -p "$EXTRACT_DIR" "$SHOTS_DIR"
+          unzip -q "$SIM_IPA" -d "$EXTRACT_DIR"
+          APP_BUNDLE=$(find "$EXTRACT_DIR/Payload" -maxdepth 1 -name "*.app" | head -n 1)
+          if [ ! -d "$APP_BUNDLE" ]; then
+            echo "ERROR: Extracted simulator .app bundle not found!"
+            exit 1
+          fi
+
+          # Pick best available iPhone Simulator
+          SIM_UDID=$(python3 - <<'PY'
+          import json, subprocess, sys
+          data = json.loads(subprocess.check_output(["xcrun", "simctl", "list", "devices", "available", "-j"]))
+          candidates = []
+          for runtime, devices in sorted(data.get("devices", {}).items(), reverse=True):
+              if "iOS" not in runtime:
+                  continue
+              for dev in devices:
+                  if dev.get("isAvailable") and "iPhone" in dev.get("name", ""):
+                      candidates.append((runtime, dev["name"], dev["udid"]))
+          if not candidates:
+              sys.exit(1)
+          for preferred in ("iPhone 16 Pro", "iPhone 16", "iPhone 15 Pro", "iPhone 15"):
+              for _, name, udid in candidates:
+                  if name == preferred:
+                      print(udid)
+                      sys.exit(0)
+          print(candidates[0][2])
+          PY
+          )
+          echo "Selected Simulator UDID: ${SIM_UDID}"
+          echo "SIM_UDID=${SIM_UDID}" >> "$GITHUB_ENV"
+
+          xcrun simctl boot "$SIM_UDID" || true
+          xcrun simctl bootstatus "$SIM_UDID" -b
+          # Configure Simplified Chinese locale + clean status bar
+          xcrun simctl spawn "$SIM_UDID" defaults write "Apple Global Domain" AppleLanguages -array "zh-Hans-CN"
+          xcrun simctl spawn "$SIM_UDID" defaults write "Apple Global Domain" AppleLocale -string "zh_CN"
+          xcrun simctl status_bar "$SIM_UDID" override \
+            --time "09:41" \
+            --batteryState charged \
+            --batteryLevel 100 \
+            --wifiBars 3 \
+            --cellularBars 4 || true
+
+          BUNDLE_ID="com.fadianbao.im"
+
+          reinstall_clean() {
+            xcrun simctl terminate "$SIM_UDID" "$BUNDLE_ID" 2>/dev/null || true
+            xcrun simctl uninstall "$SIM_UDID" "$BUNDLE_ID" 2>/dev/null || true
+            xcrun simctl install "$SIM_UDID" "$APP_BUNDLE"
+          }
+
+          capture_screen() {
+            local filename="$1"
+            local screen_key="$2"
+            local wait_secs="$3"
+            local user_val="$4"
+            local pass_val="$5"
+            local extra_prefill="$6"
+
+            xcrun simctl terminate "$SIM_UDID" "$BUNDLE_ID" 2>/dev/null || true
+            sleep 1
+            SIMCTL_CHILD_FDB_SIM_DEMO_SCREEN="$screen_key" \
+            SIMCTL_CHILD_FDB_SIM_USER="$user_val" \
+            SIMCTL_CHILD_FDB_SIM_PASS="$pass_val" \
+            SIMCTL_CHILD_FDB_SIM_PREFILL_USER="$extra_prefill" \
+            xcrun simctl launch "$SIM_UDID" "$BUNDLE_ID"
+            sleep "$wait_secs"
+            xcrun simctl io "$SIM_UDID" screenshot --type=png "${SHOTS_DIR}/${filename}"
+            echo "Captured ${filename} ($(stat -f%z "${SHOTS_DIR}/${filename}") bytes)"
+          }
+
+          # 1-4: Pre-login screens (cold launch zh-Hans, login, register invite, server switch dialog)
+          reinstall_clean
+          capture_screen "01_cold_launch_zh.png" "cold_launch_zh" 4 "" "" ""
+          capture_screen "02_login_screen.png" "login_screen" 3 "" "" "${FDB_CI_TEST_USER:-test01}"
+          capture_screen "03_register_invite.png" "register_invite" 3 "" "" "new_member"
+          capture_screen "04_server_switch_dialog.png" "server_switch_dialog" 4 "" "" ""
+
+          # 5-7, 9-10: Logged-in test user screens (chat list, 1v1 chat, autodownload files OFF, feature gate, updater)
+          if [ -n "$FDB_CI_TEST_USER" ] && [ -n "$FDB_CI_TEST_PASS" ]; then
+            reinstall_clean
+            capture_screen "05_chat_list.png" "chat_list" 10 "$FDB_CI_TEST_USER" "$FDB_CI_TEST_PASS" ""
+            capture_screen "06_private_chat_media.png" "private_chat_media" 7 "" "" ""
+            capture_screen "07_autodownload_files_off.png" "autodownload_files_off" 6 "" "" ""
+            capture_screen "09_feature_gate_blocked.png" "feature_gate_blocked" 6 "" "" ""
+            capture_screen "10_inapp_updater.png" "inapp_updater" 8 "" "" ""
+          else
+            echo "WARN: FDB_CI_TEST_USER/FDB_CI_TEST_PASS not set; skipping logged-in test-user screenshots 05-07, 09-10."
+          fi
+
+          # 8: Logged-in admin Settings screen (6-digit personal invite code + debranded footer)
+          if [ -n "$FDB_CI_ADMIN_USER" ] && [ -n "$FDB_CI_ADMIN_PASS" ]; then
+            reinstall_clean
+            capture_screen "08_settings_admin_invite.png" "settings_admin_invite" 10 "$FDB_CI_ADMIN_USER" "$FDB_CI_ADMIN_PASS" ""
+          else
+            echo "WARN: FDB_CI_ADMIN_USER/FDB_CI_ADMIN_PASS not set; skipping admin screenshot 08."
+          fi
+
+          ls -lh "$SHOTS_DIR"
+
+      - name: Shutdown simulator & clean sensitive configs
+        if: always()
+        run: |
+          if [ -n "${SIM_UDID:-}" ]; then
+            xcrun simctl shutdown "$SIM_UDID" 2>/dev/null || true
+          fi
+          rm -rf /tmp/fdb-sim-app /Users/Shared/fadianbao-ios-sim/submodules/MtProtoKit/Sources/FdbBuildConfig.h /Users/Shared/fadianbao-ios-sim/submodules/TelegramCore/Sources/FdbBuildConfig.swift || true
+
+      - name: Upload iOS Simulator Screenshots Artifact
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ios-v${{ env.APP_VERSION || inputs.version || '4.0.2' }}-screenshots
+          path: /Users/Shared/fdb-ios-screenshots/*.png
+          retention-days: 30
+          if-no-files-found: warn

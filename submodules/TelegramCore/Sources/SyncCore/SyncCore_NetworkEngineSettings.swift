@@ -3,21 +3,18 @@ import Postbox
 public struct NetworkEngineSettings: Codable, Equatable {
     public var engine: NetworkEngineKind
     
-    /// Rust on every platform (iOS since 2026-11-24, the owner); a stored choice (Debug Settings) keeps winning, and the
-    /// server's `mtproto_engine_rust_disabled`, the crash-loop fallback and a factory that declines still run MtProtoKit.
+    /// FaDianBao uses MtProtoKit exclusively so private MTProto endpoints never hit external Rust web fallbacks.
     public static var defaultSettings: NetworkEngineSettings {
-        return NetworkEngineSettings(engine: .rust)
+        return NetworkEngineSettings(engine: .mtProtoKit)
     }
     
     public init(engine: NetworkEngineKind) {
-        self.engine = engine
+        self.engine = .mtProtoKit
     }
     
     public init(from decoder: Decoder) throws {
-        let container = try decoder.container(keyedBy: StringCodingKey.self)
-        
-        let rawValue = try? container.decode(String.self, forKey: "engine_v2")
-        self.engine = rawValue.flatMap(NetworkEngineKind.init(rawValue:)) ?? NetworkEngineSettings.defaultSettings.engine
+        let _ = try decoder.container(keyedBy: StringCodingKey.self)
+        self.engine = .mtProtoKit
     }
     
     public func encode(to encoder: Encoder) throws {

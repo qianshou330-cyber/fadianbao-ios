@@ -26,6 +26,10 @@ public struct CreateGroupResult {
 }
 
 func _internal_createGroup(account: Account, title: String, peerIds: [PeerId], ttlPeriod: Int32?) -> Signal<CreateGroupResult?, CreateGroupError> {
+    let fdbFlags = FdbFeatureFlags.shared.snapshot(for: account.id)
+    if !fdbFlags.allowCreateGroup || (peerIds.count > 1 && !fdbFlags.allowMultiInvites) {
+        return .fail(.restricted)
+    }
     return account.postbox.transaction { transaction -> Signal<CreateGroupResult?, CreateGroupError> in
         var inputUsers: [Api.InputUser] = []
         for peerId in peerIds {

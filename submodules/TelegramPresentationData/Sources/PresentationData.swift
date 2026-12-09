@@ -164,6 +164,22 @@ public func dictFromLocalization(_ value: Localization) -> [String: String] {
     return dict
 }
 
+private func resolvedLocalizationDict(languageCode: String, localization: Localization) -> [String: String] {
+    let serverDict = dictFromLocalization(localization)
+    let normalized = languageCode.lowercased()
+    if normalized.hasPrefix("zh"), !defaultChineseStringsDict.isEmpty {
+        if serverDict.isEmpty {
+            return defaultChineseStringsDict
+        }
+        var merged = defaultChineseStringsDict
+        for (key, value) in serverDict {
+            merged[key] = value
+        }
+        return merged
+    }
+    return serverDict
+}
+
 private func currentDateTimeFormat() -> PresentationDateTimeFormat {
     let locale = Locale.current
     let dateFormatter = DateFormatter()
@@ -335,19 +351,20 @@ public func currentPresentationDataAndSettings(accountManager: AccountManager<Te
             themeSettings = PresentationThemeSettings.defaultSettings
         }
         
-        let automaticMediaDownloadSettings: MediaAutoDownloadSettings
-        if let value = internalData.automaticMediaDownloadSettings?.get(MediaAutoDownloadSettings.self) {
-            automaticMediaDownloadSettings = value
-        } else {
-            automaticMediaDownloadSettings = MediaAutoDownloadSettings.defaultSettings
-        }
-        
         let autodownloadSettings: AutodownloadSettings
         if let value = internalData.autodownloadSettings?.get(AutodownloadSettings.self) {
             autodownloadSettings = value
         } else {
             autodownloadSettings = .defaultSettings
         }
+        
+        let rawAutomaticMediaDownloadSettings: MediaAutoDownloadSettings
+        if let value = internalData.automaticMediaDownloadSettings?.get(MediaAutoDownloadSettings.self) {
+            rawAutomaticMediaDownloadSettings = value
+        } else {
+            rawAutomaticMediaDownloadSettings = MediaAutoDownloadSettings.defaultSettings
+        }
+        let automaticMediaDownloadSettings = rawAutomaticMediaDownloadSettings.updatedWithAutodownloadSettings(autodownloadSettings)
         
         let callListSettings: CallListSettings
         if let value = internalData.callListSettings?.get(CallListSettings.self) {
@@ -434,7 +451,7 @@ public func currentPresentationDataAndSettings(accountManager: AccountManager<Te
         let dateTimeFormat = currentDateTimeFormat()
         let stringsValue: PresentationStrings
         if let localizationSettings = localizationSettings {
-            stringsValue = PresentationStrings(primaryComponent: PresentationStrings.Component(languageCode: localizationSettings.primaryComponent.languageCode, localizedName: localizationSettings.primaryComponent.localizedName, pluralizationRulesCode: localizationSettings.primaryComponent.customPluralizationCode, dict: dictFromLocalization(localizationSettings.primaryComponent.localization)), secondaryComponent: localizationSettings.secondaryComponent.flatMap({ PresentationStrings.Component(languageCode: $0.languageCode, localizedName: $0.localizedName, pluralizationRulesCode: $0.customPluralizationCode, dict: dictFromLocalization($0.localization)) }), groupingSeparator: dateTimeFormat.groupingSeparator)
+            stringsValue = PresentationStrings(primaryComponent: PresentationStrings.Component(languageCode: localizationSettings.primaryComponent.languageCode, localizedName: localizationSettings.primaryComponent.localizedName, pluralizationRulesCode: localizationSettings.primaryComponent.customPluralizationCode, dict: resolvedLocalizationDict(languageCode: localizationSettings.primaryComponent.languageCode, localization: localizationSettings.primaryComponent.localization)), secondaryComponent: localizationSettings.secondaryComponent.flatMap({ PresentationStrings.Component(languageCode: $0.languageCode, localizedName: $0.localizedName, pluralizationRulesCode: $0.customPluralizationCode, dict: resolvedLocalizationDict(languageCode: $0.languageCode, localization: $0.localization)) }), groupingSeparator: dateTimeFormat.groupingSeparator)
         } else {
             stringsValue = defaultPresentationStrings
         }
@@ -872,7 +889,7 @@ public func updatedPresentationData(accountManager: AccountManager<TelegramAccou
                         let dateTimeFormat = currentDateTimeFormat()
                         let stringsValue: PresentationStrings
                         if let localizationSettings = localizationSettings {
-                            stringsValue = PresentationStrings(primaryComponent: PresentationStrings.Component(languageCode: localizationSettings.primaryComponent.languageCode, localizedName: localizationSettings.primaryComponent.localizedName, pluralizationRulesCode: localizationSettings.primaryComponent.customPluralizationCode, dict: dictFromLocalization(localizationSettings.primaryComponent.localization)), secondaryComponent: localizationSettings.secondaryComponent.flatMap({ PresentationStrings.Component(languageCode: $0.languageCode, localizedName: $0.localizedName, pluralizationRulesCode: $0.customPluralizationCode, dict: dictFromLocalization($0.localization)) }), groupingSeparator: dateTimeFormat.groupingSeparator)
+                            stringsValue = PresentationStrings(primaryComponent: PresentationStrings.Component(languageCode: localizationSettings.primaryComponent.languageCode, localizedName: localizationSettings.primaryComponent.localizedName, pluralizationRulesCode: localizationSettings.primaryComponent.customPluralizationCode, dict: resolvedLocalizationDict(languageCode: localizationSettings.primaryComponent.languageCode, localization: localizationSettings.primaryComponent.localization)), secondaryComponent: localizationSettings.secondaryComponent.flatMap({ PresentationStrings.Component(languageCode: $0.languageCode, localizedName: $0.localizedName, pluralizationRulesCode: $0.customPluralizationCode, dict: resolvedLocalizationDict(languageCode: $0.languageCode, localization: $0.localization)) }), groupingSeparator: dateTimeFormat.groupingSeparator)
                         } else {
                             stringsValue = defaultPresentationStrings
                         }
@@ -901,7 +918,7 @@ private func bubblelessPresentationData(mediaBox: MediaBox, themeSettings: Prese
     let dateTimeFormat = currentDateTimeFormat()
     let stringsValue: PresentationStrings
     if let localizationSettings = localizationSettings {
-        stringsValue = PresentationStrings(primaryComponent: PresentationStrings.Component(languageCode: localizationSettings.primaryComponent.languageCode, localizedName: localizationSettings.primaryComponent.localizedName, pluralizationRulesCode: localizationSettings.primaryComponent.customPluralizationCode, dict: dictFromLocalization(localizationSettings.primaryComponent.localization)), secondaryComponent: localizationSettings.secondaryComponent.flatMap({ PresentationStrings.Component(languageCode: $0.languageCode, localizedName: $0.localizedName, pluralizationRulesCode: $0.customPluralizationCode, dict: dictFromLocalization($0.localization)) }), groupingSeparator: dateTimeFormat.groupingSeparator)
+        stringsValue = PresentationStrings(primaryComponent: PresentationStrings.Component(languageCode: localizationSettings.primaryComponent.languageCode, localizedName: localizationSettings.primaryComponent.localizedName, pluralizationRulesCode: localizationSettings.primaryComponent.customPluralizationCode, dict: resolvedLocalizationDict(languageCode: localizationSettings.primaryComponent.languageCode, localization: localizationSettings.primaryComponent.localization)), secondaryComponent: localizationSettings.secondaryComponent.flatMap({ PresentationStrings.Component(languageCode: $0.languageCode, localizedName: $0.localizedName, pluralizationRulesCode: $0.customPluralizationCode, dict: resolvedLocalizationDict(languageCode: $0.languageCode, localization: $0.localization)) }), groupingSeparator: dateTimeFormat.groupingSeparator)
     } else {
         stringsValue = defaultPresentationStrings
     }

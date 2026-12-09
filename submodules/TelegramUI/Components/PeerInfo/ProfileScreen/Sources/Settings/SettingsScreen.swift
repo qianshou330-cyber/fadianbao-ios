@@ -390,12 +390,14 @@ public final class SettingsScreen: ViewControllerComponentContainer, PeerInfoScr
         let strings = presentationData.strings
 
         var items: [ContextMenuItem] = []
-        items.append(.action(ContextMenuActionItem(text: strings.Settings_AddAccount, icon: { theme in
-            return generateTintedImage(image: UIImage(bundleImageName: "Chat/Context Menu/Add"), color: theme.contextMenu.primaryColor)
-        }, action: { [weak self] _, f in
-            self?.openSettings(.addAccount)
-            f(.dismissWithoutContent)
-        })))
+        if FdbFeatureFlags.shared.snapshot(for: self.context.account.id).allowMultiAccount {
+            items.append(.action(ContextMenuActionItem(text: strings.Settings_AddAccount, icon: { theme in
+                return generateTintedImage(image: UIImage(bundleImageName: "Chat/Context Menu/Add"), color: theme.contextMenu.primaryColor)
+            }, action: { [weak self] _, f in
+                self?.openSettings(.addAccount)
+                f(.dismissWithoutContent)
+            })))
+        }
         items.append(.custom(AccountPeerContextItem(context: self.context, account: self.context.account, peer: primary.1, action: { _, f in
             f(.default)
         }), true))
@@ -420,7 +422,10 @@ public final class SettingsScreen: ViewControllerComponentContainer, PeerInfoScr
                 input: "0",
                 modifiers: [.command],
                 action: { [weak self] in
-                    self?.openSettings(.savedMessages)
+                    guard let self, FdbFeatureFlags.shared.snapshot(for: self.context.account.id).allowSavedMessages else {
+                        return
+                    }
+                    self.openSettings(.savedMessages)
                 }
             )
         ]
@@ -476,8 +481,24 @@ public final class SettingsScreen: ViewControllerComponentContainer, PeerInfoScr
             return data?.hasSecretValues ?? false
         }
         let data = peerInfoScreenSettingsData(context: context, peerId: self.peerId, accountsAndPeers: self.accountsAndPeers.get() |> map { $0.1 }, activeSessionsContextAndCount: self.activeSessionsContextAndCount.get(), notificationExceptions: self.notificationExceptions.get(), privacySettings: self.privacySettings.get(), archivedStickerPacks: self.archivedPacks.get(), hasPassport: hasPassport, starsContext: self.starsContext, tonContext: self.tonContext)
-        self.dataDisposable = (combineLatest(queue: .mainQueue(), data, context.sharedContext.presentationData)
-        |> deliverOnMainQueue).startStrict(next: { [weak self] data, presentationData in
+        let fdbRefreshSignal = Signal<Int, NoError> { subscriber in
+            var counter = 0
+            subscriber.putNext(counter)
+            let serverObserver = NotificationCenter.default.addObserver(forName: FdbServerConfig.didChangeNotification, object: nil, queue: .main) { _ in
+                counter += 1
+                subscriber.putNext(counter)
+            }
+            let flagsObserver = NotificationCenter.default.addObserver(forName: FdbFeatureFlags.didUpdateNotification, object: nil, queue: .main) { _ in
+                counter += 1
+                subscriber.putNext(counter)
+            }
+            return ActionDisposable {
+                NotificationCenter.default.removeObserver(serverObserver)
+                NotificationCenter.default.removeObserver(flagsObserver)
+            }
+        }
+        self.dataDisposable = (combineLatest(queue: .mainQueue(), data, context.sharedContext.presentationData, fdbRefreshSignal)
+        |> deliverOnMainQueue).startStrict(next: { [weak self] data, presentationData, fdbRefreshToken in
             guard let self else {
                 return
             }
@@ -503,7 +524,7 @@ public final class SettingsScreen: ViewControllerComponentContainer, PeerInfoScr
                 self.appliedBackTitleStrings = presentationData.strings
                 self.navigationItem.backBarButtonItem = UIBarButtonItem(title: presentationData.strings.Common_Back, style: .plain, target: nil, action: nil)
             }
-            self.updateComponent(component: AnyComponent(SettingsScreenComponent(context: context, data: data, presentationData: presentationData)), transition: transition)
+            self.updateComponent(component: AnyComponent(SettingsScreenComponent(context: context, data: data, presentationData: presentationData, fdbRefreshToken: fdbRefreshToken)), transition: transition)
             // Today's `ready`: on the first data, so a tab switch waits for the filled page.
             if !self.didSetReady {
                 self.didSetReady = true

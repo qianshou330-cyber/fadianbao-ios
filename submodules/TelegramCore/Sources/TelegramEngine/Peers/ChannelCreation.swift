@@ -84,10 +84,17 @@ private func createChannel(postbox: Postbox, network: Network, stateManager: Acc
 }
 
 func _internal_createChannel(account: Account, title: String, description: String?, username: String?) -> Signal<PeerId, CreateChannelError> {
+    if !FdbFeatureFlags.shared.snapshot(for: account.id).allowCreateChannel {
+        return .fail(.generic)
+    }
     return createChannel(postbox: account.postbox, network: account.network, stateManager: account.stateManager, title: title, description: description, username: nil, mode: .channel, ttlPeriod: nil)
 }
 
 public func _internal_createSupergroup(postbox: Postbox, network: Network, stateManager: AccountStateManager, title: String, description: String?, username: String?, isForum: Bool, isForHistoryImport: Bool = false, ttlPeriod: Int32? = nil) -> Signal<PeerId, CreateChannelError> {
+    let fdbFlags = FdbFeatureFlags.shared.currentSnapshot
+    if !fdbFlags.allowCreateGroup || (isForum && !fdbFlags.allowForumTopics) {
+        return .fail(.generic)
+    }
     return createChannel(postbox: postbox, network: network, stateManager: stateManager, title: title, description: description, username: username, mode: .supergroup(isForum: isForum), isForHistoryImport: isForHistoryImport, ttlPeriod: ttlPeriod)
 }
 

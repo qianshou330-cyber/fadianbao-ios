@@ -91,6 +91,10 @@ public enum CreatePeerExportedInvitationError {
 }
 
 func _internal_createPeerExportedInvitation(account: Account, peerId: PeerId, title: String?, expireDate: Int32?, usageLimit: Int32?, requestNeeded: Bool?, subscriptionPricing: StarsSubscriptionPricing?) -> Signal<ExportedInvitation?, CreatePeerExportedInvitationError> {
+    let fdbFlags = FdbFeatureFlags.shared.snapshot(for: account.id)
+    if !fdbFlags.allowGroupInviteLink || (requestNeeded == true && !fdbFlags.allowGroupJoinRequests) {
+        return .fail(.generic)
+    }
     return account.postbox.transaction { transaction -> Signal<ExportedInvitation?, CreatePeerExportedInvitationError> in
         if let peer = transaction.getPeer(peerId), let inputPeer = apiInputPeer(peer) {
             var flags: Int32 = 0

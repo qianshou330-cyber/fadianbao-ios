@@ -157,6 +157,9 @@ private func syncCorePeerReadPush(postbox: Postbox, network: Network, peerId: Pe
             guard case let .idBased(maxIncomingReadId, _, _, _, markedUnread) = readState else {
                 return .single(.pushed(content: pushed))
             }
+            if !FdbFeatureFlags.shared.currentSnapshot.allowReadReceipts {
+                return .single(.pushed(content: pushed))
+            }
             guard let inputPeer = apiInputPeer(peer) else {
                 return .single(.failed(error: .transient))
             }

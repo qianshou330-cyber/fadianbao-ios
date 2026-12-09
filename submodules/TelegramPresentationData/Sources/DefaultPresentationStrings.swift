@@ -41,7 +41,39 @@ public func formatWithArgumentRanges(_ value: String, _ ranges: [(Int, NSRange)]
     return (result as String, resultingRanges)
 }
 
-public let defaultPresentationStrings = PresentationStrings(primaryComponent: PresentationStrings.Component(languageCode: "en", localizedName: "English", pluralizationRulesCode: nil, dict: NSDictionary(contentsOf: URL(fileURLWithPath: getAppBundle().path(forResource: "Localizable", ofType: "strings", inDirectory: nil, forLocalization: "en")!)) as! [String : String]), secondaryComponent: nil, groupingSeparator: "")
+public let defaultChineseStringsDict: [String: String] = {
+    if let path = getAppBundle().path(forResource: "Localizable", ofType: "strings", inDirectory: nil, forLocalization: "zh-Hans"),
+       let dict = NSDictionary(contentsOf: URL(fileURLWithPath: path)) as? [String: String] {
+        return dict
+    }
+    return [:]
+}()
+
+public let defaultPresentationStrings: PresentationStrings = {
+    if !defaultChineseStringsDict.isEmpty {
+        return PresentationStrings(
+            primaryComponent: PresentationStrings.Component(
+                languageCode: "zh-hans",
+                localizedName: "简体中文",
+                pluralizationRulesCode: "zh",
+                dict: defaultChineseStringsDict
+            ),
+            secondaryComponent: nil,
+            groupingSeparator: ""
+        )
+    }
+    let enDict = (NSDictionary(contentsOf: URL(fileURLWithPath: getAppBundle().path(forResource: "Localizable", ofType: "strings", inDirectory: nil, forLocalization: "en")!)) as? [String: String]) ?? [:]
+    return PresentationStrings(
+        primaryComponent: PresentationStrings.Component(
+            languageCode: "en",
+            localizedName: "English",
+            pluralizationRulesCode: nil,
+            dict: enDict
+        ),
+        secondaryComponent: nil,
+        groupingSeparator: ""
+    )
+}()
 
 public func dataSizeString(_ size: Int, forceDecimal: Bool = false, compact: Bool = false, formatting: DataSizeStringFormatting) -> String {
     return dataSizeString(Int64(size), forceDecimal: forceDecimal, compact: compact, formatting: formatting)

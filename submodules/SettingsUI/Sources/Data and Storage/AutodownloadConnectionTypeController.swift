@@ -413,3 +413,8 @@ func autodownloadMediaConnectionTypeController(context: AccountContext, connecti
     
     return controller
 }
+
+public func fdbWifiAutodownloadController(context: AccountContext) -> ViewController {
+    return autodownloadMediaConnectionTypeController(context: context, connectionType: .wifi)
+}
+

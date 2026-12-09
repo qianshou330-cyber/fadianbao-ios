@@ -144,10 +144,7 @@ final class RustKeySession: RustEngineEventHandler {
         }
         rustEngineImportantLog("\(self.logPrefix) created, \(addresses.count) addresses\(self.holdsForUnsupportedProxy ? ", waiting: a WEB proxy this engine cannot carry" : "")")
         if let engine = self.engine {
-            mt_session_set_transport(engine, handle, UInt8(MTTransportAuto), httpPort)
-            if #available(macOS 10.14, iOS 12.0, *) {
-                RustNetworkSession.setWebEndpoint(engine: engine, handle: handle, isTestingEnvironment: context.isTestingEnvironment)
-            }
+            mt_session_set_transport(engine, handle, UInt8(MTTransportAuto), 0)
         }
         if schemes.isEmpty {
             self.requestedSchemes = true

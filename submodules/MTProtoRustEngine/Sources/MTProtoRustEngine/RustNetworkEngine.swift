@@ -14,13 +14,13 @@ final class RustNetworkEngine: NetworkEngine {
     private let actions: RustEngineActions
     private let mainDatacenterIds = Atomic<Set<Int>>(value: Set())
 
-    init(runtime: RustEngineRuntime, context: MTContext, serverPublicKeys: [String]? = nil, httpPort: UInt16 = 80) {
+    init(runtime: RustEngineRuntime, context: MTContext, serverPublicKeys: [String]? = nil, httpPort: UInt16 = 0) {
         self.runtime = runtime
         self.context = context
         let serverPublicKeys: [String] = serverPublicKeys ?? MTDatacenterAuthDefaultPublicKeys(!context.isTestingEnvironment)
         self.serverPublicKeys = serverPublicKeys
-        self.httpPort = httpPort
-        self.actions = RustEngineActions(runtime: runtime, context: context, serverPublicKeys: serverPublicKeys, httpPort: httpPort)
+        self.httpPort = 0
+        self.actions = RustEngineActions(runtime: runtime, context: context, serverPublicKeys: serverPublicKeys, httpPort: 0)
     }
 
     func makeSession(datacenterId: Int, role: NetworkEngineSessionRole, usageCalculationInfo: MTNetworkUsageCalculationInfo?, delegate: NetworkEngineSessionDelegate?) -> NetworkEngineSession {

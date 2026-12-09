@@ -252,21 +252,43 @@ extension ChatControllerImpl {
                 canSendPolls = false
             }
             
+            let fdbFlags = FdbFeatureFlags.shared.snapshot(for: self.context.account.id)
+            if !fdbFlags.allowCreatePoll {
+                canSendPolls = false
+            }
+            if !fdbFlags.allowTodoLists {
+                canSendTodos = false
+            }
+            if !fdbFlags.allowSendImage {
+                bannedSendPhotos = (Int32.max, false)
+            }
+            if !fdbFlags.allowSendVideo {
+                bannedSendVideos = (Int32.max, false)
+            }
+            if !fdbFlags.allowSendFile {
+                bannedSendFiles = (Int32.max, false)
+            }
+            
             var availableButtons: [AttachmentButtonType] = []
             if let editingSubject {
                 // Only what can become the edited message's media. Everything that would send a new
                 // message (location, contact, poll, todo, money, gifts, bots, rich text) is left out.
-                if editingSubject.mediaOptions?.contains(.imageOrVideo) ?? true {
+                if (editingSubject.mediaOptions?.contains(.imageOrVideo) ?? true) && (fdbFlags.allowSendImage || fdbFlags.allowSendVideo) {
                     availableButtons.append(.gallery)
                 }
-                if editingSubject.mediaOptions?.contains(.file) ?? true {
+                if (editingSubject.mediaOptions?.contains(.file) ?? true) && (fdbFlags.allowSendFile || fdbFlags.allowSendOriginalImage) {
                     availableButtons.append(.file)
                 }
                 if availableButtons.isEmpty {
                     return
                 }
             } else {
-                availableButtons = [.gallery, .file]
+                if fdbFlags.allowSendImage || fdbFlags.allowSendVideo {
+                    availableButtons.append(.gallery)
+                }
+                if fdbFlags.allowSendFile || fdbFlags.allowSendOriginalImage {
+                    availableButtons.append(.file)
+                }
                 if banSendText == nil {
                     availableButtons.append(.location)
                     availableButtons.append(.contact)
@@ -278,6 +300,11 @@ extension ChatControllerImpl {
 
                 if canSendTodos {
                     availableButtons.insert(.todo, at: max(0, availableButtons.count - 1))
+                }
+                if availableButtons.isEmpty {
+                    let presentationData = self.context.sharedContext.currentPresentationData.with { $0 }
+                    self.present(UndoOverlayController(presentationData: presentationData, content: .banned(text: "管理员已关闭附件发送功能。"), elevatedLayout: false, animateInAsReplacement: false, action: { _ in return false }), in: .window(.root))
+                    return
                 }
 
                 if "".isEmpty {

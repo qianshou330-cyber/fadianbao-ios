@@ -236,29 +236,45 @@ extension SettingsScreenComponent.View {
                 }
                 continue
             }
+            let fdbFlags = FdbFeatureFlags.shared.snapshot(for: context.account.id)
             if section.isEmpty {
-                // Add Another Account and its comment (Premium-aware, today's), then Log Out.
-                var hasPremiumAccounts = false
-                if data.peer?.isPremium == true && !context.account.testingEnvironment {
-                    hasPremiumAccounts = true
+                var nextTop = minY
+                if fdbFlags.allowMultiAccount {
+                    // Add Another Account and its comment (Premium-aware, today's), then Log Out.
+                    var hasPremiumAccounts = false
+                    if data.peer?.isPremium == true && !context.account.testingEnvironment {
+                        hasPremiumAccounts = true
+                    }
+                    for (accountContext, peer, _) in data.globalSettings?.accountsAndPeers ?? [] where !accountContext.account.testingEnvironment && peer.isPremium {
+                        hasPremiumAccounts = true
+                        break
+                    }
+                    let addRow = self.centeredActionRow("settings_edit_addAccount", title: strings.Settings_AddAnotherAccount, color: cardColors.accentAction, fontSize: fontSize)
+                    usedContents.insert(addRow.id)
+                    let addFrame = card("addAccount", rows: [addRow], top: minY)
+                    usedComments.insert("addAccountHelp")
+                    bottom = comment("addAccountHelp", text: hasPremiumAccounts ? strings.Settings_AddAnotherAccount_PremiumHelp : strings.Settings_AddAnotherAccount_Help, top: addFrame.maxY, onLink: nil)
+                    nextTop = bottom + ProfileHeaderMetrics.cardSpacing
                 }
-                for (accountContext, peer, _) in data.globalSettings?.accountsAndPeers ?? [] where !accountContext.account.testingEnvironment && peer.isPremium {
-                    hasPremiumAccounts = true
-                    break
-                }
-                let addRow = self.centeredActionRow("settings_edit_addAccount", title: strings.Settings_AddAnotherAccount, color: cardColors.accentAction, fontSize: fontSize)
-                usedContents.insert(addRow.id)
-                let addFrame = card("addAccount", rows: [addRow], top: minY)
-                usedComments.insert("addAccountHelp")
-                bottom = comment("addAccountHelp", text: hasPremiumAccounts ? strings.Settings_AddAnotherAccount_PremiumHelp : strings.Settings_AddAnotherAccount_Help, top: addFrame.maxY, onLink: nil)
                 let logoutRow = self.centeredActionRow("settings_edit_logout", title: strings.Settings_Logout, color: cardColors.destructiveAction, fontSize: fontSize)
                 usedContents.insert(logoutRow.id)
-                let logoutFrame = card("logout", rows: [logoutRow], top: bottom + ProfileHeaderMetrics.cardSpacing)
+                let logoutFrame = card("logout", rows: [logoutRow], top: nextTop)
                 bottom = logoutFrame.maxY
                 continue
             }
             var rows: [ProfileInfoCardView.Row] = []
             for row in section {
+                if let rowAction = profileMyProfileEditRowAction(row) {
+                    if case .editPhoneNumber = rowAction {
+                        continue
+                    }
+                    if case .editUsername = rowAction, !fdbFlags.allowChangeUsername {
+                        continue
+                    }
+                    if case .openUserAppearance = rowAction, !fdbFlags.allowChangeProfile {
+                        continue
+                    }
+                }
                 let id = SettingsScreenComponent.View.editRowId(row)
                 if let actionRow = ProfileScreenComponent.View.editActionRow(row, strings: strings, colors: cardColors, fontSize: fontSize, compactName: "", resetIcon: nil) {
                     var actionRow = actionRow

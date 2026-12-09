@@ -18,6 +18,11 @@ private func sanitizedFileNameComponent(_ value: String) -> String? {
 }
 
 func saveMediaToFiles(context: AccountContext, fileReference: FileMediaReference, present: @escaping (ViewController, Any?) -> Void) -> Disposable {
+    if !FdbFeatureFlags.shared.snapshot(for: context.account.id).allowMediaDownload {
+        let presentationData = context.sharedContext.currentPresentationData.with { $0 }
+        present(textAlertController(context: context, title: "无法导出媒体", text: "管理员已关闭媒体下载与导出功能。", actions: [TextAlertAction(type: .defaultAction, title: presentationData.strings.Common_OK, action: {})]), nil)
+        return EmptyDisposable
+    }
     var title: String?
     var performer: String?
     for attribute in fileReference.media.attributes {

@@ -2590,12 +2590,30 @@ final class PeerInfoScreenNode: ViewControllerTracingNode, PeerInfoScreenNodePro
             reactionSourceMessage = .single(nil)
         }
 
+        let fdbRefreshSignal = Signal<Int, NoError> { subscriber in
+            var counter = 0
+            subscriber.putNext(counter)
+            let serverObserver = NotificationCenter.default.addObserver(forName: FdbServerConfig.didChangeNotification, object: nil, queue: .main) { _ in
+                counter += 1
+                subscriber.putNext(counter)
+            }
+            let flagsObserver = NotificationCenter.default.addObserver(forName: FdbFeatureFlags.didUpdateNotification, object: nil, queue: .main) { _ in
+                counter += 1
+                subscriber.putNext(counter)
+            }
+            return ActionDisposable {
+                NotificationCenter.default.removeObserver(serverObserver)
+                NotificationCenter.default.removeObserver(flagsObserver)
+            }
+        }
+
         self.dataDisposable = combineLatest(
             queue: Queue.mainQueue(),
             screenData,
             self.forceIsContactPromise.get(),
-            reactionSourceMessage
-        ).startStrict(next: { [weak self] data, forceIsContact, reactionSourceMessage in
+            reactionSourceMessage,
+            fdbRefreshSignal
+        ).startStrict(next: { [weak self] data, forceIsContact, reactionSourceMessage, _ in
             guard let strongSelf = self else {
                 return
             }
@@ -3848,7 +3866,7 @@ final class PeerInfoScreenNode: ViewControllerTracingNode, PeerInfoScreenNodePro
                 return
             }
             if case let .user(peer) = peer, let username = peer.addressName {
-                strongSelf.openShareLink(url: "https://t.me/\(username)")
+                strongSelf.openShareLink(url: "fdb://resolve?domain=\(username)")
             }
         })
     }

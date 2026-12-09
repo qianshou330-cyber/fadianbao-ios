@@ -354,8 +354,21 @@ public final class ShareScreen: ViewControllerComponentContainer {
                 showInChat(message)
             }))
         }
+        let fdbFlags = FdbFeatureFlags.shared.snapshot(for: context.account.id)
+        var effectiveExternalShare = externalShare
+        if !fdbFlags.allowMediaDownload {
+            if case .saveToCameraRoll = preferredAction {
+                preferredAction = .default
+            }
+            switch subject {
+            case .image, .media, .messages:
+                effectiveExternalShare = false
+            default:
+                break
+            }
+        }
         self.preferredAction = preferredAction
-        self.externalShareSubject = externalShareSubject
+        self.externalShareSubject = effectiveExternalShare ? externalShareSubject : nil
         self.shareAsLink = shareAsLink
         self.model = ShareScreenState(context: context)
         self.model.defersItemsUntilFirstLoad = externalConfiguration != nil
@@ -365,7 +378,7 @@ public final class ShareScreen: ViewControllerComponentContainer {
             contentReady.set(.single(true))
         }
         self.caption = NSAttributedString(string: presetText ?? "")
-        super.init(context: context, component: ShareScreenComponent(model: self.model, sender: self.sender, externalShare: externalShare, initialCaption: self.caption, hasStory: shareStory != nil, animateOut: self.animateOut), navigationBarAppearance: .none, statusBarStyle: .ignore, theme: forceTheme.map { .custom($0) } ?? .default, updatedPresentationData: updatedPresentationData)
+        super.init(context: context, component: ShareScreenComponent(model: self.model, sender: self.sender, externalShare: effectiveExternalShare, initialCaption: self.caption, hasStory: shareStory != nil, animateOut: self.animateOut), navigationBarAppearance: .none, statusBarStyle: .ignore, theme: forceTheme.map { .custom($0) } ?? .default, updatedPresentationData: updatedPresentationData)
         self.navigationPresentation = .flatModal
         self.configureSender()
         if let externalConfiguration {
@@ -709,12 +722,28 @@ public final class ShareScreen: ViewControllerComponentContainer {
             if self.copyIsLink, let linkCopied = self.linkCopied { linkCopied(self.effectiveStartTimestamp) } else { self.actionCompleted?() }
             self.close()
         } else {
+            let flags = FdbFeatureFlags.shared.snapshot(for: self.context.account.id)
+            switch self.subject {
+            case .messages, .media, .image:
+                if !flags.allowForward {
+                    let presentationData = self.context.sharedContext.currentPresentationData.with { $0 }
+                    self.present(UndoOverlayController(presentationData: presentationData, content: .banned(text: "管理员已关闭消息转发功能。"), elevatedLayout: false, animateInAsReplacement: false, action: { _ in return false }), in: .window(.root))
+                    return
+                }
+            default:
+                break
+            }
             self.sender.send(peers: self.model.selection.peers, topics: self.model.selection.topics, caption: caption, hidesSenderNames: self.hidesSenderNames)
         }
     }
 
     private func saveMedia() {
         guard !self.isSaving else { return }
+        if !FdbFeatureFlags.shared.snapshot(for: self.context.account.id).allowMediaDownload {
+            let presentationData = self.context.sharedContext.currentPresentationData.with { $0 }
+            self.present(UndoOverlayController(presentationData: presentationData, content: .banned(text: "管理员已关闭媒体下载与保存功能。"), elevatedLayout: false, animateInAsReplacement: false, action: { _ in return false }), in: .window(.root))
+            return
+        }
         var references: [(MediaResourceUserLocation, AnyMediaReference)] = []
         switch self.subject {
         case let .image(representations):
@@ -750,6 +779,16 @@ public final class ShareScreen: ViewControllerComponentContainer {
 
     fileprivate func externalShare() {
         guard !self.sender.isSending else { return }
+        if !FdbFeatureFlags.shared.snapshot(for: self.context.account.id).allowMediaDownload {
+            switch self.subject {
+            case .image, .media, .messages:
+                let presentationData = self.context.sharedContext.currentPresentationData.with { $0 }
+                self.present(UndoOverlayController(presentationData: presentationData, content: .banned(text: "管理员已关闭媒体下载与导出功能。"), elevatedLayout: false, animateInAsReplacement: false, action: { _ in return false }), in: .window(.root))
+                return
+            default:
+                break
+            }
+        }
         if self.externalShareSubject != nil || self.effectiveCopyText != nil {
             self.externalShareStarted?()
         }

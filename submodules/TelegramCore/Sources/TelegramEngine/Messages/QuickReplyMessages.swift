@@ -311,6 +311,9 @@ func _internal_shortcutMessageList(account: Account, onlyRemote: Bool) -> Signal
 }
 
 func _internal_editMessageShortcut(account: Account, id: Int32, shortcut: String) -> Signal<Never, NoError> {
+    if !FdbFeatureFlags.shared.snapshot(for: account.id).allowQuickReplies {
+        return .complete()
+    }
     let remoteApply = account.network.request(Api.functions.messages.editQuickReplyShortcut(shortcutId: id, shortcut: shortcut))
     |> `catch` { _ -> Signal<Api.Bool, NoError> in
         return .single(.boolFalse)

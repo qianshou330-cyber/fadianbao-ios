@@ -121,8 +121,13 @@ extension SettingsScreen {
 
     func openSettings(_ destination: SettingsDestination) {
         let context = self.context
+        let fdbFlags = FdbFeatureFlags.shared.snapshot(for: context.account.id)
         switch destination {
         case .avatar:
+            guard fdbFlags.allowChangeAvatar else {
+                self.present(textAlertController(context: context, title: nil, text: "管理员已关闭更换头像功能。", actions: [TextAlertAction(type: .defaultAction, title: self.presentationData.strings.Common_OK, action: {})]), in: .window(.root))
+                return
+            }
             self.openAvatarForEditing()
         case .edit:
             self.activateEdit()
@@ -141,8 +146,16 @@ extension SettingsScreen {
                 })
             }
         case .stories:
+            guard fdbFlags.allowStories else {
+                self.present(textAlertController(context: context, title: nil, text: "管理员已关闭动态功能。", actions: [TextAlertAction(type: .defaultAction, title: self.presentationData.strings.Common_OK, action: {})]), in: .window(.root))
+                return
+            }
             self.trimPush(PeerInfoStoryGridScreen(context: context, peerId: context.account.peerId, scope: .saved))
         case .savedMessages:
+            guard fdbFlags.allowSavedMessages else {
+                self.present(textAlertController(context: context, title: nil, text: "管理员已关闭收藏夹功能。", actions: [TextAlertAction(type: .defaultAction, title: self.presentationData.strings.Common_OK, action: {})]), in: .window(.root))
+                return
+            }
             let _ = (context.engine.data.get(TelegramEngine.EngineData.Item.Peer.Peer(id: context.account.peerId))
             |> deliverOnMainQueue).startStandalone(next: { [weak self] peer in
                 guard let self, let peer, let navigationController = self.navigationController as? NavigationController else {
@@ -151,6 +164,10 @@ extension SettingsScreen {
                 context.sharedContext.navigateToChatController(NavigateToChatControllerParams(navigationController: navigationController, context: context, chatLocation: .peer(peer)))
             })
         case .recentCalls:
+            guard fdbFlags.allowVoiceCall || fdbFlags.allowVideoCall else {
+                self.present(textAlertController(context: context, title: nil, text: "管理员已关闭通话功能。", actions: [TextAlertAction(type: .defaultAction, title: self.presentationData.strings.Common_OK, action: {})]), in: .window(.root))
+                return
+            }
             self.trimPush(CallListController(context: context, mode: .navigation))
         case .contacts:
             self.trimPush(ContactsController(context: context, mode: .navigation))
@@ -201,11 +218,7 @@ extension SettingsScreen {
                 })
             }
         case .passwordSetup:
-            // Today's: the suggestion is dismissed 0.6 s after the screen opens, set up or not (Q §10 #9, kept).
-            DispatchQueue.main.asyncAfter(deadline: DispatchTime.now() + 0.6, execute: {
-                let _ = context.engine.notices.dismissServerProvidedSuggestion(suggestion: ServerProvidedSuggestion.setupPassword.id).startStandalone()
-            })
-            self.trimPush(context.sharedContext.makeSetupTwoFactorAuthController(context: context))
+            return
         case .dataAndStorage:
             self.trimPush(dataAndStorageController(context: context))
         case .appearance:
@@ -255,38 +268,30 @@ extension SettingsScreen {
         case .tips:
             self.openTips()
         case .phoneNumber:
-            guard !self.presentAccountFrozenInfoIfNeeded() else {
+            // FaDianBao uses username + invite code authentication; phone change is disabled.
+            self.present(textAlertController(context: context, title: nil, text: "发电报使用账号与邀请码体系，不支持更换手机号。", actions: [TextAlertAction(type: .defaultAction, title: self.presentationData.strings.Common_OK, action: {})]), in: .window(.root))
+        case .username:
+            guard FdbFeatureFlags.shared.snapshot(for: context.account.id).allowChangeUsername else {
+                self.present(textAlertController(context: context, title: nil, text: "管理员已关闭修改用户名功能。", actions: [TextAlertAction(type: .defaultAction, title: self.presentationData.strings.Common_OK, action: {})]), in: .window(.root))
                 return
             }
-            if case let .user(user) = self.currentData?.peer, let phoneNumber = user.phone {
-                let introController = PrivacyIntroController(context: context, mode: .changePhoneNumber(phoneNumber), proceedAction: { [weak self] in
-                    if let navigationController = self?.navigationController as? NavigationController {
-                        navigationController.replaceTopController(ChangePhoneNumberController(context: context), animated: true)
-                    }
-                })
-                self.trimPush(introController)
-            }
-        case .username:
             guard !self.presentAccountFrozenInfoIfNeeded() else {
                 return
             }
             self.trimPush(usernameSetupController(context: context))
         case .addAccount:
+            guard FdbFeatureFlags.shared.snapshot(for: context.account.id).allowMultiAccount else {
+                self.present(textAlertController(context: context, title: nil, text: "管理员已关闭多账号功能。", actions: [TextAlertAction(type: .defaultAction, title: self.presentationData.strings.Common_OK, action: {})]), in: .window(.root))
+                return
+            }
             self.addAccount()
         case .logout:
-            if case let .user(user) = self.currentData?.peer, let phoneNumber = user.phone, let navigationController = self.navigationController as? NavigationController {
-                self.push(logoutOptionsController(context: context, navigationController: navigationController, canAddAccounts: true, phoneNumber: phoneNumber))
+            if case let .user(user) = self.currentData?.peer, let navigationController = self.navigationController as? NavigationController {
+                let phoneNumber = user.phone ?? ""
+                self.push(logoutOptionsController(context: context, navigationController: navigationController, canAddAccounts: FdbFeatureFlags.shared.snapshot(for: context.account.id).allowMultiAccount, phoneNumber: phoneNumber))
             }
         case .rememberPassword:
-            let controller = TwoFactorDataInputScreen(sharedContext: context.sharedContext, engine: .authorized(context.engine), mode: .rememberPassword(doneText: self.presentationData.strings.TwoFactorSetup_Done_Action), stateUpdated: { _ in
-            }, presentation: .modalInLargeLayout)
-            controller.twoStepAuthSettingsController = { configuration in
-                return twoStepVerificationUnlockSettingsController(context: context, mode: .access(intro: false, data: .single(TwoStepVerificationUnlockSettingsControllerData.access(configuration: TwoStepVerificationAccessConfiguration(configuration: configuration, password: nil)))))
-            }
-            controller.passwordRemembered = {
-                let _ = context.engine.notices.dismissServerProvidedSuggestion(suggestion: ServerProvidedSuggestion.validatePassword.id).startStandalone()
-            }
-            self.trimPush(controller)
+            return
         case .emojiStatus:
             self.openEmojiStatusSetup()
         case .profileColor:

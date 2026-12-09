@@ -67,6 +67,9 @@ public extension ExportedChatFolderLink {
 }
 
 func _internal_exportChatFolder(account: Account, filterId: Int32, title: String, peerIds: [PeerId]) -> Signal<ExportedChatFolderLink, ExportChatFolderError> {
+    if !FdbFeatureFlags.shared.snapshot(for: account.id).allowSharedFolders {
+        return .fail(.generic)
+    }
     return account.postbox.transaction { transaction -> [Api.InputPeer] in
         return peerIds.compactMap(transaction.getPeer).compactMap(apiInputPeer)
     }

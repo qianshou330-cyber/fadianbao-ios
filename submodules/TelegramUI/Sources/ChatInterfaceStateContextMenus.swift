@@ -53,7 +53,7 @@ private struct MessageContextMenuData {
 }
 
 func canEditMessage(context: AccountContext, limitsConfiguration: EngineConfiguration.Limits, message: EngineRawMessage) -> Bool {
-    if !FdbFeatureFlags.shared.allowEditMessage {
+    if !FdbFeatureFlags.shared.snapshot(for: context.account.id).allowEditMessage {
         return false
     }
     return canEditMessage(accountPeerId: context.account.peerId, limitsConfiguration: limitsConfiguration, message: message)
@@ -464,8 +464,9 @@ private func ephemeralReplacementContextMenuItems(chatPresentationInterfaceState
         }
 
         if let replacementMessage {
+            let fdbFlags = FdbFeatureFlags.shared.snapshot(for: context.account.id)
             let isForwardingDisabled = (replacementMessage.attributes.first(where: { $0 is EphemeralMessageAttribute }) as? EphemeralMessageAttribute)?.isForwardingDisabled ?? false
-            if !isForwardingDisabled && !isCopyProtected && !replacementMessage.containsSecretMedia && !replacementMessage.media.contains(where: { $0 is TelegramMediaAction || $0 is TelegramMediaExpiredContent }) {
+            if fdbFlags.allowForward && !isForwardingDisabled && !isCopyProtected && !replacementMessage.containsSecretMedia && !replacementMessage.media.contains(where: { $0 is TelegramMediaAction || $0 is TelegramMediaExpiredContent }) {
                 actions.append(.action(ContextMenuActionItem(text: chatPresentationInterfaceState.strings.Conversation_ContextMenuForward, icon: { theme in
                     return generateTintedImage(image: UIImage(bundleImageName: "Chat/Context Menu/Forward"), color: theme.actionSheet.primaryTextColor)
                 }, action: { _, f in
@@ -474,11 +475,13 @@ private func ephemeralReplacementContextMenuItems(chatPresentationInterfaceState
                 })))
             }
 
-            actions.append(.action(ContextMenuActionItem(text: chatPresentationInterfaceState.strings.Conversation_ContextMenuReport, icon: { theme in
-                return generateTintedImage(image: UIImage(bundleImageName: "Chat/Context Menu/Report"), color: theme.contextMenu.primaryColor)
-            }, action: { controller, _ in
-                interfaceInteraction.reportMessages([replacementMessage], controller)
-            })))
+            if fdbFlags.allowUserReports {
+                actions.append(.action(ContextMenuActionItem(text: chatPresentationInterfaceState.strings.Conversation_ContextMenuReport, icon: { theme in
+                    return generateTintedImage(image: UIImage(bundleImageName: "Chat/Context Menu/Report"), color: theme.contextMenu.primaryColor)
+                }, action: { controller, _ in
+                    interfaceInteraction.reportMessages([replacementMessage], controller)
+                })))
+            }
         }
 
         let subtitleFont = Font.regular(presentationData.listsFontSize.baseDisplaySize * 13.0 / 17.0)
@@ -1500,7 +1503,8 @@ func contextMenuForChatPresentationInterfaceState(chatPresentationInterfaceState
                 if let peerId = chatPresentationInterfaceState.chatLocation.peerId, peerId.namespace == Namespaces.Peer.SecretChat {
                     canTranslate = false
                 }
-                if canTranslate {
+                let fdbFlags = FdbFeatureFlags.shared.snapshot(for: context.account.id)
+                if canTranslate && fdbFlags.allowMessageTranslate {
                     actions.append(.action(ContextMenuActionItem(text: chatPresentationInterfaceState.strings.Conversation_ContextMenuTranslate, icon: { theme in
                         return generateTintedImage(image: UIImage(bundleImageName: "Chat/Context Menu/Translate"), color: theme.actionSheet.primaryTextColor)
                     }, action: { _, f in
@@ -1545,7 +1549,7 @@ func contextMenuForChatPresentationInterfaceState(chatPresentationInterfaceState
             }
         }
         
-        if resourceAvailable, !message.containsSecretMedia && !isCopyProtected {
+        if resourceAvailable, !message.containsSecretMedia && !isCopyProtected && FdbFeatureFlags.shared.snapshot(for: context.account.id).allowMediaDownload {
             var mediaReference: AnyMediaReference?
             var isVideo = false
             for media in message.effectiveMedia {
@@ -1779,7 +1783,7 @@ func contextMenuForChatPresentationInterfaceState(chatPresentationInterfaceState
                 canPin = false
             }
         }
-        if isMigrated {
+        if isMigrated || !FdbFeatureFlags.shared.snapshot(for: context.account.id).allowPinMessages {
             canPin = false
         }
         
@@ -1996,7 +2000,7 @@ func contextMenuForChatPresentationInterfaceState(chatPresentationInterfaceState
             })))
         }
 
-        if data.messageActions.options.contains(.forward) && FdbFeatureFlags.shared.allowForward {
+        if data.messageActions.options.contains(.forward) && FdbFeatureFlags.shared.snapshot(for: context.account.id).allowForward {
             if !isCopyProtected {
                 actions.append(.action(ContextMenuActionItem(text: chatPresentationInterfaceState.strings.Conversation_ContextMenuForward, icon: { theme in
                     return generateTintedImage(image: UIImage(bundleImageName: "Chat/Context Menu/Forward"), color: theme.actionSheet.primaryTextColor)
@@ -2007,7 +2011,7 @@ func contextMenuForChatPresentationInterfaceState(chatPresentationInterfaceState
             }
         }
         
-        if data.messageActions.options.contains(.report) && FdbFeatureFlags.shared.allowUserReports {
+        if data.messageActions.options.contains(.report) && FdbFeatureFlags.shared.snapshot(for: context.account.id).allowUserReports {
             actions.append(.action(ContextMenuActionItem(text: chatPresentationInterfaceState.strings.Conversation_ContextMenuReport, icon: { theme in
                 return generateTintedImage(image: UIImage(bundleImageName: "Chat/Context Menu/Report"), color: theme.actionSheet.primaryTextColor)
             }, action: { controller, f in
@@ -2930,6 +2934,21 @@ func chatAvailableMessageActionsImpl(engine: TelegramEngine, accountPeerId: Engi
             if !isPremium {
                 setTag = false
                 commonTags = nil
+            }
+
+            let fdbFlags = FdbFeatureFlags.shared.snapshot(for: engine.account.id)
+            if !fdbFlags.allowForward {
+                reducedOptions.remove(.forward)
+            }
+            if !fdbFlags.allowMediaDownload {
+                reducedOptions.remove(.externalShare)
+            }
+            if !fdbFlags.allowMessageRecall {
+                reducedOptions.remove(.deleteGlobally)
+                reducedOptions.remove(.unsendPersonal)
+            }
+            if !fdbFlags.allowUserReports {
+                reducedOptions.remove(.report)
             }
             
             return ChatAvailableMessageActions(options: reducedOptions, banAuthor: banPeer.flatMap(EnginePeer.init), banAuthors: banPeers.map(EnginePeer.init), disableDelete: disableDelete, isCopyProtected: isCopyProtected, setTag: setTag, editTags: commonTags ?? Set())

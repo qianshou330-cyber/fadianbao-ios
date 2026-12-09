@@ -1284,7 +1284,8 @@ public final class AuthorizationSequenceController: NavigationController, ASAuth
         return FdbAuthViewController(
             accountManager: self.sharedContext.accountManager,
             account: self.account,
-            presentationData: self.presentationData
+            presentationData: self.presentationData,
+            hasOtherAccounts: !self.otherAccountPhoneNumbers.1.isEmpty
         )
     }
 
