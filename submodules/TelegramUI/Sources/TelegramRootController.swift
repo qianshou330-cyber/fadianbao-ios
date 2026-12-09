@@ -306,6 +306,27 @@ public final class TelegramRootController: NavigationController, TelegramRootCon
         }
     }
 
+    private func fdbSimScrollSettingsDown() {
+        func findScrollView(in view: UIView) -> UIScrollView? {
+            if let sv = view as? UIScrollView, sv.contentSize.height > sv.bounds.height + 80.0 {
+                return sv
+            }
+            for sub in view.subviews {
+                if let found = findScrollView(in: sub) {
+                    return found
+                }
+            }
+            return nil
+        }
+        guard let rootView = self.accountSettingsController?.view,
+              let scrollView = findScrollView(in: rootView) else {
+            return
+        }
+        let maxOffsetY = max(0.0, scrollView.contentSize.height - scrollView.bounds.height + scrollView.adjustedContentInset.bottom)
+        let targetY = min(maxOffsetY, max(0.0, maxOffsetY - 40.0))
+        scrollView.setContentOffset(CGPoint(x: 0.0, y: targetY), animated: false)
+    }
+
     private func scheduleSimulatorDemoScreenIfNeeded() {
         let env = ProcessInfo.processInfo.environment
         guard let screen = env["FDB_SIM_DEMO_SCREEN"], !screen.isEmpty else {
@@ -315,8 +336,8 @@ public final class TelegramRootController: NavigationController, TelegramRootCon
         NSLog("[FdbSim] root screen=%@ peerId=%lld", screen, self.context.account.peerId.toInt64())
         switch screen {
         case "private_chat_media":
-            let targetUsername = env["FDB_SIM_CHAT_PEER"] ?? "admin"
-            DispatchQueue.main.asyncAfter(deadline: .now() + 2.5) { [weak self] in
+            let targetUsername = env["FDB_SIM_CHAT_PEER"] ?? "test02"
+            DispatchQueue.main.asyncAfter(deadline: .now() + 3.0) { [weak self] in
                 guard let self else { return }
                 let _ = (self.context.engine.peers.resolvePeerByName(name: targetUsername, referrer: nil)
                 |> filter { result in
@@ -357,14 +378,22 @@ public final class TelegramRootController: NavigationController, TelegramRootCon
             DispatchQueue.main.asyncAfter(deadline: .now() + 2.0) { [weak self] in
                 guard let self else { return }
                 self.openSettings(edit: false)
-                self.pushViewController(fdbWifiAutodownloadController(context: self.context), animated: false)
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.8) { [weak self] in
+                    guard let self else { return }
+                    let controller = fdbWifiAutodownloadController(context: self.context)
+                    self.pushViewController(controller, animated: false)
+                }
             }
         case "settings_admin_invite":
             DispatchQueue.main.asyncAfter(deadline: .now() + 2.5) { [weak self] in
-                self?.openSettings(edit: false)
+                guard let self else { return }
+                self.openSettings(edit: false)
+                DispatchQueue.main.asyncAfter(deadline: .now() + 2.0) { [weak self] in
+                    self?.fdbSimScrollSettingsDown()
+                }
             }
         case "feature_gate_blocked":
-            DispatchQueue.main.asyncAfter(deadline: .now() + 2.5) { [weak self] in
+            DispatchQueue.main.asyncAfter(deadline: .now() + 3.0) { [weak self] in
                 guard let self else { return }
                 let alert = UIAlertController(
                     title: "企业功能管控提示",
@@ -378,7 +407,7 @@ public final class TelegramRootController: NavigationController, TelegramRootCon
             DispatchQueue.main.asyncAfter(deadline: .now() + 2.0) { [weak self] in
                 guard let self else { return }
                 self.openSettings(edit: false)
-                DispatchQueue.main.asyncAfter(deadline: .now() + 0.8) { [weak self] in
+                DispatchQueue.main.asyncAfter(deadline: .now() + 1.0) { [weak self] in
                     guard let self else { return }
                     FdbUpdater.checkForUpdate { [weak self] result in
                         guard let self else { return }
