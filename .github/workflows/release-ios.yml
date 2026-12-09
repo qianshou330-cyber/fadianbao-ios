@@ -16,12 +16,18 @@ on:
         type: boolean
         required: false
         default: true
+      skip_ipa_build:
+        description: "Skip arm64 IPA build and run Simulator screenshot verification only"
+        type: boolean
+        required: false
+        default: false
 
 permissions:
   contents: write
 
 jobs:
   build-ios:
+    if: ${{ inputs.skip_ipa_build != true }}
     name: Build FaDianBao-iOS arm64 IPA (Xcode 27 / Bazel)
     runs-on: xcode-27
     timeout-minutes: 240
