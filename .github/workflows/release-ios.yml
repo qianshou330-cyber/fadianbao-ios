@@ -467,7 +467,7 @@ jobs:
             exit 1
           fi
 
-          # Pick best available iPhone Simulator
+          # Pick best available single-display iPhone Simulator (avoid dual-display iPhone Duo/Fold)
           SIM_UDID=$(python3 - <<'PY'
           import json, subprocess, sys
           data = json.loads(subprocess.check_output(["xcrun", "simctl", "list", "devices", "available", "-j"]))
@@ -476,16 +476,19 @@ jobs:
               if "iOS" not in runtime:
                   continue
               for dev in devices:
-                  if dev.get("isAvailable") and "iPhone" in dev.get("name", ""):
-                      candidates.append((runtime, dev["name"], dev["udid"]))
+                  name = dev.get("name", "")
+                  if dev.get("isAvailable") and "iPhone" in name:
+                      candidates.append((runtime, name, dev["udid"]))
           if not candidates:
               sys.exit(1)
-          for preferred in ("iPhone 16 Pro", "iPhone 16", "iPhone 15 Pro", "iPhone 15"):
-              for _, name, udid in candidates:
+          single = [c for c in candidates if "Duo" not in c[1] and "Fold" not in c[1]]
+          pool = single if single else candidates
+          for preferred in ("iPhone 17 Pro", "iPhone 17", "iPhone 16 Pro", "iPhone 16", "iPhone 15 Pro", "iPhone 15"):
+              for _, name, udid in pool:
                   if name == preferred:
                       print(udid)
                       sys.exit(0)
-          print(candidates[0][2])
+          print(pool[0][2])
           PY
           )
           echo "Selected Simulator UDID: ${SIM_UDID}"
@@ -527,22 +530,24 @@ jobs:
             SIMCTL_CHILD_FDB_SIM_PREFILL_USER="$extra_prefill" \
             xcrun simctl launch "$SIM_UDID" "$BUNDLE_ID"
             sleep "$wait_secs"
-            xcrun simctl io "$SIM_UDID" screenshot --type=png "${SHOTS_DIR}/${filename}"
+            if ! xcrun simctl io "$SIM_UDID" screenshot --type=png "${SHOTS_DIR}/${filename}" 2>/dev/null; then
+              xcrun simctl io "$SIM_UDID" screenshot --display=1 --type=png "${SHOTS_DIR}/${filename}"
+            fi
             echo "Captured ${filename} ($(stat -f%z "${SHOTS_DIR}/${filename}") bytes)"
           }
 
           # 1-4: Pre-login screens (cold launch zh-Hans, login, register invite, server switch dialog)
           reinstall_clean
-          capture_screen "01_cold_launch_zh.png" "cold_launch_zh" 4 "" "" ""
-          capture_screen "02_login_screen.png" "login_screen" 3 "" "" "${FDB_CI_TEST_USER:-test01}"
-          capture_screen "03_register_invite.png" "register_invite" 3 "" "" "new_member"
+          capture_screen "01_cold_launch_zh.png" "cold_launch_zh" 5 "" "" ""
+          capture_screen "02_login_screen.png" "login_screen" 4 "" "" "${FDB_CI_TEST_USER:-test01}"
+          capture_screen "03_register_invite.png" "register_invite" 4 "" "" "new_member"
           capture_screen "04_server_switch_dialog.png" "server_switch_dialog" 4 "" "" ""
 
           # 5-7, 9-10: Logged-in test user screens (chat list, 1v1 chat, autodownload files OFF, feature gate, updater)
           if [ -n "$FDB_CI_TEST_USER" ] && [ -n "$FDB_CI_TEST_PASS" ]; then
             reinstall_clean
-            capture_screen "05_chat_list.png" "chat_list" 10 "$FDB_CI_TEST_USER" "$FDB_CI_TEST_PASS" ""
-            capture_screen "06_private_chat_media.png" "private_chat_media" 7 "" "" ""
+            capture_screen "05_chat_list.png" "chat_list" 14 "$FDB_CI_TEST_USER" "$FDB_CI_TEST_PASS" ""
+            capture_screen "06_private_chat_media.png" "private_chat_media" 8 "" "" ""
             capture_screen "07_autodownload_files_off.png" "autodownload_files_off" 6 "" "" ""
             capture_screen "09_feature_gate_blocked.png" "feature_gate_blocked" 6 "" "" ""
             capture_screen "10_inapp_updater.png" "inapp_updater" 8 "" "" ""
@@ -553,7 +558,7 @@ jobs:
           # 8: Logged-in admin Settings screen (6-digit personal invite code + debranded footer)
           if [ -n "$FDB_CI_ADMIN_USER" ] && [ -n "$FDB_CI_ADMIN_PASS" ]; then
             reinstall_clean
-            capture_screen "08_settings_admin_invite.png" "settings_admin_invite" 10 "$FDB_CI_ADMIN_USER" "$FDB_CI_ADMIN_PASS" ""
+            capture_screen "08_settings_admin_invite.png" "settings_admin_invite" 14 "$FDB_CI_ADMIN_USER" "$FDB_CI_ADMIN_PASS" ""
           else
             echo "WARN: FDB_CI_ADMIN_USER/FDB_CI_ADMIN_PASS not set; skipping admin screenshot 08."
           fi
