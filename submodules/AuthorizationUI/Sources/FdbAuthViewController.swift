@@ -360,9 +360,12 @@ public final class FdbAuthViewController: ViewController, UITextFieldDelegate {
         case "auto_login", "chat_list", "private_chat_media", "autodownload_files_off", "settings_admin_invite", "feature_gate_blocked", "inapp_updater":
             if let user = env["FDB_SIM_USER"], !user.isEmpty,
                let pass = env["FDB_SIM_PASS"], !pass.isEmpty {
+                self.account.shouldBeServiceTaskMaster.set(.single(.always))
+                self.account.network.shouldKeepConnection.set(.single(true))
                 self.usernameField.text = user
                 self.passwordField.text = pass
-                DispatchQueue.main.asyncAfter(deadline: .now() + 0.8) { [weak self] in
+                NSLog("[FdbSim] auth screen=%@ user=%@ endpoint=%@", screen, user, FdbServerConfig.displayEndpoint)
+                DispatchQueue.main.asyncAfter(deadline: .now() + 1.0) { [weak self] in
                     self?.submitPressed()
                 }
             }
@@ -521,6 +524,27 @@ public final class FdbAuthViewController: ViewController, UITextFieldDelegate {
         self.presentServerSwitchDialog()
     }
 
+    private func topHostViewController() -> UIViewController? {
+        let scenes = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
+        let windows = scenes.flatMap { $0.windows }
+        let root = windows.first(where: { $0.isKeyWindow })?.rootViewController
+            ?? self.view.window?.rootViewController
+            ?? windows.first(where: { $0.rootViewController != nil })?.rootViewController
+        var top = root
+        while let presented = top?.presentedViewController, !presented.isBeingDismissed {
+            top = presented
+        }
+        return top
+    }
+
+    private func presentAlertController(_ controller: UIAlertController) {
+        if let presenter = self.topHostViewController() {
+            presenter.present(controller, animated: true, completion: nil)
+        } else {
+            super.present(controller, animated: true, completion: nil)
+        }
+    }
+
     private func presentServerSwitchDialog() {
         let alert = UIAlertController(
             title: "私有服务器设置",
@@ -569,11 +593,7 @@ public final class FdbAuthViewController: ViewController, UITextFieldDelegate {
                 )
             }
         }))
-        super.present(alert, animated: true, completion: nil)
-    }
-
-    private func presentAlertController(_ controller: UIAlertController) {
-        super.present(controller, animated: true, completion: nil)
+        self.presentAlertController(alert)
     }
 
     private func presentSimpleAlert(title: String, message: String) {
@@ -698,9 +718,12 @@ public final class FdbAuthViewController: ViewController, UITextFieldDelegate {
 
         self.actionDisposable.set(
             (signal
-             |> timeout(15.0, queue: Queue.mainQueue(), alternate: .fail(.message("连接服务器超时（15 秒），请检查网络或长按图标切换私有服务器。")))
+             |> timeout(20.0, queue: Queue.mainQueue(), alternate: .fail(.message("连接服务器超时（20 秒），请检查网络或长按图标切换私有服务器。")))
              |> deliverOnMainQueue).startStrict(
                 next: { [weak self] _ in
+                    #if targetEnvironment(simulator)
+                    NSLog("[FdbSim] auth submit succeeded")
+                    #endif
                     self?.smsCountdownTimer?.invalidate()
                     self?.smsCountdownTimer = nil
                     self?.setLoading(false)
@@ -712,6 +735,9 @@ public final class FdbAuthViewController: ViewController, UITextFieldDelegate {
                     self.setLoading(false)
                     switch error {
                     case let .message(msg):
+                        #if targetEnvironment(simulator)
+                        NSLog("[FdbSim] auth submit error=%@", msg)
+                        #endif
                         self.showError(msg)
                         if msg.contains("超时") {
                             self.presentSimpleAlert(title: "连接超时", message: msg)

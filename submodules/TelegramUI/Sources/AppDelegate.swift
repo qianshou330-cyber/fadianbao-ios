@@ -1711,7 +1711,14 @@ private func extractAccountManagerState(records: AccountRecordsView<TelegramAcco
             }
         }
         
-        if application.applicationState == .active {
+        var forceSimForeground = false
+        #if targetEnvironment(simulator)
+        if let simScreen = ProcessInfo.processInfo.environment["FDB_SIM_DEMO_SCREEN"], !simScreen.isEmpty {
+            forceSimForeground = true
+            NSLog("[FdbSim] AppDelegate forcing foreground active for screen=%@ appState=%d", simScreen, application.applicationState.rawValue)
+        }
+        #endif
+        if application.applicationState == .active || forceSimForeground {
             self.isInForegroundValue = true
             self.isInForegroundPromise.set(true)
             self.isActiveValue = true

@@ -538,19 +538,19 @@ jobs:
 
           # 1-4: Pre-login screens (cold launch zh-Hans, login, register invite, server switch dialog)
           reinstall_clean
-          capture_screen "01_cold_launch_zh.png" "cold_launch_zh" 5 "" "" ""
-          capture_screen "02_login_screen.png" "login_screen" 4 "" "" "${FDB_CI_TEST_USER:-test01}"
-          capture_screen "03_register_invite.png" "register_invite" 4 "" "" "new_member"
-          capture_screen "04_server_switch_dialog.png" "server_switch_dialog" 4 "" "" ""
+          capture_screen "01_cold_launch_zh.png" "cold_launch_zh" 10 "" "" ""
+          capture_screen "02_login_screen.png" "login_screen" 7 "" "" "${FDB_CI_TEST_USER:-test01}"
+          capture_screen "03_register_invite.png" "register_invite" 7 "" "" "new_member"
+          capture_screen "04_server_switch_dialog.png" "server_switch_dialog" 8 "" "" ""
 
           # 5-7, 9-10: Logged-in test user screens (chat list, 1v1 chat, autodownload files OFF, feature gate, updater)
           if [ -n "$FDB_CI_TEST_USER" ] && [ -n "$FDB_CI_TEST_PASS" ]; then
             reinstall_clean
-            capture_screen "05_chat_list.png" "chat_list" 14 "$FDB_CI_TEST_USER" "$FDB_CI_TEST_PASS" ""
-            capture_screen "06_private_chat_media.png" "private_chat_media" 8 "" "" ""
-            capture_screen "07_autodownload_files_off.png" "autodownload_files_off" 6 "" "" ""
-            capture_screen "09_feature_gate_blocked.png" "feature_gate_blocked" 6 "" "" ""
-            capture_screen "10_inapp_updater.png" "inapp_updater" 8 "" "" ""
+            capture_screen "05_chat_list.png" "chat_list" 22 "$FDB_CI_TEST_USER" "$FDB_CI_TEST_PASS" ""
+            capture_screen "06_private_chat_media.png" "private_chat_media" 12 "" "" ""
+            capture_screen "07_autodownload_files_off.png" "autodownload_files_off" 8 "" "" ""
+            capture_screen "09_feature_gate_blocked.png" "feature_gate_blocked" 8 "" "" ""
+            capture_screen "10_inapp_updater.png" "inapp_updater" 10 "" "" ""
           else
             echo "WARN: FDB_CI_TEST_USER/FDB_CI_TEST_PASS not set; skipping logged-in test-user screenshots 05-07, 09-10."
           fi
@@ -558,10 +558,15 @@ jobs:
           # 8: Logged-in admin Settings screen (6-digit personal invite code + debranded footer)
           if [ -n "$FDB_CI_ADMIN_USER" ] && [ -n "$FDB_CI_ADMIN_PASS" ]; then
             reinstall_clean
-            capture_screen "08_settings_admin_invite.png" "settings_admin_invite" 14 "$FDB_CI_ADMIN_USER" "$FDB_CI_ADMIN_PASS" ""
+            capture_screen "08_settings_admin_invite.png" "settings_admin_invite" 22 "$FDB_CI_ADMIN_USER" "$FDB_CI_ADMIN_PASS" ""
           else
             echo "WARN: FDB_CI_ADMIN_USER/FDB_CI_ADMIN_PASS not set; skipping admin screenshot 08."
           fi
+
+          echo "=== Filtered iOS Simulator Diagnostic Logs (FdbSim / MTProto) ==="
+          xcrun simctl spawn "$SIM_UDID" log show --last 6m --predicate 'process == "Telegram"' 2>/dev/null \
+            | grep -iE "FdbSim|MTProto|MTTcp|MTDatacenter|MTBind|MTRsa|Network|auth|error|fail" \
+            | tail -n 80 || true
 
           ls -lh "$SHOTS_DIR"
 

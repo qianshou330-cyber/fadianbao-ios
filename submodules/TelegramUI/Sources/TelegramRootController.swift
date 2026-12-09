@@ -285,14 +285,37 @@ public final class TelegramRootController: NavigationController, TelegramRootCon
     }
 
     #if targetEnvironment(simulator)
+    private func fdbSimTopViewController() -> UIViewController? {
+        let scenes = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
+        let windows = scenes.flatMap { $0.windows }
+        let root = windows.first(where: { $0.isKeyWindow })?.rootViewController
+            ?? self.view.window?.rootViewController
+            ?? windows.first(where: { $0.rootViewController != nil })?.rootViewController
+        var top = root
+        while let presented = top?.presentedViewController, !presented.isBeingDismissed {
+            top = presented
+        }
+        return top
+    }
+
+    private func fdbSimPresentAlert(_ alert: UIAlertController) {
+        if let presenter = self.fdbSimTopViewController() {
+            presenter.present(alert, animated: true, completion: nil)
+        } else {
+            self.present(alert, animated: true)
+        }
+    }
+
     private func scheduleSimulatorDemoScreenIfNeeded() {
         let env = ProcessInfo.processInfo.environment
         guard let screen = env["FDB_SIM_DEMO_SCREEN"], !screen.isEmpty else {
             return
         }
+        self.context.account.shouldBeServiceTaskMaster.set(.single(.always))
+        NSLog("[FdbSim] root screen=%@ peerId=%lld", screen, self.context.account.peerId.toInt64())
         switch screen {
         case "private_chat_media":
-            let targetUsername = env["FDB_SIM_CHAT_PEER"] ?? "test02"
+            let targetUsername = env["FDB_SIM_CHAT_PEER"] ?? "admin"
             DispatchQueue.main.asyncAfter(deadline: .now() + 2.5) { [weak self] in
                 guard let self else { return }
                 let _ = (self.context.engine.peers.resolvePeerByName(name: targetUsername, referrer: nil)
@@ -349,7 +372,7 @@ public final class TelegramRootController: NavigationController, TelegramRootCon
                     preferredStyle: .alert
                 )
                 alert.addAction(UIAlertAction(title: "确定", style: .default, handler: nil))
-                self.present(alert, animated: true)
+                self.fdbSimPresentAlert(alert)
             }
         case "inapp_updater":
             DispatchQueue.main.asyncAfter(deadline: .now() + 2.0) { [weak self] in
@@ -376,7 +399,7 @@ public final class TelegramRootController: NavigationController, TelegramRootCon
                         }
                         let alert = UIAlertController(title: title, message: message, preferredStyle: .alert)
                         alert.addAction(UIAlertAction(title: "确定", style: .default, handler: nil))
-                        self.present(alert, animated: true)
+                        self.fdbSimPresentAlert(alert)
                     }
                 }
             }
