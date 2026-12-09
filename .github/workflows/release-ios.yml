@@ -331,7 +331,7 @@ jobs:
 
   verify-simulator-screenshots:
     name: Verify iOS Simulator & Capture 10 Real Screenshots (ios_sim_arm64)
-    runs-on: macos-26
+    runs-on: xcode-27
     timeout-minutes: 180
 
     steps:
