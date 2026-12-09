@@ -572,6 +572,10 @@ public final class FdbAuthViewController: ViewController, UITextFieldDelegate {
         super.present(alert, animated: true, completion: nil)
     }
 
+    private func presentAlertController(_ controller: UIAlertController) {
+        super.present(controller, animated: true, completion: nil)
+    }
+
     private func presentSimpleAlert(title: String, message: String) {
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) { [weak self] in
             guard let self else {
@@ -579,7 +583,7 @@ public final class FdbAuthViewController: ViewController, UITextFieldDelegate {
             }
             let info = UIAlertController(title: title, message: message, preferredStyle: .alert)
             info.addAction(UIAlertAction(title: "确定", style: .default, handler: nil))
-            super.present(info, animated: true, completion: nil)
+            self.presentAlertController(info)
         }
     }
 

@@ -21,6 +21,11 @@ on:
         type: boolean
         required: false
         default: false
+      skip_simulator_screenshots:
+        description: "Skip Simulator screenshot job and run arm64 IPA build only"
+        type: boolean
+        required: false
+        default: false
 
 permissions:
   contents: write
@@ -330,6 +335,7 @@ jobs:
           fi
 
   verify-simulator-screenshots:
+    if: ${{ inputs.skip_simulator_screenshots != true }}
     name: Verify iOS Simulator & Capture 10 Real Screenshots (ios_sim_arm64)
     runs-on: xcode-27
     timeout-minutes: 180
