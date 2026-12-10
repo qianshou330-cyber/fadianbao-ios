@@ -479,6 +479,13 @@ jobs:
             exit 1
           fi
 
+          # Reclaim ~8GB RAM and ~25GB disk from Bazel JVM/caches BEFORE booting iOS Simulator (prevents macOS VM OOM deadlock!)
+          pkill -9 -f bazel 2>/dev/null || true
+          pkill -9 -f java 2>/dev/null || true
+          rm -rf /private/var/tmp/_bazel_fdb_sim /Users/Shared/bazel-sim-disk-cache /Users/Shared/fadianbao-ios-sim/bazel-out /Users/Shared/fadianbao-ios-sim/build/sim-artifacts 2>/dev/null || true
+          xcrun simctl shutdown all 2>/dev/null || true
+          df -h
+
           # Pick best available single-display iPhone Simulator (avoid dual-display iPhone Duo/Fold)
           SIM_UDID=$(python3 - <<'PY'
           import json, subprocess, sys
@@ -506,8 +513,29 @@ jobs:
           echo "Selected Simulator UDID: ${SIM_UDID}"
           echo "SIM_UDID=${SIM_UDID}" >> "$GITHUB_ENV"
 
+          run_with_timeout() {
+            local secs="$1"; shift
+            python3 - "$secs" "$@" <<'PY'
+          import subprocess, sys
+          t = int(sys.argv[1])
+          cmd = sys.argv[2:]
+          try:
+              r = subprocess.run(cmd, timeout=t)
+              sys.exit(r.returncode)
+          except subprocess.TimeoutExpired:
+              print(f"WARN: command timed out after {t}s: {' '.join(cmd)}", file=sys.stderr)
+              sys.exit(124)
+          PY
+          }
+
           xcrun simctl boot "$SIM_UDID" || true
-          xcrun simctl bootstatus "$SIM_UDID" -b
+          if ! run_with_timeout 240 xcrun simctl bootstatus "$SIM_UDID" -b; then
+            echo "WARN: bootstatus timed out; resetting simulator and retrying boot..."
+            xcrun simctl shutdown "$SIM_UDID" 2>/dev/null || true
+            xcrun simctl erase "$SIM_UDID" 2>/dev/null || true
+            xcrun simctl boot "$SIM_UDID" || true
+            run_with_timeout 240 xcrun simctl bootstatus "$SIM_UDID" -b
+          fi
           # Configure Simplified Chinese locale + clean status bar + suppress simulator keyboard onboarding
           xcrun simctl spawn "$SIM_UDID" defaults write "Apple Global Domain" AppleLanguages -array "zh-Hans-CN"
           xcrun simctl spawn "$SIM_UDID" defaults write "Apple Global Domain" AppleLocale -string "zh_CN"
@@ -526,7 +554,7 @@ jobs:
           reinstall_clean() {
             xcrun simctl terminate "$SIM_UDID" "$BUNDLE_ID" 2>/dev/null || true
             xcrun simctl uninstall "$SIM_UDID" "$BUNDLE_ID" 2>/dev/null || true
-            xcrun simctl install "$SIM_UDID" "$APP_BUNDLE"
+            run_with_timeout 120 xcrun simctl install "$SIM_UDID" "$APP_BUNDLE"
             xcrun simctl privacy "$SIM_UDID" grant all "$BUNDLE_ID" 2>/dev/null || true
             xcrun simctl privacy "$SIM_UDID" grant contacts "$BUNDLE_ID" 2>/dev/null || true
             xcrun simctl privacy "$SIM_UDID" grant photos "$BUNDLE_ID" 2>/dev/null || true
@@ -548,10 +576,10 @@ jobs:
             SIMCTL_CHILD_FDB_SIM_USER="$user_val" \
             SIMCTL_CHILD_FDB_SIM_PASS="$pass_val" \
             SIMCTL_CHILD_FDB_SIM_PREFILL_USER="$extra_prefill" \
-            xcrun simctl launch "$SIM_UDID" "$BUNDLE_ID"
+            run_with_timeout 45 xcrun simctl launch "$SIM_UDID" "$BUNDLE_ID"
             sleep "$wait_secs"
-            if ! xcrun simctl io "$SIM_UDID" screenshot --type=png "${SHOTS_DIR}/${filename}" 2>/dev/null; then
-              xcrun simctl io "$SIM_UDID" screenshot --display=1 --type=png "${SHOTS_DIR}/${filename}"
+            if ! run_with_timeout 45 xcrun simctl io "$SIM_UDID" screenshot --type=png "${SHOTS_DIR}/${filename}" 2>/dev/null; then
+              run_with_timeout 45 xcrun simctl io "$SIM_UDID" screenshot --display=1 --type=png "${SHOTS_DIR}/${filename}"
             fi
             echo "Captured ${filename} ($(stat -f%z "${SHOTS_DIR}/${filename}") bytes)"
           }
