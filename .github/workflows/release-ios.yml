@@ -576,12 +576,14 @@ jobs:
             SIMCTL_CHILD_FDB_SIM_USER="$user_val" \
             SIMCTL_CHILD_FDB_SIM_PASS="$pass_val" \
             SIMCTL_CHILD_FDB_SIM_PREFILL_USER="$extra_prefill" \
-            run_with_timeout 45 xcrun simctl launch "$SIM_UDID" "$BUNDLE_ID"
+            run_with_timeout 60 xcrun simctl launch "$SIM_UDID" "$BUNDLE_ID" || true
             sleep "$wait_secs"
-            if ! run_with_timeout 45 xcrun simctl io "$SIM_UDID" screenshot --type=png "${SHOTS_DIR}/${filename}" 2>/dev/null; then
-              run_with_timeout 45 xcrun simctl io "$SIM_UDID" screenshot --display=1 --type=png "${SHOTS_DIR}/${filename}"
+            if ! run_with_timeout 120 xcrun simctl io "$SIM_UDID" screenshot --type=png "${SHOTS_DIR}/${filename}" 2>/dev/null; then
+              run_with_timeout 120 xcrun simctl io "$SIM_UDID" screenshot --display=1 --type=png "${SHOTS_DIR}/${filename}" || echo "WARN: failed to capture ${filename}"
             fi
-            echo "Captured ${filename} ($(stat -f%z "${SHOTS_DIR}/${filename}") bytes)"
+            if [ -f "${SHOTS_DIR}/${filename}" ]; then
+              echo "Captured ${filename} ($(stat -f%z "${SHOTS_DIR}/${filename}") bytes)"
+            fi
           }
 
           # 1-3: Minimalist +86 two-step animated SMS login + subtle password mode
