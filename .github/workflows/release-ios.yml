@@ -529,12 +529,12 @@ jobs:
           }
 
           xcrun simctl boot "$SIM_UDID" || true
-          if ! run_with_timeout 240 xcrun simctl bootstatus "$SIM_UDID" -b; then
+          if ! run_with_timeout 600 xcrun simctl bootstatus "$SIM_UDID" -b; then
             echo "WARN: bootstatus timed out; resetting simulator and retrying boot..."
             xcrun simctl shutdown "$SIM_UDID" 2>/dev/null || true
             xcrun simctl erase "$SIM_UDID" 2>/dev/null || true
             xcrun simctl boot "$SIM_UDID" || true
-            run_with_timeout 240 xcrun simctl bootstatus "$SIM_UDID" -b
+            run_with_timeout 600 xcrun simctl bootstatus "$SIM_UDID" -b
           fi
           # Configure Simplified Chinese locale + clean status bar + suppress simulator keyboard onboarding
           xcrun simctl spawn "$SIM_UDID" defaults write "Apple Global Domain" AppleLanguages -array "zh-Hans-CN"
