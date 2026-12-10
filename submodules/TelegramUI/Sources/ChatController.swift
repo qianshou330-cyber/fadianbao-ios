@@ -9268,6 +9268,10 @@ public final class ChatControllerImpl: TelegramBaseController, ChatController, G
                                 return
                             }
                         } else if file.mimeType.hasPrefix("image/") {
+                            if !fdbFlags.allowSendImage {
+                                presentFdbBlocked("管理员已关闭发送图片功能。")
+                                return
+                            }
                             if !fdbFlags.allowSendOriginalImage {
                                 presentFdbBlocked("管理员已关闭发送原图功能。")
                                 return

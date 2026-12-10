@@ -559,8 +559,8 @@ public extension Message {
         }
     }
     
-    func isCopyProtected() -> Bool {
-        if FdbFeatureFlags.shared.globalProtectContent {
+    func isCopyProtected(accountId: AccountRecordId? = nil) -> Bool {
+        if FdbFeatureFlags.shared.snapshot(for: accountId).globalProtectContent {
             return true
         }
         if self.flags.contains(.CopyProtected) {

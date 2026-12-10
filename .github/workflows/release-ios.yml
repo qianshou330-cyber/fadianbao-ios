@@ -4,13 +4,13 @@ on:
   workflow_dispatch:
     inputs:
       version:
-        description: "Release version (e.g. 4.0.2)"
+        description: "Release version (e.g. 4.0.3)"
         required: false
-        default: "4.0.2"
+        default: "4.0.3"
       build_number:
-        description: "Numeric build number (e.g. 4000002)"
+        description: "Numeric build number (e.g. 4000003)"
         required: false
-        default: "4000002"
+        default: "4000003"
       publish_release:
         description: "Publish GitHub Release with unsigned arm64 IPA and SHA256SUMS"
         type: boolean
@@ -69,8 +69,8 @@ jobs:
           FDB_MTPROTO_PORT: ${{ secrets.FDB_MTPROTO_PORT }}
           FDB_PUBLIC_BASE_URL: ${{ secrets.FDB_PUBLIC_BASE_URL }}
           FDB_RSA_PUBKEY_PEM: ${{ secrets.FDB_RSA_PUBKEY_PEM }}
-          FDB_APP_VERSION: ${{ inputs.version || '4.0.2' }}
-          FDB_VERSION_CODE: ${{ inputs.build_number || '4000002' }}
+          FDB_APP_VERSION: ${{ inputs.version || '4.0.3' }}
+          FDB_VERSION_CODE: ${{ inputs.build_number || '4000003' }}
         run: |
           set -e
           cd /Users/Shared/fadianbao-ios
@@ -379,8 +379,8 @@ jobs:
           FDB_MTPROTO_PORT: ${{ secrets.FDB_MTPROTO_PORT }}
           FDB_PUBLIC_BASE_URL: ${{ secrets.FDB_PUBLIC_BASE_URL }}
           FDB_RSA_PUBKEY_PEM: ${{ secrets.FDB_RSA_PUBKEY_PEM }}
-          FDB_APP_VERSION: ${{ inputs.version || '4.0.2' }}
-          FDB_VERSION_CODE: ${{ inputs.build_number || '4000002' }}
+          FDB_APP_VERSION: ${{ inputs.version || '4.0.3' }}
+          FDB_VERSION_CODE: ${{ inputs.build_number || '4000003' }}
         run: |
           set -e
           cd /Users/Shared/fadianbao-ios-sim
@@ -544,12 +544,12 @@ jobs:
             echo "Captured ${filename} ($(stat -f%z "${SHOTS_DIR}/${filename}") bytes)"
           }
 
-          # 1-4: Pre-login screens (cold launch zh-Hans, login, register invite, server switch dialog)
+          # 1-4: Pre-login screens (cold launch zh-Hans, login, register invite, clean zero-IP register UI)
           reinstall_clean
           capture_screen "01_cold_launch_zh.png" "cold_launch_zh" 10 "" "" ""
           capture_screen "02_login_screen.png" "login_screen" 7 "" "" "${FDB_CI_TEST_USER:-test01}"
           capture_screen "03_register_invite.png" "register_invite" 7 "" "" "new_member"
-          capture_screen "04_server_switch_dialog.png" "server_switch_dialog" 8 "" "" ""
+          capture_screen "04_register_clean_no_ip.png" "register_clean_no_ip" 7 "" "" ""
 
           # 5-7, 9-10: Logged-in test user screens (chat list, 1v1 chat, autodownload files OFF, feature gate, updater)
           if [ -n "$FDB_CI_TEST_USER" ] && [ -n "$FDB_CI_TEST_PASS" ]; then
@@ -592,7 +592,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: ios-v${{ env.APP_VERSION || inputs.version || '4.0.2' }}-screenshots
+          name: ios-v${{ env.APP_VERSION || inputs.version || '4.0.3' }}-screenshots
           path: /Users/Shared/fdb-ios-screenshots/*.png
           retention-days: 30
           if-no-files-found: warn

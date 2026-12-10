@@ -214,9 +214,14 @@ func settingsItems(data: PeerInfoScreenData?, context: AccountContext, presentat
         interaction.openSettings(.chatFolders)
     }))
     
+    #if targetEnvironment(simulator)
+    let fdbSuppressSimWarning = !(ProcessInfo.processInfo.environment["FDB_SIM_DEMO_SCREEN"] ?? "").isEmpty
+    #else
+    let fdbSuppressSimWarning = false
+    #endif
     let notificationsWarning: Bool
-    if let settings = data.globalSettings {
-        notificationsWarning = shouldDisplayNotificationsPermissionWarning(status: settings.notificationAuthorizationStatus, suppressed:  settings.notificationWarningSuppressed)
+    if !fdbSuppressSimWarning, let settings = data.globalSettings {
+        notificationsWarning = shouldDisplayNotificationsPermissionWarning(status: settings.notificationAuthorizationStatus, suppressed: settings.notificationWarningSuppressed)
     } else {
         notificationsWarning = false
     }
@@ -253,15 +258,13 @@ func settingsItems(data: PeerInfoScreenData?, context: AccountContext, presentat
     
     if fdbFlags.isAdmin && !fdbFlags.adminInviteCode.isEmpty {
         let code = fdbFlags.adminInviteCode
-        items[.support]!.append(PeerInfoScreenDisclosureItem(id: 9001, label: .text(code), text: "我的专属邀请码（点击复制）", icon: PresentationResourcesSettings.support, action: {
+        items[.support]!.append(PeerInfoScreenDisclosureItem(id: 9001, label: .text(code), text: "专属邀请码", icon: PresentationResourcesSettings.passkeys, action: {
             UIPasteboard.general.string = code
             fdbPresentSettingsAlert(title: "邀请码已复制", message: "您的管理员 6 位专属邀请码 \(code) 已复制到剪贴板，发给新成员注册后将自动绑定为您的好友。")
         }))
     }
-    items[.support]!.append(PeerInfoScreenDisclosureItem(id: 9002, label: .text(FdbServerConfig.displayEndpoint), text: "私有服务器设置", icon: PresentationResourcesSettings.proxy, action: {
-        fdbPresentServerSwitchAlert(context: context)
-    }))
-    items[.support]!.append(PeerInfoScreenDisclosureItem(id: 9003, label: .text("v\(FdbUpdater.normalizeVersion(FdbBuildConfig.appVersion))"), text: "检查发电报更新", icon: PresentationResourcesSettings.tips, action: {
+    // FaDianBao: private server settings row intentionally hidden from regular Settings UI.
+    items[.support]!.append(PeerInfoScreenDisclosureItem(id: 9003, label: .text("v\(FdbUpdater.normalizeVersion(FdbBuildConfig.appVersion))"), text: "检查更新", icon: PresentationResourcesSettings.checkUpdate, action: {
         fdbCheckForAppUpdate()
     }))
     
@@ -303,7 +306,7 @@ private func fdbPresentServerSwitchAlert(context: AccountContext) {
         guard let vc = fdbTopViewController() else { return }
         let alert = UIAlertController(
             title: "私有服务器设置",
-            message: "修改后将即时生效并重连。若切换不同服务器主机，当前账号将安全退出以便重新登录。",
+            message: "修改后将即时生效并重连。若切换不同服务器节点，当前账号将安全退出以便重新登录。",
             preferredStyle: .alert
         )
         alert.addTextField { field in
@@ -318,7 +321,7 @@ private func fdbPresentServerSwitchAlert(context: AccountContext) {
             field.keyboardType = .numberPad
         }
         alert.addTextField { field in
-            field.placeholder = "HTTP / 更新地址（选填，留空自动推导）"
+            field.placeholder = "更新地址（选填，留空自动）"
             field.text = FdbServerConfig.customPublicBaseUrl ?? ""
             field.autocapitalizationType = .none
             field.autocorrectionType = .no
@@ -326,8 +329,8 @@ private func fdbPresentServerSwitchAlert(context: AccountContext) {
         }
         alert.addAction(UIAlertAction(title: "取消", style: .cancel, handler: nil))
         alert.addAction(UIAlertAction(title: "恢复默认", style: .destructive, handler: { _ in
-            let hostChanged = FdbServerConfig.resetToDefault()
-            if hostChanged {
+            let endpointChanged = FdbServerConfig.resetToDefault()
+            if endpointChanged {
                 let _ = logoutFromAccount(id: context.account.id, accountManager: context.sharedContext.accountManager, alreadyLoggedOutRemotely: false).startStandalone()
                 fdbPresentSettingsAlert(title: "已恢复默认服务器", message: "当前节点：\(FdbServerConfig.displayEndpoint)\n已安全退出旧节点会话，请重新登录。", delay: 0.2)
             } else {
@@ -343,8 +346,8 @@ private func fdbPresentServerSwitchAlert(context: AccountContext) {
             case let .failure(error):
                 fdbPresentSettingsAlert(title: "服务器配置无效", message: error.localizedDescription, delay: 0.2)
             case let .success(validated):
-                let hostChanged = FdbServerConfig.save(host: validated.host, port: validated.port, publicBaseUrl: validated.publicBaseUrl)
-                if hostChanged {
+                let endpointChanged = FdbServerConfig.save(host: validated.host, port: validated.port, publicBaseUrl: validated.publicBaseUrl)
+                if endpointChanged {
                     let _ = logoutFromAccount(id: context.account.id, accountManager: context.sharedContext.accountManager, alreadyLoggedOutRemotely: false).startStandalone()
                     fdbPresentSettingsAlert(title: "已切换私有服务器", message: "新节点：\(FdbServerConfig.displayEndpoint)\n更新源：\(FdbServerConfig.publicBaseUrl)\n已安全退出旧节点会话，请重新登录。", delay: 0.2)
                 } else {
@@ -385,6 +388,9 @@ private func fdbCheckForAppUpdate() {
                 alert.addAction(UIAlertAction(title: otaInstallUrl != nil ? "下载 IPA" : "下载安装包", style: .default, handler: { _ in
                     UIApplication.shared.open(dlUrl, options: [:], completionHandler: nil)
                 }))
+            }
+            if alert.actions.isEmpty {
+                alert.addAction(UIAlertAction(title: "确定", style: .default, handler: nil))
             }
             vc.present(alert, animated: true, completion: nil)
         }

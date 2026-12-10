@@ -339,37 +339,46 @@ public final class TelegramRootController: NavigationController, TelegramRootCon
             let targetUsername = env["FDB_SIM_CHAT_PEER"] ?? "test02"
             DispatchQueue.main.asyncAfter(deadline: .now() + 3.0) { [weak self] in
                 guard let self else { return }
+                let openChat: (EnginePeer, Bool) -> Void = { [weak self] peer, forceOpen in
+                    guard let self else { return }
+                    self.context.sharedContext.navigateToChatController(
+                        NavigateToChatControllerParams(
+                            navigationController: self,
+                            context: self.context,
+                            chatLocation: .peer(peer),
+                            animated: false,
+                            forceOpenChat: forceOpen
+                        )
+                    )
+                }
                 let _ = (self.context.engine.peers.resolvePeerByName(name: targetUsername, referrer: nil)
                 |> filter { result in
                     if case .result = result { return true }
                     return false
                 }
                 |> take(1)
+                |> timeout(5.0, queue: Queue.mainQueue(), alternate: .single(.result(nil)))
                 |> deliverOnMainQueue).startStandalone(next: { [weak self] result in
                     guard let self else { return }
                     if case let .result(maybePeer) = result, let peer = maybePeer {
-                        self.context.sharedContext.navigateToChatController(
-                            NavigateToChatControllerParams(
-                                navigationController: self,
-                                context: self.context,
-                                chatLocation: .peer(peer),
-                                animated: false
-                            )
-                        )
+                        openChat(peer, false)
                     } else {
-                        let _ = (self.context.engine.data.get(
-                            TelegramEngine.EngineData.Item.Peer.Peer(id: self.context.account.peerId)
-                        )
-                        |> deliverOnMainQueue).startStandalone(next: { [weak self] selfPeer in
-                            guard let self, let selfPeer else { return }
-                            self.context.sharedContext.navigateToChatController(
-                                NavigateToChatControllerParams(
-                                    navigationController: self,
-                                    context: self.context,
-                                    chatLocation: .peer(selfPeer),
-                                    animated: false
+                        let _ = (self.context.engine.messages.chatListPeers(group: .root, filterPredicate: nil, count: 20)
+                        |> take(1)
+                        |> deliverOnMainQueue).startStandalone(next: { [weak self] peers, _ in
+                            guard let self else { return }
+                            if let firstOther = peers.first(where: { $0.id != self.context.account.peerId }) {
+                                openChat(firstOther, false)
+                            } else {
+                                let _ = (self.context.engine.data.get(
+                                    TelegramEngine.EngineData.Item.Peer.Peer(id: self.context.account.peerId)
                                 )
-                            )
+                                |> deliverOnMainQueue).startStandalone(next: { selfPeer in
+                                    if let selfPeer {
+                                        openChat(selfPeer, true)
+                                    }
+                                })
+                            }
                         })
                     }
                 })

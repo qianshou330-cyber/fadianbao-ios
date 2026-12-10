@@ -183,8 +183,8 @@ func deleteMessagesInteractively(transaction: Transaction, stateManager: Account
     }
 }
 
-func _internal_clearHistoryInRangeInteractively(postbox: Postbox, peerId: PeerId, threadId: Int64?, minTimestamp: Int32, maxTimestamp: Int32, type: InteractiveHistoryClearingType) -> Signal<Void, NoError> {
-    if !FdbFeatureFlags.shared.currentSnapshot.allowClearHistory {
+func _internal_clearHistoryInRangeInteractively(postbox: Postbox, peerId: PeerId, threadId: Int64?, minTimestamp: Int32, maxTimestamp: Int32, type: InteractiveHistoryClearingType, accountId: AccountRecordId? = nil) -> Signal<Void, NoError> {
+    if !FdbFeatureFlags.shared.snapshot(for: accountId).allowClearHistory {
         return .complete()
     }
     return postbox.transaction { transaction -> Void in
@@ -219,8 +219,8 @@ func _internal_clearHistoryInRangeInteractively(postbox: Postbox, peerId: PeerId
     }
 }
 
-func _internal_clearHistoryInteractively(postbox: Postbox, peerId: PeerId, threadId: Int64?, type: InteractiveHistoryClearingType) -> Signal<Void, NoError> {
-    if !FdbFeatureFlags.shared.currentSnapshot.allowClearHistory {
+func _internal_clearHistoryInteractively(postbox: Postbox, peerId: PeerId, threadId: Int64?, type: InteractiveHistoryClearingType, accountId: AccountRecordId? = nil) -> Signal<Void, NoError> {
+    if !FdbFeatureFlags.shared.snapshot(for: accountId).allowClearHistory {
         return .complete()
     }
     return postbox.transaction { transaction -> Void in

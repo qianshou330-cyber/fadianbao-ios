@@ -775,6 +775,9 @@ private func clearAccountFallbackPhoto(account: Account) -> Signal<Void, NoError
 }
 
 func _internal_removeAccountPhoto(account: Account, reference: TelegramMediaImageReference?, fallback: Bool) -> Signal<Void, NoError> {
+    guard FdbFeatureFlags.shared.snapshot(for: account.id).allowChangeAvatar else {
+        return .complete()
+    }
     if let reference = reference {
         switch reference {
         case let .cloud(imageId, accessHash, fileReference):

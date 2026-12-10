@@ -210,7 +210,7 @@ func _internal_createForumChannelTopic(account: Account, peerId: PeerId, title: 
 }
     
 func _internal_createForumChannelTopic(postbox: Postbox, network: Network, stateManager: AccountStateManager, accountPeerId: PeerId, peerId: PeerId, title: String, iconColor: Int32, iconFileId: Int64?, isTitleMissing: Bool) -> Signal<Int64, CreateForumChannelTopicError> {
-    if !FdbFeatureFlags.shared.currentSnapshot.allowForumTopics {
+    if !FdbFeatureFlags.shared.snapshot(for: network.accountId).allowForumTopics {
         return .fail(.generic)
     }
     return postbox.transaction { transaction -> Peer? in

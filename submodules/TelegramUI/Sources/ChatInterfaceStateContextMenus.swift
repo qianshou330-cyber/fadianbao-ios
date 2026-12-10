@@ -422,7 +422,8 @@ private func ephemeralReplacementContextMenuItems(chatPresentationInterfaceState
         actions.append(.action(ContextMenuActionItem(text: chatPresentationInterfaceState.strings.Chat_EphemeralMessage_AnchoredInfo, textFont: .small, icon: { _ in return nil }, action: noAction)))
         actions.append(.separator)
         
-        let hasCopyableContent = !message.text.isEmpty || richMessageInstantPage != nil || diceEmoji != nil || (resourceAvailable && imageResource != nil)
+        let fdbAllowMediaDownload = FdbFeatureFlags.shared.snapshot(for: context.account.id).allowMediaDownload
+        let hasCopyableContent = !message.text.isEmpty || richMessageInstantPage != nil || diceEmoji != nil || (fdbAllowMediaDownload && resourceAvailable && imageResource != nil)
         if hasCopyableContent && !isCopyProtected && !isExpired && !isPoll {
             actions.append(.action(ContextMenuActionItem(text: chatPresentationInterfaceState.strings.Conversation_ContextMenuCopy, icon: { theme in
                 return generateTintedImage(image: UIImage(bundleImageName: "Chat/Context Menu/Copy"), color: theme.contextMenu.primaryColor)
@@ -446,16 +447,18 @@ private func ephemeralReplacementContextMenuItems(chatPresentationInterfaceState
                 }
 
                 if message.text.isEmpty, richMessageInstantPage == nil, diceEmoji == nil, resourceAvailable, let imageResource {
-                    let _ = (context.engine.resources.data(resource: EngineMediaResource(imageResource), incremental: true)
-                    |> take(1)
-                    |> deliverOnMainQueue).startStandalone(next: { data in
-                        if data.isComplete, let imageData = try? Data(contentsOf: URL(fileURLWithPath: data.path)), let image = UIImage(data: imageData) {
-                            UIPasteboard.general.image = image
-                            Queue.mainQueue().after(0.2, {
-                                controllerInteraction.displayUndo(.copy(text: chatPresentationInterfaceState.strings.Conversation_ImageCopied))
-                            })
-                        }
-                    })
+                    if FdbFeatureFlags.shared.snapshot(for: context.account.id).allowMediaDownload {
+                        let _ = (context.engine.resources.data(resource: EngineMediaResource(imageResource), incremental: true)
+                        |> take(1)
+                        |> deliverOnMainQueue).startStandalone(next: { data in
+                            if data.isComplete, let imageData = try? Data(contentsOf: URL(fileURLWithPath: data.path)), let image = UIImage(data: imageData) {
+                                UIPasteboard.general.image = image
+                                Queue.mainQueue().after(0.2, {
+                                    controllerInteraction.displayUndo(.copy(text: chatPresentationInterfaceState.strings.Conversation_ImageCopied))
+                                })
+                            }
+                        })
+                    }
                 } else {
                     copyText()
                 }
@@ -821,7 +824,7 @@ func contextMenuForChatPresentationInterfaceState(chatPresentationInterfaceState
         }
     }
     
-    if !FdbFeatureFlags.shared.allowPinMessages {
+    if !FdbFeatureFlags.shared.snapshot(for: context.account.id).allowPinMessages {
         canPin = false
     }
 
@@ -1377,8 +1380,9 @@ func contextMenuForChatPresentationInterfaceState(chatPresentationInterfaceState
             }
         }
         
-        let isCopyProtected = chatPresentationInterfaceState.copyProtectionEnabled || message.isCopyProtected()
-        if !messageText.isEmpty || richMessageMarkdown != nil || (resourceAvailable && isImage) || diceEmoji != nil {
+        let isCopyProtected = chatPresentationInterfaceState.copyProtectionEnabled || message.isCopyProtected(accountId: context.account.id)
+        let fdbAllowMediaDownload = FdbFeatureFlags.shared.snapshot(for: context.account.id).allowMediaDownload
+        if !messageText.isEmpty || richMessageMarkdown != nil || (fdbAllowMediaDownload && resourceAvailable && isImage) || diceEmoji != nil {
             if !isExpired {
                 if !isPoll {
                     if !isCopyProtected {
@@ -1436,7 +1440,7 @@ func contextMenuForChatPresentationInterfaceState(chatPresentationInterfaceState
                                         controllerInteraction.displayUndo(content)
                                     })
                                 }
-                                if resourceAvailable {
+                                if resourceAvailable && FdbFeatureFlags.shared.snapshot(for: context.account.id).allowMediaDownload {
                                     for media in message.effectiveMedia {
                                         if let image = media as? TelegramMediaImage, let largest = largestImageRepresentation(image.representations) {
                                             let _ = (context.engine.resources.data(resource: EngineMediaResource(largest.resource), incremental: true)
@@ -1453,7 +1457,7 @@ func contextMenuForChatPresentationInterfaceState(chatPresentationInterfaceState
                                                         // `richMessageInstantPage == nil`.
                                                         if !messageText.isEmpty || richMessageInstantPage != nil {
                                                             copyTextWithEntities()
-                                                        } else {
+                                                        } else if FdbFeatureFlags.shared.snapshot(for: context.account.id).allowMediaDownload {
                                                             UIPasteboard.general.image = image
                                                             
                                                             Queue.mainQueue().after(0.2, {
@@ -1474,7 +1478,7 @@ func contextMenuForChatPresentationInterfaceState(chatPresentationInterfaceState
                                             break
                                         }
                                     }
-                                } else {
+                                } else if !messageText.isEmpty || richMessageInstantPage != nil {
                                     copyTextWithEntities()
                                 }
                             }

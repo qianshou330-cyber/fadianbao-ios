@@ -88,7 +88,7 @@ func _internal_channelMembers(postbox: Postbox, network: Network, accountPeerId:
                             apiFilter = .channelParticipantsKicked(Api.ChannelParticipantsFilter.Cons_channelParticipantsKicked(q: query))
                     }
             }
-            if !FdbFeatureFlags.shared.currentSnapshot.allowViewGroupMembers {
+            if !FdbFeatureFlags.shared.snapshot(for: network.accountId).allowViewGroupMembers {
                 return .single([])
             }
             return network.request(Api.functions.channels.getParticipants(channel: inputChannel, filter: apiFilter, offset: offset, limit: limit, hash: hash))

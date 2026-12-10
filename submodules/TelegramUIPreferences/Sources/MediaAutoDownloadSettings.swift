@@ -370,6 +370,7 @@ public struct MediaAutoDownloadSettings: Codable, Equatable {
     public var downloadInBackground: Bool
     public var energyUsageSettings: EnergyUsageSettings
     public var highQualityStories: Bool
+    public var fdbFileAutoDownloadMigrated: Bool
     
     public static var defaultSettings: MediaAutoDownloadSettings {
         let mb: Int64 = 1024 * 1024
@@ -396,16 +397,17 @@ public struct MediaAutoDownloadSettings: Codable, Equatable {
                 stories: MediaAutoDownloadCategory(contacts: true, otherPrivate: true, groups: true, channels: true, sizeLimit: 20 * mb, predownload: false)
             )
         )
-        return MediaAutoDownloadSettings(presets: presets, cellular: MediaAutoDownloadConnection(enabled: true, preset: .medium, custom: nil), wifi: MediaAutoDownloadConnection(enabled: true, preset: .high, custom: nil), downloadInBackground: true, energyUsageSettings: EnergyUsageSettings.default, highQualityStories: false)
+        return MediaAutoDownloadSettings(presets: presets, cellular: MediaAutoDownloadConnection(enabled: true, preset: .medium, custom: nil), wifi: MediaAutoDownloadConnection(enabled: true, preset: .high, custom: nil), downloadInBackground: true, energyUsageSettings: EnergyUsageSettings.default, highQualityStories: false, fdbFileAutoDownloadMigrated: true)
     }
     
-    public init(presets: MediaAutoDownloadPresets, cellular: MediaAutoDownloadConnection, wifi: MediaAutoDownloadConnection, downloadInBackground: Bool, energyUsageSettings: EnergyUsageSettings, highQualityStories: Bool) {
+    public init(presets: MediaAutoDownloadPresets, cellular: MediaAutoDownloadConnection, wifi: MediaAutoDownloadConnection, downloadInBackground: Bool, energyUsageSettings: EnergyUsageSettings, highQualityStories: Bool, fdbFileAutoDownloadMigrated: Bool = true) {
         self.presets = presets
         self.cellular = cellular
         self.wifi = wifi
         self.downloadInBackground = downloadInBackground
         self.energyUsageSettings = energyUsageSettings
         self.highQualityStories = highQualityStories
+        self.fdbFileAutoDownloadMigrated = fdbFileAutoDownloadMigrated
     }
     
     public init(from decoder: Decoder) throws {
@@ -415,12 +417,28 @@ public struct MediaAutoDownloadSettings: Codable, Equatable {
         
         self.presets = defaultSettings.presets
 
-        self.cellular = (try? container.decodeIfPresent(MediaAutoDownloadConnection.self, forKey: "cellular")) ?? defaultSettings.cellular
-        self.wifi = (try? container.decodeIfPresent(MediaAutoDownloadConnection.self, forKey: "wifi")) ?? defaultSettings.wifi
+        var cellular = (try? container.decodeIfPresent(MediaAutoDownloadConnection.self, forKey: "cellular")) ?? defaultSettings.cellular
+        var wifi = (try? container.decodeIfPresent(MediaAutoDownloadConnection.self, forKey: "wifi")) ?? defaultSettings.wifi
+        // One-time migration for legacy pre-v4.0.3 settings: force file auto-download OFF unless saved in v4.0.3+.
+        let migrated = (try? container.decodeIfPresent(Int32.self, forKey: "fdbFileOffV403")) ?? 0
+        if migrated == 0 {
+            let disabledFile = MediaAutoDownloadCategory(contacts: false, otherPrivate: false, groups: false, channels: false, sizeLimit: 0, predownload: false)
+            if var custom = cellular.custom {
+                custom.file = disabledFile
+                cellular.custom = custom
+            }
+            if var custom = wifi.custom {
+                custom.file = disabledFile
+                wifi.custom = custom
+            }
+        }
+        self.cellular = cellular
+        self.wifi = wifi
 
         self.downloadInBackground = try container.decode(Int32.self, forKey: "downloadInBackground") != 0
         self.energyUsageSettings = (try container.decodeIfPresent(EnergyUsageSettings.self, forKey: "energyUsageSettings")) ?? EnergyUsageSettings.default
         self.highQualityStories = try container.decodeIfPresent(Bool.self, forKey: "highQualityStories") ?? false
+        self.fdbFileAutoDownloadMigrated = true
     }
     
     public func encode(to encoder: Encoder) throws {
@@ -431,6 +449,7 @@ public struct MediaAutoDownloadSettings: Codable, Equatable {
         try container.encode((self.downloadInBackground ? 1 : 0) as Int32, forKey: "downloadInBackground")
         try container.encode(self.energyUsageSettings, forKey: "energyUsageSettings")
         try container.encode(self.highQualityStories, forKey: "highQualityStories")
+        try container.encode((self.fdbFileAutoDownloadMigrated ? 1 : 0) as Int32, forKey: "fdbFileOffV403")
     }
     
     public func connectionSettings(for networkType: MediaAutoDownloadNetworkType) -> MediaAutoDownloadConnection {
@@ -564,17 +583,17 @@ public func isAutodownloadEnabledForAnyPeerType(category: MediaAutoDownloadCateg
     return category.contacts || category.otherPrivate || category.groups || category.channels
 }
 
-public func shouldDownloadMediaAutomatically(settings: MediaAutoDownloadSettings, peerType: MediaAutoDownloadPeerType, networkType: MediaAutoDownloadNetworkType, authorPeerId: EnginePeer.Id? = nil, contactsPeerIds: Set<EnginePeer.Id> = Set(), media: EngineMedia?, isStory: Bool = false, isAd: Bool = false) -> Bool {
+public func shouldDownloadMediaAutomatically(settings: MediaAutoDownloadSettings, peerType: MediaAutoDownloadPeerType, networkType: MediaAutoDownloadNetworkType, authorPeerId: EnginePeer.Id? = nil, contactsPeerIds: Set<EnginePeer.Id> = Set(), media: EngineMedia?, isStory: Bool = false, isAd: Bool = false, accountId: AccountRecordId? = nil) -> Bool {
     if isAd {
         return true
     }
     if (networkType == .cellular && !settings.cellular.enabled) || (networkType == .wifi && !settings.wifi.enabled) {
         return false
     }
-    if case let .file(file)? = media, file.isSticker {
+    if case let .file(file)? = media, file.isSticker || file.isCustomEmoji {
         return true
     }
-    if !FdbFeatureFlags.shared.allowMediaDownload {
+    if !FdbFeatureFlags.shared.snapshot(for: accountId).allowMediaDownload {
         if case .image? = media {
             // Allow inline photo thumbnails in chat bubbles while blocking auto-download of files/videos.
         } else {
@@ -608,8 +627,8 @@ public func shouldDownloadMediaAutomatically(settings: MediaAutoDownloadSettings
     }
 }
 
-public func shouldPredownloadMedia(settings: MediaAutoDownloadSettings, peerType: MediaAutoDownloadPeerType, networkType: MediaAutoDownloadNetworkType, media: EngineMedia) -> Bool {
-    if !FdbFeatureFlags.shared.allowMediaDownload {
+public func shouldPredownloadMedia(settings: MediaAutoDownloadSettings, peerType: MediaAutoDownloadPeerType, networkType: MediaAutoDownloadNetworkType, media: EngineMedia, accountId: AccountRecordId? = nil) -> Bool {
+    if !FdbFeatureFlags.shared.snapshot(for: accountId).allowMediaDownload {
         return false
     }
     if #available(iOSApplicationExtension 10.3, *) {

@@ -14,12 +14,15 @@ public final class FdbAuthViewController: ViewController, UITextFieldDelegate {
 
     private let actionDisposable = MetaDisposable()
     private let smsDisposable = MetaDisposable()
+    private let preLoginConfigDisposable = MetaDisposable()
     private var smsCountdownTimer: SwiftSignalKit.Timer?
     private var smsCountdownRemaining: Int = 0
     private var isSendingSms = false
     private var isRegisterMode = false
     private var isLoading = false
+    private var preLoginConfigLoaded = false
     private var didRunSimulatorAutomation = false
+    private var opsTapTimestamps: [CFAbsoluteTime] = []
     private var fieldPlaceholderColor: UIColor = UIColor(red: 0.55, green: 0.59, blue: 0.65, alpha: 1.0)
 
     private let cancelButton = UIButton(type: .system)
@@ -28,7 +31,6 @@ public final class FdbAuthViewController: ViewController, UITextFieldDelegate {
     private let logoContainer = UIView()
     private let titleLabel = UILabel()
     private let subtitleLabel = UILabel()
-    private let endpointLabel = UILabel()
     private let modeControl = UISegmentedControl(items: ["账号登录", "注册账号"])
     private let phoneField = UITextField()
     private let smsRowStack = UIStackView()
@@ -41,7 +43,6 @@ public final class FdbAuthViewController: ViewController, UITextFieldDelegate {
     private let errorLabel = UILabel()
     private let submitButton = UIButton(type: .system)
     private let spinner = UIActivityIndicatorView(style: .medium)
-    private let hintLabel = UILabel()
 
     public init(
         accountManager: AccountManager<TelegramAccountManagerTypes>,
@@ -66,6 +67,7 @@ public final class FdbAuthViewController: ViewController, UITextFieldDelegate {
         self.smsCountdownTimer?.invalidate()
         self.smsCountdownTimer = nil
         self.smsDisposable.dispose()
+        self.preLoginConfigDisposable.dispose()
         self.actionDisposable.dispose()
         NotificationCenter.default.removeObserver(self)
     }
@@ -150,40 +152,55 @@ public final class FdbAuthViewController: ViewController, UITextFieldDelegate {
 
         NSLayoutConstraint.activate(constraints)
 
-        // Logo badge (long-press to switch private server)
+        // 3D faceted black FaDianBao brand logo (matching Android & Windows)
         let logoWrapper = UIView()
         logoWrapper.translatesAutoresizingMaskIntoConstraints = false
         self.logoContainer.translatesAutoresizingMaskIntoConstraints = false
         self.logoContainer.backgroundColor = UIColor(red: 0.07, green: 0.08, blue: 0.10, alpha: 1.0)
-        self.logoContainer.layer.cornerRadius = 22.0
-        self.logoContainer.layer.borderWidth = 1.0
-        self.logoContainer.layer.borderColor = UIColor(white: 1.0, alpha: 0.16).cgColor
-        self.logoContainer.isUserInteractionEnabled = true
+        self.logoContainer.layer.cornerRadius = 18.0
+        self.logoContainer.layer.cornerCurve = .continuous
+        self.logoContainer.clipsToBounds = true
+        self.logoContainer.isUserInteractionEnabled = false
 
-        let iconView = UIImageView()
-        iconView.translatesAutoresizingMaskIntoConstraints = false
-        iconView.contentMode = .scaleAspectFit
-        iconView.tintColor = .white
-        let cfg = UIImage.SymbolConfiguration(pointSize: 34.0, weight: .semibold)
-        iconView.image = UIImage(systemName: "paperplane.fill", withConfiguration: cfg)
-        self.logoContainer.addSubview(iconView)
-        logoWrapper.addSubview(self.logoContainer)
+        let logoImageView = UIImageView()
+        logoImageView.translatesAutoresizingMaskIntoConstraints = false
+        logoImageView.layer.cornerRadius = 18.0
+        logoImageView.layer.cornerCurve = .continuous
+        logoImageView.clipsToBounds = true
 
-        NSLayoutConstraint.activate([
-            logoWrapper.heightAnchor.constraint(equalToConstant: 76.0),
+        var logoConstraints: [NSLayoutConstraint] = [
+            logoWrapper.heightAnchor.constraint(equalToConstant: 78.0),
             self.logoContainer.centerXAnchor.constraint(equalTo: logoWrapper.centerXAnchor),
             self.logoContainer.centerYAnchor.constraint(equalTo: logoWrapper.centerYAnchor),
             self.logoContainer.widthAnchor.constraint(equalToConstant: 72.0),
             self.logoContainer.heightAnchor.constraint(equalToConstant: 72.0),
-            iconView.centerXAnchor.constraint(equalTo: self.logoContainer.centerXAnchor),
-            iconView.centerYAnchor.constraint(equalTo: self.logoContainer.centerYAnchor),
-            iconView.widthAnchor.constraint(equalToConstant: 40.0),
-            iconView.heightAnchor.constraint(equalToConstant: 40.0),
-        ])
+        ]
 
-        let longPress = UILongPressGestureRecognizer(target: self, action: #selector(self.handleLogoLongPress(_:)))
-        longPress.minimumPressDuration = 0.8
-        self.logoContainer.addGestureRecognizer(longPress)
+        if let brandLogo = UIImage(bundleImageName: "FdbAuthLogo") {
+            logoImageView.contentMode = .scaleAspectFill
+            logoImageView.image = brandLogo
+            self.logoContainer.addSubview(logoImageView)
+            logoConstraints.append(contentsOf: [
+                logoImageView.topAnchor.constraint(equalTo: self.logoContainer.topAnchor),
+                logoImageView.bottomAnchor.constraint(equalTo: self.logoContainer.bottomAnchor),
+                logoImageView.leadingAnchor.constraint(equalTo: self.logoContainer.leadingAnchor),
+                logoImageView.trailingAnchor.constraint(equalTo: self.logoContainer.trailingAnchor),
+            ])
+        } else {
+            logoImageView.contentMode = .scaleAspectFit
+            logoImageView.tintColor = .white
+            let cfg = UIImage.SymbolConfiguration(pointSize: 34.0, weight: .semibold)
+            logoImageView.image = UIImage(systemName: "paperplane.fill", withConfiguration: cfg)
+            self.logoContainer.addSubview(logoImageView)
+            logoConstraints.append(contentsOf: [
+                logoImageView.centerXAnchor.constraint(equalTo: self.logoContainer.centerXAnchor),
+                logoImageView.centerYAnchor.constraint(equalTo: self.logoContainer.centerYAnchor),
+                logoImageView.widthAnchor.constraint(equalToConstant: 40.0),
+                logoImageView.heightAnchor.constraint(equalToConstant: 40.0),
+            ])
+        }
+        logoWrapper.addSubview(self.logoContainer)
+        NSLayoutConstraint.activate(logoConstraints)
         self.contentStack.addArrangedSubview(logoWrapper)
 
         self.titleLabel.text = "发电报"
@@ -196,13 +213,10 @@ public final class FdbAuthViewController: ViewController, UITextFieldDelegate {
         self.subtitleLabel.font = UIFont.systemFont(ofSize: 13.0, weight: .regular)
         self.subtitleLabel.textAlignment = .center
         self.subtitleLabel.textColor = secondaryText
+        self.subtitleLabel.isUserInteractionEnabled = true
+        let opsTap = UITapGestureRecognizer(target: self, action: #selector(self.handleSubtitleOpsTap))
+        self.subtitleLabel.addGestureRecognizer(opsTap)
         self.contentStack.addArrangedSubview(self.subtitleLabel)
-
-        self.endpointLabel.text = "私有节点：\(FdbServerConfig.displayEndpoint)"
-        self.endpointLabel.font = UIFont.monospacedSystemFont(ofSize: 11.0, weight: .regular)
-        self.endpointLabel.textAlignment = .center
-        self.endpointLabel.textColor = secondaryText
-        self.contentStack.addArrangedSubview(self.endpointLabel)
 
         self.modeControl.selectedSegmentIndex = 0
         self.modeControl.backgroundColor = isDark
@@ -295,14 +309,9 @@ public final class FdbAuthViewController: ViewController, UITextFieldDelegate {
         self.spinner.color = primaryText
         self.contentStack.addArrangedSubview(self.spinner)
 
-        self.hintLabel.text = "长按上方图标可切换私有服务器地址"
-        self.hintLabel.font = UIFont.systemFont(ofSize: 12.0, weight: .regular)
-        self.hintLabel.textAlignment = .center
-        self.hintLabel.textColor = secondaryText
-        self.contentStack.addArrangedSubview(self.hintLabel)
-
         self.updateRegistrationAvailability()
         self.updateModeVisibility()
+        self.fetchPreLoginAppConfig()
 
         NotificationCenter.default.addObserver(
             self,
@@ -349,10 +358,11 @@ public final class FdbAuthViewController: ViewController, UITextFieldDelegate {
             self.usernameField.text = prefillUser
             self.nicknameField.text = "演示新成员"
             self.inviteCodeField.text = "888666"
-        case "server_switch_dialog":
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { [weak self] in
-                self?.presentServerSwitchDialog()
-            }
+        case "register_clean_no_ip":
+            self.modeControl.isHidden = false
+            self.modeControl.selectedSegmentIndex = 1
+            self.isRegisterMode = true
+            self.updateModeVisibility()
         case "login_screen":
             if let prefillUser = env["FDB_SIM_PREFILL_USER"], !prefillUser.isEmpty {
                 self.usernameField.text = prefillUser
@@ -364,7 +374,7 @@ public final class FdbAuthViewController: ViewController, UITextFieldDelegate {
                 self.account.network.shouldKeepConnection.set(.single(true))
                 self.usernameField.text = user
                 self.passwordField.text = pass
-                NSLog("[FdbSim] auth screen=%@ user=%@ endpoint=%@", screen, user, FdbServerConfig.displayEndpoint)
+                NSLog("[FdbSim] auth screen=%@ user=%@", screen, user)
                 DispatchQueue.main.asyncAfter(deadline: .now() + 1.0) { [weak self] in
                     self?.submitPressed()
                 }
@@ -374,6 +384,20 @@ public final class FdbAuthViewController: ViewController, UITextFieldDelegate {
         }
     }
     #endif
+
+    private func fetchPreLoginAppConfig() {
+        self.preLoginConfigDisposable.set(
+            (fdbFetchPreLoginAppConfig(account: self.account)
+             |> deliverOnMainQueue).startStrict(next: { [weak self] snapshot in
+                guard let self, snapshot != nil else {
+                    return
+                }
+                self.preLoginConfigLoaded = true
+                self.updateRegistrationAvailability()
+                self.updateModeVisibility()
+            })
+        )
+    }
 
     private func setPlaceholder(_ field: UITextField, text: String) {
         field.attributedPlaceholder = NSAttributedString(
@@ -418,7 +442,15 @@ public final class FdbAuthViewController: ViewController, UITextFieldDelegate {
     }
 
     private func updateRegistrationAvailability() {
-        let canRegister = FdbFeatureFlags.shared.allowUserRegister
+        let flags = FdbFeatureFlags.shared.snapshot(for: self.account.id)
+        let canRegister = flags.allowUserRegister && flags.registrationMode != "admin_only"
+        #if targetEnvironment(simulator)
+        let simScreen = ProcessInfo.processInfo.environment["FDB_SIM_DEMO_SCREEN"] ?? ""
+        if simScreen == "register_invite" || simScreen == "register_clean_no_ip" {
+            self.modeControl.isHidden = false
+            return
+        }
+        #endif
         self.modeControl.isHidden = !canRegister
         if !canRegister && self.isRegisterMode {
             self.isRegisterMode = false
@@ -428,17 +460,36 @@ public final class FdbAuthViewController: ViewController, UITextFieldDelegate {
     }
 
     private func updateModeVisibility() {
-        self.phoneField.isHidden = !self.isRegisterMode
-        self.smsRowStack.isHidden = !self.isRegisterMode
+        let flags = FdbFeatureFlags.shared.snapshot(for: self.account.id)
+        let mode = flags.registrationMode
+        var showSms = true
+        var requireInvite = false
+        if self.preLoginConfigLoaded && !mode.isEmpty {
+            showSms = flags.smsRegisterEnabled || mode == "sms_open" || mode == "sms_and_invite"
+            requireInvite = (mode == "invite_only" || mode == "sms_and_invite")
+        }
+        #if targetEnvironment(simulator)
+        let simScreen = ProcessInfo.processInfo.environment["FDB_SIM_DEMO_SCREEN"] ?? ""
+        if simScreen == "register_invite" {
+            showSms = true
+        }
+        #endif
+
+        self.phoneField.isHidden = !self.isRegisterMode || !showSms
+        self.smsRowStack.isHidden = !self.isRegisterMode || !showSms
         self.nicknameField.isHidden = !self.isRegisterMode
         self.inviteCodeField.isHidden = !self.isRegisterMode
         self.setPlaceholder(
             self.usernameField,
-            text: self.isRegisterMode ? "用户名（选填，留空默认手机号）" : "账号 / 用户名 / 手机号"
+            text: self.isRegisterMode ? (showSms ? "用户名（选填，默认手机号）" : "用户名") : "账号 / 用户名 / 手机号"
         )
         self.setPlaceholder(
             self.passwordField,
             text: self.isRegisterMode ? "密码（至少 6 位）" : "密码"
+        )
+        self.setPlaceholder(
+            self.inviteCodeField,
+            text: requireInvite ? "管理员 6 位邀请码（必填）" : "管理员 6 位邀请码（选填）"
         )
         self.passwordField.returnKeyType = self.isRegisterMode ? .next : .done
         self.submitButton.setTitle(self.isRegisterMode ? "立即注册" : "登录", for: .normal)
@@ -490,10 +541,17 @@ public final class FdbAuthViewController: ViewController, UITextFieldDelegate {
         timer.start()
     }
 
-    @objc private func cancelAddAccountPressed() {
+    private func stopSmsCountdown() {
         self.smsCountdownTimer?.invalidate()
         self.smsCountdownTimer = nil
+        self.smsCountdownRemaining = 0
+        self.isSendingSms = false
         self.smsDisposable.set(nil)
+    }
+
+    @objc private func cancelAddAccountPressed() {
+        self.stopSmsCountdown()
+        self.preLoginConfigDisposable.set(nil)
         self.actionDisposable.set(nil)
         let _ = (self.accountManager.transaction { transaction -> Void in
             transaction.removeAuth()
@@ -505,23 +563,29 @@ public final class FdbAuthViewController: ViewController, UITextFieldDelegate {
     }
 
     @objc private func modeChanged() {
+        self.stopSmsCountdown()
         self.isRegisterMode = self.modeControl.selectedSegmentIndex == 1
         self.updateModeVisibility()
     }
 
     @objc private func serverConfigChanged() {
-        self.endpointLabel.text = "私有节点：\(FdbServerConfig.displayEndpoint)"
+        self.preLoginConfigLoaded = false
+        self.fetchPreLoginAppConfig()
     }
 
     @objc private func featureFlagsChanged() {
         self.updateRegistrationAvailability()
+        self.updateModeVisibility()
     }
 
-    @objc private func handleLogoLongPress(_ recognizer: UILongPressGestureRecognizer) {
-        guard recognizer.state == .began else {
-            return
+    @objc private func handleSubtitleOpsTap() {
+        let now = CFAbsoluteTimeGetCurrent()
+        self.opsTapTimestamps = self.opsTapTimestamps.filter { now - $0 <= 3.0 }
+        self.opsTapTimestamps.append(now)
+        if self.opsTapTimestamps.count >= 7 {
+            self.opsTapTimestamps.removeAll()
+            self.presentServerSwitchDialog()
         }
-        self.presentServerSwitchDialog()
     }
 
     private func topHostViewController() -> UIViewController? {
@@ -548,7 +612,7 @@ public final class FdbAuthViewController: ViewController, UITextFieldDelegate {
     private func presentServerSwitchDialog() {
         let alert = UIAlertController(
             title: "私有服务器设置",
-            message: "修改后立即生效并重连私有节点。HTTP/更新地址留空时自动沿用原协议与端口。",
+            message: "修改后立即生效并重连。更新地址留空时自动沿用原协议与端口。",
             preferredStyle: .alert
         )
         alert.addTextField { field in
@@ -563,7 +627,7 @@ public final class FdbAuthViewController: ViewController, UITextFieldDelegate {
             field.keyboardType = .numberPad
         }
         alert.addTextField { field in
-            field.placeholder = "HTTP / 更新地址（选填，留空自动推导）"
+            field.placeholder = "更新地址（选填，留空自动）"
             field.text = FdbServerConfig.customPublicBaseUrl ?? ""
             field.autocapitalizationType = .none
             field.autocorrectionType = .no
@@ -686,12 +750,12 @@ public final class FdbAuthViewController: ViewController, UITextFieldDelegate {
         self.view.endEditing(true)
         self.errorLabel.isHidden = true
 
-        let phone = self.phoneField.text ?? ""
-        let smsCode = self.smsCodeField.text ?? ""
+        let phone = self.phoneField.isHidden ? "" : (self.phoneField.text ?? "")
+        let smsCode = self.smsRowStack.isHidden ? "" : (self.smsCodeField.text ?? "").components(separatedBy: .whitespacesAndNewlines).joined()
         let username = self.usernameField.text ?? ""
         let password = self.passwordField.text ?? ""
         let nickname = self.nicknameField.text ?? ""
-        let inviteCode = self.inviteCodeField.text ?? ""
+        let inviteCode = (self.inviteCodeField.text ?? "").components(separatedBy: .whitespacesAndNewlines).joined()
 
         self.setLoading(true)
 
@@ -718,14 +782,13 @@ public final class FdbAuthViewController: ViewController, UITextFieldDelegate {
 
         self.actionDisposable.set(
             (signal
-             |> timeout(20.0, queue: Queue.mainQueue(), alternate: .fail(.message("连接服务器超时（20 秒），请检查网络或长按图标切换私有服务器。")))
+             |> timeout(20.0, queue: Queue.mainQueue(), alternate: .fail(.message("连接服务器超时，请检查网络后重试")))
              |> deliverOnMainQueue).startStrict(
                 next: { [weak self] _ in
                     #if targetEnvironment(simulator)
                     NSLog("[FdbSim] auth submit succeeded")
                     #endif
-                    self?.smsCountdownTimer?.invalidate()
-                    self?.smsCountdownTimer = nil
+                    self?.stopSmsCountdown()
                     self?.setLoading(false)
                 },
                 error: { [weak self] error in

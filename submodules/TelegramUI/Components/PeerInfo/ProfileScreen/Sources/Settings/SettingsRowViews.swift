@@ -218,18 +218,16 @@ enum SettingsRowBuilder {
                             UIPasteboard.general.string = code
                             fdbV2PresentAlert(title: "邀请码已复制", message: "您的管理员 6 位专属邀请码 \(code) 已复制到剪贴板。")
                         })
-                        cardRows.append(ProfileScreenComponent.disclosureRow(id: "fdb_invite", icon: PresentationResourcesSettings.support, title: "我的专属邀请码（点击复制）", value: .text(code), rowsContext: c, contents: &contents))
+                        cardRows.append(ProfileScreenComponent.disclosureRow(id: "fdb_invite", icon: PresentationResourcesSettings.passkeys, title: "专属邀请码", value: .text(code), rowsContext: c, contents: &contents))
                     }
                 case .faq:
-                    actions["fdb_server"] = .fdbAction({
-                        fdbV2PresentServerAlert(context: context)
-                    })
-                    cardRows.append(ProfileScreenComponent.disclosureRow(id: "fdb_server", icon: PresentationResourcesSettings.proxy, title: "私有服务器设置", value: .text(FdbServerConfig.displayEndpoint), rowsContext: c, contents: &contents))
+                    // FaDianBao: private server settings row intentionally hidden from regular Settings UI.
+                    break
                 case .features:
                     actions["fdb_update"] = .fdbAction({
                         fdbV2CheckUpdate()
                     })
-                    cardRows.append(ProfileScreenComponent.disclosureRow(id: "fdb_update", icon: PresentationResourcesSettings.tips, title: "检查发电报更新", value: .text("v\(FdbUpdater.normalizeVersion(FdbBuildConfig.appVersion))"), rowsContext: c, contents: &contents))
+                    cardRows.append(ProfileScreenComponent.disclosureRow(id: "fdb_update", icon: PresentationResourcesSettings.checkUpdate, title: "检查更新", value: .text("v\(FdbUpdater.normalizeVersion(FdbBuildConfig.appVersion))"), rowsContext: c, contents: &contents))
                 }
             }
             if !cardRows.isEmpty {
@@ -269,7 +267,7 @@ private func fdbV2PresentServerAlert(context: AccountContext) {
         guard let vc = fdbV2TopViewController() else { return }
         let alert = UIAlertController(
             title: "私有服务器设置",
-            message: "修改后将即时生效并重连。若切换不同服务器主机，当前账号将安全退出以便重新登录。",
+            message: "修改后将即时生效并重连。若切换不同服务器节点，当前账号将安全退出以便重新登录。",
             preferredStyle: .alert
         )
         alert.addTextField { field in
@@ -284,7 +282,7 @@ private func fdbV2PresentServerAlert(context: AccountContext) {
             field.keyboardType = .numberPad
         }
         alert.addTextField { field in
-            field.placeholder = "HTTP / 更新地址（选填，留空自动推导）"
+            field.placeholder = "更新地址（选填，留空自动）"
             field.text = FdbServerConfig.customPublicBaseUrl ?? ""
             field.autocapitalizationType = .none
             field.autocorrectionType = .no
@@ -292,8 +290,8 @@ private func fdbV2PresentServerAlert(context: AccountContext) {
         }
         alert.addAction(UIAlertAction(title: "取消", style: .cancel, handler: nil))
         alert.addAction(UIAlertAction(title: "恢复默认", style: .destructive, handler: { _ in
-            let hostChanged = FdbServerConfig.resetToDefault()
-            if hostChanged {
+            let endpointChanged = FdbServerConfig.resetToDefault()
+            if endpointChanged {
                 let _ = logoutFromAccount(id: context.account.id, accountManager: context.sharedContext.accountManager, alreadyLoggedOutRemotely: false).startStandalone()
                 fdbV2PresentAlert(title: "已恢复默认服务器", message: "当前节点：\(FdbServerConfig.displayEndpoint)\n已安全退出旧节点会话，请重新登录。", delay: 0.2)
             } else {
@@ -309,8 +307,8 @@ private func fdbV2PresentServerAlert(context: AccountContext) {
             case let .failure(error):
                 fdbV2PresentAlert(title: "服务器配置无效", message: error.localizedDescription, delay: 0.2)
             case let .success(validated):
-                let hostChanged = FdbServerConfig.save(host: validated.host, port: validated.port, publicBaseUrl: validated.publicBaseUrl)
-                if hostChanged {
+                let endpointChanged = FdbServerConfig.save(host: validated.host, port: validated.port, publicBaseUrl: validated.publicBaseUrl)
+                if endpointChanged {
                     let _ = logoutFromAccount(id: context.account.id, accountManager: context.sharedContext.accountManager, alreadyLoggedOutRemotely: false).startStandalone()
                     fdbV2PresentAlert(title: "已切换私有服务器", message: "新节点：\(FdbServerConfig.displayEndpoint)\n更新源：\(FdbServerConfig.publicBaseUrl)\n已安全退出旧节点会话，请重新登录。", delay: 0.2)
                 } else {
@@ -347,6 +345,9 @@ private func fdbV2CheckUpdate() {
                 alert.addAction(UIAlertAction(title: otaInstallUrl != nil ? "下载 IPA" : "下载安装包", style: .default, handler: { _ in
                     UIApplication.shared.open(dlUrl, options: [:], completionHandler: nil)
                 }))
+            }
+            if alert.actions.isEmpty {
+                alert.addAction(UIAlertAction(title: "确定", style: .default, handler: nil))
             }
             vc.present(alert, animated: true, completion: nil)
         }
@@ -392,7 +393,12 @@ func settingsFacts(data: PeerInfoScreenData, context: AccountContext) -> Setting
         f.contactsWarning = settings.contactsWarning
         f.otherSessionsCount = settings.otherSessionsCount
         f.qrLoginEnabled = settings.enableQRLogin
-        f.notificationsWarning = shouldDisplayNotificationsPermissionWarning(status: settings.notificationAuthorizationStatus, suppressed: settings.notificationWarningSuppressed)
+        #if targetEnvironment(simulator)
+        let fdbSuppressSimWarning = !(ProcessInfo.processInfo.environment["FDB_SIM_DEMO_SCREEN"] ?? "").isEmpty
+        #else
+        let fdbSuppressSimWarning = false
+        #endif
+        f.notificationsWarning = !fdbSuppressSimWarning && shouldDisplayNotificationsPermissionWarning(status: settings.notificationAuthorizationStatus, suppressed: settings.notificationWarningSuppressed)
         f.hasPassport = settings.hasPassport
         f.hasWatchApp = settings.hasWatchApp
     }

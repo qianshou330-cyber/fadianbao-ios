@@ -248,6 +248,11 @@ private func collectExternalShareItems(strings: PresentationStrings, dateTimeFor
 }
 
 private func collectableExternalShareItems(context: AccountContext, subject: ShareControllerSubject) -> (items: [CollectableExternalShareItem], messageUrl: String?) {
+    let fdbFlags = FdbFeatureFlags.shared.snapshot(for: context.account.id)
+    if fdbFlags.globalProtectContent {
+        return ([], nil)
+    }
+    let allowMediaDownload = fdbFlags.allowMediaDownload
     var collectableItems: [CollectableExternalShareItem] = []
     var messageUrl: String?
     switch subject {
@@ -258,10 +263,14 @@ private func collectableExternalShareItems(context: AccountContext, subject: Sha
         case let .quote(text, url):
             collectableItems.append(CollectableExternalShareItem(url: "", text: "\"\(text)\"\n\n\(url)", author: nil, timestamp: nil, mediaReference: nil))
         case let .image(representations):
-            let media = TelegramMediaImage(imageId: EngineMedia.Id(namespace: Namespaces.Media.LocalImage, id: Int64.random(in: Int64.min ... Int64.max)), representations: representations.map({ $0.representation }), immediateThumbnailData: nil, reference: nil, partialReference: nil, flags: [])
-            collectableItems.append(CollectableExternalShareItem(url: "", text: "", author: nil, timestamp: nil, mediaReference: .standalone(media: media)))
+            if allowMediaDownload {
+                let media = TelegramMediaImage(imageId: EngineMedia.Id(namespace: Namespaces.Media.LocalImage, id: Int64.random(in: Int64.min ... Int64.max)), representations: representations.map({ $0.representation }), immediateThumbnailData: nil, reference: nil, partialReference: nil, flags: [])
+                collectableItems.append(CollectableExternalShareItem(url: "", text: "", author: nil, timestamp: nil, mediaReference: .standalone(media: media)))
+            }
         case let .media(mediaReference, _):
-            collectableItems.append(CollectableExternalShareItem(url: "", text: "", author: nil, timestamp: nil, mediaReference: mediaReference))
+            if allowMediaDownload {
+                collectableItems.append(CollectableExternalShareItem(url: "", text: "", author: nil, timestamp: nil, mediaReference: mediaReference))
+            }
         case let .mapMedia(media):
             let latLong = "\(media.latitude),\(media.longitude)"
             collectableItems.append(CollectableExternalShareItem(url: "https://maps.apple.com/maps?ll=\(latLong)&q=\(latLong)&t=m", text: "", author: nil, timestamp: nil, mediaReference: nil))
@@ -271,29 +280,31 @@ private func collectableExternalShareItems(context: AccountContext, subject: Sha
             for message in messages {
                 var url: String?
                 var selectedMedia: EngineRawMedia?
-                loop: for media in message.media {
-                    switch media {
-                        case _ as TelegramMediaImage, _ as TelegramMediaFile:
-                            selectedMedia = media
-                            break loop
-                        case let webpage as TelegramMediaWebpage:
-                            if case let .Loaded(content) = webpage.content, ["photo", "document", "video", "gif"].contains(content.type) {
-                                if let file = content.file {
-                                    selectedMedia = file
-                                } else if let image = content.image {
-                                    selectedMedia = image
+                if allowMediaDownload {
+                    loop: for media in message.media {
+                        switch media {
+                            case _ as TelegramMediaImage, _ as TelegramMediaFile:
+                                selectedMedia = media
+                                break loop
+                            case let webpage as TelegramMediaWebpage:
+                                if case let .Loaded(content) = webpage.content, ["photo", "document", "video", "gif"].contains(content.type) {
+                                    if let file = content.file {
+                                        selectedMedia = file
+                                    } else if let image = content.image {
+                                        selectedMedia = image
+                                    }
                                 }
-                            }
-                        case _ as TelegramMediaPoll:
-                            selectedMedia = media
-                            break loop
-                        default:
-                            break
+                            case _ as TelegramMediaPoll:
+                                selectedMedia = media
+                                break loop
+                            default:
+                                break
+                        }
                     }
                 }
                 if let chatPeer = message.peers[message.id.peerId] as? TelegramChannel {
                     if message.id.namespace == Namespaces.Message.Cloud, let addressName = chatPeer.addressName, !addressName.isEmpty {
-                        url = "https://t.me/\(addressName)/\(message.id.id)"
+                        url = "fdb://resolve?domain=\(addressName)&post=\(message.id.id)"
                         if messageUrl == nil {
                             messageUrl = url
                         }
@@ -343,9 +354,15 @@ private final class DeinitWatcher: NSObject {
 /// loading indicator the user can cancel. `completion` gets the system sheet's result: the activity chosen, if any, and
 /// whether it completed.
 public func presentExternalShare(context: AccountContext, subject: ShareControllerSubject, shareAsLink: Bool = false, completion: ((UIActivity.ActivityType?, Bool) -> Void)? = nil) {
+    let fdbFlags = FdbFeatureFlags.shared.snapshot(for: context.account.id)
+    if fdbFlags.globalProtectContent {
+        completion?(nil, false)
+        return
+    }
     let presentationData = context.sharedContext.currentPresentationData.with { $0 }
     let (collectableItems, messageUrl) = collectableExternalShareItems(context: context, subject: subject)
     if collectableItems.isEmpty {
+        completion?(nil, false)
         return
     }
 
@@ -371,7 +388,9 @@ public func presentExternalShare(context: AccountContext, subject: ShareControll
                 dismissStatus()
                 disposable.dispose()
 
-                if items.isEmpty {
+                let currentFlags = FdbFeatureFlags.shared.snapshot(for: context.account.id)
+                if items.isEmpty || currentFlags.globalProtectContent {
+                    completion?(nil, false)
                     return
                 }
 
@@ -386,11 +405,19 @@ public func presentExternalShare(context: AccountContext, subject: ShareControll
                             case let .text(text):
                                 activityItems.append(text as NSString)
                             case let .image(image):
-                                activityItems.append(image)
+                                if currentFlags.allowMediaDownload {
+                                    activityItems.append(image)
+                                }
                             case let .file(url, _, _):
-                                activityItems.append(url)
+                                if currentFlags.allowMediaDownload {
+                                    activityItems.append(url)
+                                }
                         }
                     }
+                }
+                if activityItems.isEmpty {
+                    completion?(nil, false)
+                    return
                 }
 
                 let activityController = UIActivityViewController(activityItems: activityItems, applicationActivities: nil)

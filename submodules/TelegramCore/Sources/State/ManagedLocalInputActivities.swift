@@ -175,7 +175,7 @@ private func requestActivity(postbox: Postbox, network: Network, accountPeerId: 
                 }
             }
             
-            if !FdbFeatureFlags.shared.currentSnapshot.allowTypingIndicator {
+            if !FdbFeatureFlags.shared.snapshot(for: network.accountId).allowTypingIndicator {
                 return .complete()
             }
             if let inputPeer = apiInputPeer(peer) {

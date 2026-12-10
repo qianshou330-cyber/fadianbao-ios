@@ -203,8 +203,8 @@
                 totalTimeDifference = timeDifference;
             
             id<MTTimeSyncMessageServiceDelegate> delegate = _delegate;
-            if ([delegate respondsToSelector:@selector(timeSyncServiceCompleted:timeDifference:saltList:)])
-                [delegate timeSyncServiceCompleted:self timeDifference:totalTimeDifference saltList:_futureSalts];
+            if ([delegate respondsToSelector:@selector(timeSyncServiceCompleted:timeDifference:saltList:authInfoSelector:)])
+                [delegate timeSyncServiceCompleted:self timeDifference:totalTimeDifference saltList:_futureSalts authInfoSelector:authInfoSelector];
         }
         else
             requestTransaction = true;

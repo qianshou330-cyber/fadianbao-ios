@@ -4,6 +4,9 @@ import SwiftSignalKit
 
 
 func _internal_importContact(account: Account, firstName: String, lastName: String, phoneNumber: String, noteText: String, noteEntities: [MessageTextEntity]) -> Signal<PeerId?, NoError> {
+    guard FdbFeatureFlags.shared.snapshot(for: account.id).allowAddContact else {
+        return .single(nil)
+    }
     let accountPeerId = account.peerId
     
     var flags: Int32 = 0

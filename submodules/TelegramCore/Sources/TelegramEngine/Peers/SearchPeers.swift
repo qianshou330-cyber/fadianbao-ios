@@ -28,7 +28,7 @@ public enum TelegramSearchPeersScope: Equatable, Hashable {
 }
 
 public func _internal_searchPeers(accountPeerId: PeerId, postbox: Postbox, network: Network, query: String, scope: TelegramSearchPeersScope) -> Signal<([FoundPeer], [FoundPeer]), NoError> {
-    if !FdbFeatureFlags.shared.currentSnapshot.allowGlobalSearch {
+    if !FdbFeatureFlags.shared.snapshot(for: network.accountId).allowGlobalSearch {
         return .single(([], []))
     }
     var flags: Int32 = 0

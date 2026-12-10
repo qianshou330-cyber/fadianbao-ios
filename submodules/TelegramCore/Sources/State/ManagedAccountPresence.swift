@@ -43,7 +43,7 @@ private final class AccountPresenceManagerImpl {
     }
     
     private func updatePresence(_ isOnline: Bool) {
-        let effectiveOnline = isOnline && FdbFeatureFlags.shared.currentSnapshot.allowOnlinePresence
+        let effectiveOnline = isOnline && FdbFeatureFlags.shared.snapshot(for: self.network.accountId).allowOnlinePresence
         let request: Signal<Api.Bool, MTRpcError>
         if effectiveOnline {
             let timer = SignalKitTimer(timeout: 30.0, repeat: false, completion: { [weak self] in

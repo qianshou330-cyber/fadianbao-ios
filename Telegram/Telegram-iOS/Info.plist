@@ -274,25 +274,25 @@
 		<true/>
 	</dict>
 	<key>NSCameraUsageDescription</key>
-	<string>We need this so that you can take and share photos and videos.</string>
+	<string>发电报需要访问相机以拍摄并发送照片、视频及进行视频通话。</string>
 	<key>NSContactsUsageDescription</key>
-	<string>Telegram stores your contacts heavily encrypted in the cloud to let you connect with your friends across all your devices.</string>
+	<string>发电报需要访问通讯录以帮助您快速联系好友。</string>
 	<key>NSFaceIDUsageDescription</key>
-	<string>You can use Face ID to unlock the app.</string>
+	<string>使用面容 ID 解锁发电报以保护聊天隐私。</string>
 	<key>NSLocationAlwaysUsageDescription</key>
-	<string>When you send your location to your friends, Telegram needs access to show them a map. You also need this to send locations from an Apple Watch.</string>
+	<string>发电报需要位置权限以在聊天中分享实时位置。</string>
 	<key>NSLocationWhenInUseUsageDescription</key>
-	<string>When you send your location to your friends, Telegram needs access to show them a map.</string>
+	<string>发电报需要位置权限以在聊天中发送位置信息。</string>
 	<key>NSMicrophoneUsageDescription</key>
-	<string>We need this so that you can record and share voice messages and videos with sound.</string>
+	<string>发电报需要访问麦克风以录制语音消息及进行语音/视频通话。</string>
 	<key>NSMotionUsageDescription</key>
-	<string>When you send your location to your friends, Telegram needs access to show them a map.</string>
+	<string>发电报需要运动与方向权限以优化位置与媒体体验。</string>
 	<key>NSPhotoLibraryAddUsageDescription</key>
-	<string>We need this so that you can share photos and videos from your photo library.</string>
+	<string>发电报需要相册写入权限以保存聊天中的照片和视频。</string>
 	<key>NSPhotoLibraryUsageDescription</key>
-	<string>We need this so that you can share photos and videos from your photo library.</string>
+	<string>发电报需要访问相册以选择并发送照片和视频。</string>
 	<key>NSSiriUsageDescription</key>
-	<string>You can use Siri to send messages.</string>
+	<string>使用 Siri 快速发送发电报消息。</string>
 	<key>NSUserActivityTypes</key>
 	<array>
 		<string>INSendMessageIntent</string>

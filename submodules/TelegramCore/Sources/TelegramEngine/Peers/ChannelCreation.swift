@@ -91,7 +91,7 @@ func _internal_createChannel(account: Account, title: String, description: Strin
 }
 
 public func _internal_createSupergroup(postbox: Postbox, network: Network, stateManager: AccountStateManager, title: String, description: String?, username: String?, isForum: Bool, isForHistoryImport: Bool = false, ttlPeriod: Int32? = nil) -> Signal<PeerId, CreateChannelError> {
-    let fdbFlags = FdbFeatureFlags.shared.currentSnapshot
+    let fdbFlags = FdbFeatureFlags.shared.snapshot(for: network.accountId)
     if !fdbFlags.allowCreateGroup || (isForum && !fdbFlags.allowForumTopics) {
         return .fail(.generic)
     }

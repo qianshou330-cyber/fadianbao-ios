@@ -41,16 +41,24 @@ public enum FdbServerConfig {
         return try? JSONDecoder().decode(FileOverride.self, from: data)
     }
 
+    private static func stripBracketsIfNeeded(_ raw: String) -> String {
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        if trimmed.hasPrefix("[") && trimmed.hasSuffix("]") && trimmed.count > 2 {
+            return String(trimmed.dropFirst().dropLast())
+        }
+        return trimmed
+    }
+
     public static var host: String {
         if let saved = UserDefaults.standard.string(forKey: hostKey)?.trimmingCharacters(in: .whitespacesAndNewlines),
            !saved.isEmpty {
-            return saved
+            return stripBracketsIfNeeded(saved)
         }
         if let fileHost = loadFileOverride()?.host?.trimmingCharacters(in: .whitespacesAndNewlines),
            !fileHost.isEmpty {
-            return fileHost
+            return stripBracketsIfNeeded(fileHost)
         }
-        return FdbBuildConfig.defaultHost
+        return stripBracketsIfNeeded(FdbBuildConfig.defaultHost)
     }
 
     public static var port: Int32 {
@@ -81,22 +89,26 @@ public enum FdbServerConfig {
             return explicit
         }
         let currentHost = host
-        if currentHost != FdbBuildConfig.defaultHost {
-            // Preserve the original scheme and port from FdbBuildConfig.publicBaseUrl and replace only host.
-            if var components = URLComponents(string: FdbBuildConfig.publicBaseUrl) {
-                components.host = currentHost
-                if let derived = components.string {
-                    return derived.hasSuffix("/") ? String(derived.dropLast()) : derived
-                }
+        if currentHost != stripBracketsIfNeeded(FdbBuildConfig.defaultHost) {
+            // Preserve the original scheme and port from FdbBuildConfig.publicBaseUrl and replace only host (RFC 3986 IPv6 bracketed).
+            let formattedHost = (currentHost.contains(":") && !currentHost.hasPrefix("[")) ? "[\(currentHost)]" : currentHost
+            if let components = URLComponents(string: FdbBuildConfig.publicBaseUrl) {
+                let scheme = components.scheme ?? "http"
+                let portPart = components.port.map { ":\($0)" } ?? ""
+                return "\(scheme)://\(formattedHost)\(portPart)"
             }
-            return "http://\(currentHost)"
+            return "http://\(formattedHost)"
         }
         let base = FdbBuildConfig.publicBaseUrl
         return base.hasSuffix("/") ? String(base.dropLast()) : base
     }
 
     public static var displayEndpoint: String {
-        return "\(host):\(port)"
+        let currentHost = host
+        if currentHost.contains(":") && !currentHost.hasPrefix("[") {
+            return "[\(currentHost)]:\(port)"
+        }
+        return "\(currentHost):\(port)"
     }
 
     public static func validate(
@@ -114,9 +126,39 @@ public enum FdbServerConfig {
         if trimmedHost.count > 253 {
             return .failure(.message("服务器域名长度超出限制"))
         }
-        let allowedHostChars = CharacterSet(charactersIn: "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789.-:[]")
-        if trimmedHost.unicodeScalars.contains(where: { !allowedHostChars.contains($0) }) {
-            return .failure(.message("服务器地址包含非法字符"))
+
+        let normalizedHost: String
+        let isBracketed = trimmedHost.hasPrefix("[") || trimmedHost.hasSuffix("]")
+        if isBracketed {
+            guard trimmedHost.hasPrefix("[") && trimmedHost.hasSuffix("]") && trimmedHost.count > 2 else {
+                return .failure(.message("IPv6 地址方括号格式无效"))
+            }
+            let inner = String(trimmedHost.dropFirst().dropLast())
+            let ipv6Chars = CharacterSet(charactersIn: "0123456789abcdefABCDEF:.")
+            guard inner.contains(":"),
+                  !inner.unicodeScalars.contains(where: { !ipv6Chars.contains($0) }) else {
+                return .failure(.message("IPv6 地址包含非法字符"))
+            }
+            normalizedHost = inner
+        } else if trimmedHost.contains(":") {
+            let colonCount = trimmedHost.filter { $0 == ":" }.count
+            guard colonCount >= 2 else {
+                return .failure(.message("服务器地址请勿包含端口号，请在下方端口栏填写"))
+            }
+            let ipv6Chars = CharacterSet(charactersIn: "0123456789abcdefABCDEF:.")
+            guard !trimmedHost.unicodeScalars.contains(where: { !ipv6Chars.contains($0) }) else {
+                return .failure(.message("服务器地址包含非法字符"))
+            }
+            normalizedHost = trimmedHost
+        } else {
+            let allowedHostChars = CharacterSet(charactersIn: "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789.-")
+            if trimmedHost.unicodeScalars.contains(where: { !allowedHostChars.contains($0) }) {
+                return .failure(.message("服务器地址包含非法字符"))
+            }
+            if trimmedHost.hasPrefix(".") || trimmedHost.hasSuffix(".") || trimmedHost.hasPrefix("-") || trimmedHost.hasSuffix("-") {
+                return .failure(.message("服务器地址格式无效"))
+            }
+            normalizedHost = trimmedHost
         }
 
         let trimmedPort = rawPort.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -131,22 +173,23 @@ public enum FdbServerConfig {
                   (scheme == "http" || scheme == "https"),
                   let urlHost = parsed.host,
                   !urlHost.isEmpty else {
-                return .failure(.message("HTTP / 更新地址格式无效，请以 http:// 或 https:// 开头"))
+                return .failure(.message("更新地址格式无效，请以 http:// 或 https:// 开头"))
             }
             normalizedBaseUrl = rawBase.hasSuffix("/") ? String(rawBase.dropLast()) : rawBase
         }
 
-        return .success((trimmedHost, portInt, normalizedBaseUrl))
+        return .success((normalizedHost, portInt, normalizedBaseUrl))
     }
 
     @discardableResult
     public static func save(host newHost: String, port newPort: Int32, publicBaseUrl newBaseUrl: String? = nil) -> Bool {
-        let trimmedHost = newHost.trimmingCharacters(in: .whitespacesAndNewlines)
+        let trimmedHost = stripBracketsIfNeeded(newHost)
         guard !trimmedHost.isEmpty, newPort > 0, newPort <= 65535 else {
             return false
         }
         let previousHost = self.host
-        let hostChanged = previousHost.lowercased() != trimmedHost.lowercased()
+        let previousPort = self.port
+        let endpointChanged = previousHost.lowercased() != trimmedHost.lowercased() || previousPort != newPort
 
         UserDefaults.standard.set(trimmedHost, forKey: hostKey)
         UserDefaults.standard.set(Int(newPort), forKey: portKey)
@@ -162,38 +205,44 @@ public enum FdbServerConfig {
                 name: didChangeNotification,
                 object: nil,
                 userInfo: [
-                    "hostChanged": hostChanged,
+                    "hostChanged": endpointChanged,
+                    "endpointChanged": endpointChanged,
                     "previousHost": previousHost,
+                    "previousPort": previousPort,
                     "host": trimmedHost,
                     "port": newPort,
                 ]
             )
         }
-        return hostChanged
+        return endpointChanged
     }
 
     @discardableResult
     public static func resetToDefault() -> Bool {
         let previousHost = self.host
+        let previousPort = self.port
         UserDefaults.standard.removeObject(forKey: hostKey)
         UserDefaults.standard.removeObject(forKey: portKey)
         UserDefaults.standard.removeObject(forKey: baseUrlKey)
         UserDefaults.standard.synchronize()
         let newHost = self.host
-        let hostChanged = previousHost.lowercased() != newHost.lowercased()
+        let newPort = self.port
+        let endpointChanged = previousHost.lowercased() != newHost.lowercased() || previousPort != newPort
         DispatchQueue.main.async {
             NotificationCenter.default.post(
                 name: didChangeNotification,
                 object: nil,
                 userInfo: [
-                    "hostChanged": hostChanged,
+                    "hostChanged": endpointChanged,
+                    "endpointChanged": endpointChanged,
                     "previousHost": previousHost,
+                    "previousPort": previousPort,
                     "host": newHost,
-                    "port": self.port,
+                    "port": newPort,
                 ]
             )
         }
-        return hostChanged
+        return endpointChanged
     }
 }
 
@@ -456,7 +505,10 @@ public final class FdbFeatureFlags: @unchecked Sendable {
         return snap
     }
 
-    public func snapshot(for accountId: AccountRecordId) -> Snapshot {
+    public func snapshot(for accountId: AccountRecordId?) -> Snapshot {
+        guard let accountId = accountId else {
+            return self.currentSnapshot
+        }
         self.lock.lock()
         let snap = self.accountSnapshots[accountId] ?? Snapshot()
         self.lock.unlock()
@@ -495,31 +547,50 @@ public final class FdbFeatureFlags: @unchecked Sendable {
     }
 
     public func apply(appConfiguration: AppConfiguration, accountId: AccountRecordId? = nil) {
-        guard let parsed = Self.parse(appConfiguration: appConfiguration) else {
-            return
-        }
         var shouldNotify = false
-        self.lock.lock()
-        if let accountId = accountId {
-            let previous = self.accountSnapshots[accountId]
-            if previous != parsed {
-                self.accountSnapshots[accountId] = parsed
-                if self.activeAccountId == nil {
-                    self.activeAccountId = accountId
+        if let parsed = Self.parse(appConfiguration: appConfiguration) {
+            self.lock.lock()
+            if let accountId = accountId {
+                let previous = self.accountSnapshots[accountId]
+                if previous != parsed {
+                    self.accountSnapshots[accountId] = parsed
+                    if self.activeAccountId == nil {
+                        self.activeAccountId = accountId
+                    }
+                    if self.activeAccountId == accountId {
+                        shouldNotify = true
+                    }
                 }
-                if self.activeAccountId == accountId {
-                    shouldNotify = true
+            } else {
+                if self.defaultSnapshot != parsed {
+                    self.defaultSnapshot = parsed
+                    if self.activeAccountId == nil {
+                        shouldNotify = true
+                    }
                 }
             }
+            self.lock.unlock()
         } else {
-            if self.defaultSnapshot != parsed {
-                self.defaultSnapshot = parsed
+            // Safely clear any stale admin status / invite code when server appConfiguration has no fdb_* keys.
+            self.lock.lock()
+            if let accountId = accountId {
+                if var existing = self.accountSnapshots[accountId], (existing.isAdmin || !existing.adminInviteCode.isEmpty) {
+                    existing.isAdmin = false
+                    existing.adminInviteCode = ""
+                    self.accountSnapshots[accountId] = existing
+                    if self.activeAccountId == accountId {
+                        shouldNotify = true
+                    }
+                }
+            } else if self.defaultSnapshot.isAdmin || !self.defaultSnapshot.adminInviteCode.isEmpty {
+                self.defaultSnapshot.isAdmin = false
+                self.defaultSnapshot.adminInviteCode = ""
                 if self.activeAccountId == nil {
                     shouldNotify = true
                 }
             }
+            self.lock.unlock()
         }
-        self.lock.unlock()
 
         if shouldNotify {
             DispatchQueue.main.async {
@@ -614,12 +685,43 @@ public enum FdbUpdater {
     private static let lock = NSLock()
     private static var isChecking = false
 
+    private static let queryValueAllowed: CharacterSet = {
+        var set = CharacterSet.alphanumerics
+        set.insert(charactersIn: "-._~")
+        return set
+    }()
+
     public static func normalizeVersion(_ raw: String) -> String {
         var cleaned = raw.trimmingCharacters(in: .whitespacesAndNewlines)
         while cleaned.hasPrefix("v") || cleaned.hasPrefix("V") {
             cleaned.removeFirst()
         }
         return cleaned
+    }
+
+    private static func resolveHttpUrl(_ raw: String) -> URL? {
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else {
+            return nil
+        }
+        let resolved: URL?
+        if trimmed.hasPrefix("/") {
+            resolved = URL(string: "\(FdbServerConfig.publicBaseUrl)\(trimmed)")
+        } else if let direct = URL(string: trimmed), direct.scheme != nil {
+            resolved = direct
+        } else if let base = URL(string: "\(FdbServerConfig.publicBaseUrl)/") {
+            resolved = URL(string: trimmed, relativeTo: base)?.absoluteURL
+        } else {
+            resolved = nil
+        }
+        guard let url = resolved,
+              let scheme = url.scheme?.lowercased(),
+              (scheme == "http" || scheme == "https"),
+              let host = url.host,
+              !host.isEmpty else {
+            return nil
+        }
+        return url
     }
 
     public static func makeOtaInstallUrl(manifestUrlString: String) -> URL? {
@@ -630,7 +732,8 @@ public enum FdbUpdater {
         if trimmed.lowercased().hasPrefix("itms-services://") {
             return URL(string: trimmed)
         }
-        guard let encoded = trimmed.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) else {
+        guard let resolvedManifest = resolveHttpUrl(trimmed),
+              let encoded = resolvedManifest.absoluteString.addingPercentEncoding(withAllowedCharacters: queryValueAllowed) else {
             return nil
         }
         return URL(string: "itms-services://?action=download-manifest&url=\(encoded)")
@@ -668,10 +771,10 @@ public enum FdbUpdater {
         }
 
         let currentVer = normalizeVersion(FdbBuildConfig.appVersion)
-        let encodedVer = currentVer.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? currentVer
+        let encodedVer = currentVer.addingPercentEncoding(withAllowedCharacters: queryValueAllowed) ?? currentVer
         let urlString = "\(FdbServerConfig.publicBaseUrl)/api/v1/updater/check?platform=ios&version=\(encodedVer)&version_code=\(FdbBuildConfig.versionCode)"
         guard let url = URL(string: urlString) else {
-            finish(.failed(message: "更新检查地址无效，请检查私有服务器配置。"))
+            finish(.failed(message: "连接服务器超时，请检查网络后重试"))
             return
         }
 
@@ -719,7 +822,7 @@ public enum FdbUpdater {
                 otaInstallUrl = makeOtaInstallUrl(manifestUrlString: downloadUrlStr)
             }
 
-            let downloadUrl = URL(string: downloadUrlStr) ?? URL(string: fallbackUrlStr)
+            let downloadUrl = resolveHttpUrl(downloadUrlStr) ?? resolveHttpUrl(fallbackUrlStr)
             finish(.updateAvailable(
                 versionName: latestVersion.isEmpty ? currentVer : latestVersion,
                 releaseNotes: notes,

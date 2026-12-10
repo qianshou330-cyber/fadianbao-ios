@@ -1835,7 +1835,7 @@ private func mapFdbAuthRpcError(_ error: MTRpcError, context: FdbAuthErrorContex
     } else if desc.hasPrefix("FLOOD_WAIT") {
         return .message("操作过于频繁，请稍后再试")
     } else if desc.isEmpty {
-        return .message("网络连接失败，请长按图标检查服务器地址")
+        return .message("网络连接失败，请检查网络后重试")
     } else {
         switch context {
         case .sendSmsCode:
@@ -1845,6 +1845,22 @@ private func mapFdbAuthRpcError(_ error: MTRpcError, context: FdbAuthErrorContex
         case .signUp:
             return .message("注册失败：\(desc)")
         }
+    }
+}
+
+public func fdbFetchPreLoginAppConfig(account: UnauthorizedAccount) -> Signal<FdbFeatureFlags.Snapshot?, NoError> {
+    return account.network.request(Api.functions.help.getAppConfig(hash: 0))
+    |> map(Optional.init)
+    |> `catch` { _ -> Signal<Api.help.AppConfig?, NoError> in
+        return .single(nil)
+    }
+    |> map { result -> FdbFeatureFlags.Snapshot? in
+        guard let result, case let .appConfig(appConfigData) = result, let data = JSON(apiJson: appConfigData.config) else {
+            return nil
+        }
+        let appConfig = AppConfiguration(data: data, hash: appConfigData.hash)
+        FdbFeatureFlags.shared.apply(appConfiguration: appConfig, accountId: account.id)
+        return FdbFeatureFlags.parse(appConfiguration: appConfig)
     }
 }
 
@@ -1861,6 +1877,7 @@ private func completeFdbAuthorization(
         }
         let user = TelegramUser(user: apiUser)
         let appliedState = account.postbox.transaction { transaction -> Void in
+            updatePeers(transaction: transaction, accountPeerId: user.id, peers: AccumulatedPeers(users: [apiUser]))
             let state = AuthorizedAccountState(
                 isTestingEnvironment: account.testingEnvironment,
                 masterDatacenterId: account.masterDatacenterId,
@@ -1915,7 +1932,7 @@ public func fdbSendRegisterSmsCode(
             return 60
         }
     })
-    |> timeout(15.0, queue: Queue.mainQueue(), alternate: .fail(.message("发送验证码超时（15 秒），请检查网络或长按图标切换私有服务器。")))
+    |> timeout(15.0, queue: Queue.mainQueue(), alternate: .fail(.message("连接服务器超时，请检查网络后重试")))
 }
 
 public func fdbSignInWithPassword(
@@ -1944,7 +1961,7 @@ public func fdbSignInWithPassword(
     |> mapToSignal { authorization -> Signal<Void, FdbAuthError> in
         return completeFdbAuthorization(accountManager: accountManager, account: account, authorization: authorization)
     })
-    |> timeout(15.0, queue: Queue.mainQueue(), alternate: .fail(.message("连接服务器超时（15 秒），请检查网络或长按图标切换私有服务器。")))
+    |> timeout(15.0, queue: Queue.mainQueue(), alternate: .fail(.message("连接服务器超时，请检查网络后重试")))
 }
 
 public func fdbSignUpWithInvite(
@@ -1958,10 +1975,10 @@ public func fdbSignUpWithInvite(
     smsCode: String = ""
 ) -> Signal<Void, FdbAuthError> {
     let normalizedPhone = normalizeFdbPhone(phone)
-    let trimmedSmsCode = smsCode.trimmingCharacters(in: .whitespacesAndNewlines)
+    let trimmedSmsCode = smsCode.components(separatedBy: .whitespacesAndNewlines).joined()
     let trimmedUsername = username.trimmingCharacters(in: .whitespacesAndNewlines)
     let trimmedNickname = nickname.trimmingCharacters(in: .whitespacesAndNewlines)
-    let trimmedInvite = inviteCode.trimmingCharacters(in: .whitespacesAndNewlines)
+    let trimmedInvite = inviteCode.components(separatedBy: .whitespacesAndNewlines).joined()
 
     if !normalizedPhone.isEmpty && !isValidChinaMobile(normalizedPhone) {
         return .fail(.message("请输入 11 位中国大陆手机号"))
@@ -1991,7 +2008,7 @@ public func fdbSignUpWithInvite(
     |> mapToSignal { authorization -> Signal<Void, FdbAuthError> in
         return completeFdbAuthorization(accountManager: accountManager, account: account, authorization: authorization)
     })
-    |> timeout(15.0, queue: Queue.mainQueue(), alternate: .fail(.message("连接服务器超时（15 秒），请检查网络或长按图标切换私有服务器。")))
+    |> timeout(15.0, queue: Queue.mainQueue(), alternate: .fail(.message("连接服务器超时，请检查网络后重试")))
 }
 
 public func fdbRegisterWithInvite(

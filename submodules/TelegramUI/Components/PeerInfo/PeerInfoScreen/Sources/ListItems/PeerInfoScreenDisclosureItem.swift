@@ -225,14 +225,18 @@ private final class PeerInfoScreenDisclosureItemNode: PeerInfoScreenItemNode {
         self.textNode.maximumNumberOfLines = 1
         self.textNode.attributedText = NSAttributedString(string: item.text, font: titleFont, textColor: textColorValue)
         
-        let textSize = self.textNode.updateLayout(CGSize(width: width - (leftInset + rightInset), height: .greatestFiniteMagnitude))
-        var labelConstrainWidth = width - textSize.width - (leftInset + rightInset)
+        let availableWidth = max(0.0, width - (leftInset + rightInset))
+        let labelSpacing: CGFloat
         if case .semitransparentBadge = item.label {
-            labelConstrainWidth -= 16.0
+            labelSpacing = 16.0
         } else {
-            labelConstrainWidth -= 8.0
+            labelSpacing = 8.0
         }
-        let labelSize = self.labelNode.updateLayout(CGSize(width: labelConstrainWidth, height: .greatestFiniteMagnitude))
+        let maxLabelWidth = floor(availableWidth * 0.62)
+        let labelSize = self.labelNode.updateLayout(CGSize(width: maxLabelWidth, height: .greatestFiniteMagnitude))
+        let maxTextWidth = labelSize.width > 0.0 ? max(0.0, availableWidth - labelSize.width - labelSpacing) : availableWidth
+        let textSize = self.textNode.updateLayout(CGSize(width: maxTextWidth, height: .greatestFiniteMagnitude))
+        let labelConstrainWidth = max(0.0, availableWidth - textSize.width - labelSpacing)
         
         let height = textSize.height + 32.0
         let textFrame = CGRect(origin: CGPoint(x: leftInset, y: floorToScreenPixels((height - textSize.height) / 2.0)), size: textSize)        

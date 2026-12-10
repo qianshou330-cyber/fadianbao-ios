@@ -164,10 +164,15 @@ func settingsTabItemSignal(context: AccountContext, accountsAndPeers: Signal<((A
 
     return combineLatest(queue: .mainQueue(), context.sharedContext.presentationData, notificationsAuthorizationStatus, notificationsWarningSuppressed, context.engine.notices.getServerProvidedSuggestions(), accountTabBarAvatar, accountTabBarAvatarBadge)
     |> map { presentationData, notificationsAuthorizationStatus, notificationsWarningSuppressed, suggestions, accountTabBarAvatar, accountTabBarAvatarBadge -> SettingsTabItemValue in
+        #if targetEnvironment(simulator)
+        let fdbSuppressSimWarning = !(ProcessInfo.processInfo.environment["FDB_SIM_DEMO_SCREEN"] ?? "").isEmpty
+        #else
+        let fdbSuppressSimWarning = false
+        #endif
         let badge = settingsTabBadge(
-            notificationsWarning: shouldDisplayNotificationsPermissionWarning(status: notificationsAuthorizationStatus, suppressed: notificationsWarningSuppressed),
-            validatePhone: suggestions.contains(.validatePhoneNumber),
-            validatePassword: suggestions.contains(.validatePassword),
+            notificationsWarning: !fdbSuppressSimWarning && shouldDisplayNotificationsPermissionWarning(status: notificationsAuthorizationStatus, suppressed: notificationsWarningSuppressed),
+            validatePhone: !fdbSuppressSimWarning && suggestions.contains(.validatePhoneNumber),
+            validatePassword: !fdbSuppressSimWarning && suggestions.contains(.validatePassword),
             otherAccountsUnread: accountTabBarAvatarBadge
         )
         var badgeValue: String?

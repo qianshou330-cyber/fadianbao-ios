@@ -370,7 +370,7 @@ private func requestUpdateMessageReaction(postbox: Postbox, network: Network, st
             }
         }
         
-        if !FdbFeatureFlags.shared.currentSnapshot.allowReactions {
+        if !FdbFeatureFlags.shared.snapshot(for: network.accountId).allowReactions {
             return .fail(.generic)
         }
         let signal: Signal<Never, RequestUpdateMessageReactionError> = network.request(Api.functions.messages.sendReaction(flags: flags, peer: inputPeer, msgId: messageId.id, reaction: reactions?.map(\.apiReaction)))

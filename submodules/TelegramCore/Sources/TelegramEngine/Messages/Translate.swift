@@ -173,7 +173,7 @@ func _internal_composeRichMessageWithAI(account: Account, instantPage: InstantPa
 }
 
 func _internal_translateTexts(network: Network, texts: [(String, [MessageTextEntity])], toLang: String, tone: TranslationTone = .neutral) -> Signal<[(String, [MessageTextEntity])], TranslationError> {
-    if !FdbFeatureFlags.shared.currentSnapshot.allowMessageTranslate {
+    if !FdbFeatureFlags.shared.snapshot(for: network.accountId).allowMessageTranslate {
         return .fail(.generic)
     }
     var flags: Int32 = 0

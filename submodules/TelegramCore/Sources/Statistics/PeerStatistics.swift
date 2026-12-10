@@ -298,7 +298,7 @@ public struct ChannelStatsContextState: Equatable {
 }
 
 private func requestChannelStats(postbox: Postbox, network: Network, peerId: PeerId, dark: Bool = false) -> Signal<ChannelStats?, NoError> {
-    if !FdbFeatureFlags.shared.currentSnapshot.allowChannelStats {
+    if !FdbFeatureFlags.shared.snapshot(for: network.accountId).allowChannelStats {
         return .single(nil)
     }
     return postbox.transaction { transaction -> (Int32, Peer)? in
@@ -810,7 +810,7 @@ public struct GroupStatsContextState: Equatable {
 }
 
 private func requestGroupStats(accountPeerId: PeerId, postbox: Postbox, network: Network, peerId: PeerId, dark: Bool = false) -> Signal<GroupStats?, NoError> {
-    if !FdbFeatureFlags.shared.currentSnapshot.allowChannelStats {
+    if !FdbFeatureFlags.shared.snapshot(for: network.accountId).allowChannelStats {
         return .single(nil)
     }
     return postbox.transaction { transaction -> (Int32, Peer)? in
