@@ -1750,8 +1750,21 @@ public enum FdbAuthError: Error {
     case message(String)
 }
 
+public struct FdbAuthSentCode: Equatable {
+    public let phone: String
+    public let phoneCodeHash: String
+    public let timeout: Int32
+
+    public init(phone: String, phoneCodeHash: String, timeout: Int32) {
+        self.phone = phone
+        self.phoneCodeHash = phoneCodeHash
+        self.timeout = timeout
+    }
+}
+
 private enum FdbAuthErrorContext {
     case signIn
+    case smsSignIn
     case signUp
     case sendSmsCode
 }
@@ -1784,14 +1797,14 @@ private func isValidChinaMobile(_ phone: String) -> Bool {
 private func mapFdbAuthRpcError(_ error: MTRpcError, context: FdbAuthErrorContext) -> FdbAuthError {
     let desc = error.errorDescription ?? ""
     if desc == "PHONE_NUMBER_UNOCCUPIED" {
-        return .message("账号不存在，请检查账号或先注册")
+        return .message("账号不存在，请检查账号或使用手机号登录")
     } else if desc == "SMS_REQUIRED" {
         return .message("请输入手机号并获取短信验证码")
     } else if desc == "PHONE_CODE_INVALID" {
         switch context {
         case .signIn:
-            return .message("用户名或密码错误")
-        case .signUp, .sendSmsCode:
+            return .message("账号或密码错误")
+        case .smsSignIn, .signUp, .sendSmsCode:
             return .message("短信验证码错误，请重新输入")
         }
     } else if desc == "PHONE_CODE_EXPIRED" {
@@ -1806,7 +1819,7 @@ private func mapFdbAuthRpcError(_ error: MTRpcError, context: FdbAuthErrorContex
             return .message("该手机号已被注册")
         case .signUp:
             return .message("该手机号或用户名已被注册")
-        case .signIn:
+        case .signIn, .smsSignIn:
             return .message("该用户名已被占用")
         }
     } else if desc == "INVITE_REQUIRED" {
@@ -1814,11 +1827,11 @@ private func mapFdbAuthRpcError(_ error: MTRpcError, context: FdbAuthErrorContex
     } else if desc == "INVITE_HASH_INVALID" {
         return .message("邀请码无效或已失效")
     } else if desc == "SMS_DISABLED" {
-        return .message("管理员未开启短信验证注册")
+        return .message("管理员暂未开启短信验证，请使用账号密码登录")
     } else if desc == "SMS_SEND_FAILED" {
         return .message("短信发送失败，请稍后重试")
     } else if desc == "SIGNUP_DISABLED" {
-        return .message("管理员已关闭自助注册")
+        return .message("管理员暂未开放新用户注册")
     } else if desc == "PASSWORD_TOO_SHORT" {
         return .message("密码长度至少为 6 位")
     } else if desc.hasPrefix("FLOOD_WAIT_") {
@@ -1827,7 +1840,7 @@ private func mapFdbAuthRpcError(_ error: MTRpcError, context: FdbAuthErrorContex
             switch context {
             case .sendSmsCode:
                 return .message("发送过于频繁，请 \(seconds) 秒后再试")
-            case .signIn, .signUp:
+            case .signIn, .smsSignIn, .signUp:
                 return .message("操作过于频繁，请 \(seconds) 秒后再试")
             }
         }
@@ -1840,7 +1853,7 @@ private func mapFdbAuthRpcError(_ error: MTRpcError, context: FdbAuthErrorContex
         switch context {
         case .sendSmsCode:
             return .message("发送验证码失败：\(desc)")
-        case .signIn:
+        case .signIn, .smsSignIn:
             return .message("登录失败：\(desc)")
         case .signUp:
             return .message("注册失败：\(desc)")
@@ -1901,8 +1914,78 @@ private func completeFdbAuthorization(
 
         return appliedState |> then(switchedAccounts)
     case .authorizationSignUpRequired:
-        return .fail(.message("账号未注册，请切换到注册账号"))
+        return .fail(.message("账号未注册，请使用手机号验证码登录"))
     }
+}
+
+public func fdbSendAuthSmsCode(
+    account: UnauthorizedAccount,
+    phone: String,
+    inviteCode: String = ""
+) -> Signal<FdbAuthSentCode, FdbAuthError> {
+    let normalizedPhone = normalizeFdbPhone(phone)
+    guard isValidChinaMobile(normalizedPhone) else {
+        return .fail(.message("请输入 11 位中国大陆手机号"))
+    }
+    let trimmedInvite = inviteCode.components(separatedBy: .whitespacesAndNewlines).joined()
+    let sendCode = Api.functions.auth.sendCode(
+        phoneNumber: "sms-auth:\(normalizedPhone)|\(trimmedInvite)",
+        apiId: account.networkArguments.apiId,
+        apiHash: account.networkArguments.apiHash,
+        settings: .codeSettings(.init(flags: 0, logoutTokens: nil, token: nil, appSandbox: nil))
+    )
+    return (account.network.request(sendCode, automaticFloodWait: false)
+    |> mapError { error -> FdbAuthError in
+        return mapFdbAuthRpcError(error, context: .sendSmsCode)
+    }
+    |> map { sentCode -> FdbAuthSentCode in
+        switch sentCode {
+        case let .sentCode(sentCodeData):
+            let codeTimeout = sentCodeData.timeout ?? 60
+            let effectiveTimeout = codeTimeout > 0 ? codeTimeout : 60
+            let hash = sentCodeData.phoneCodeHash.isEmpty ? "fdb-sms-auth:\(normalizedPhone)" : sentCodeData.phoneCodeHash
+            return FdbAuthSentCode(phone: normalizedPhone, phoneCodeHash: hash, timeout: effectiveTimeout)
+        case .sentCodeSuccess, .sentCodePaymentRequired:
+            return FdbAuthSentCode(phone: normalizedPhone, phoneCodeHash: "fdb-sms-auth:\(normalizedPhone)", timeout: 60)
+        }
+    })
+    |> timeout(15.0, queue: Queue.mainQueue(), alternate: .fail(.message("连接服务器超时，请检查网络后重试")))
+}
+
+public func fdbSignInWithSmsCode(
+    accountManager: AccountManager<TelegramAccountManagerTypes>,
+    account: UnauthorizedAccount,
+    phone: String,
+    phoneCodeHash: String,
+    code: String
+) -> Signal<Void, FdbAuthError> {
+    let normalizedPhone = normalizeFdbPhone(phone)
+    guard isValidChinaMobile(normalizedPhone) else {
+        return .fail(.message("请输入 11 位中国大陆手机号"))
+    }
+    let digitsOnly = String(code.unicodeScalars.filter { $0.value >= 48 && $0.value <= 57 }.map(Character.init))
+    guard digitsOnly.count == 6 else {
+        return .fail(.message("请输入 6 位短信验证码"))
+    }
+    let trimmedHash = phoneCodeHash.trimmingCharacters(in: .whitespacesAndNewlines)
+    let effectiveHash = trimmedHash.isEmpty ? "fdb-sms-auth:\(normalizedPhone)" : trimmedHash
+    return (account.network.request(
+        Api.functions.auth.signIn(
+            flags: 1 << 0,
+            phoneNumber: normalizedPhone,
+            phoneCodeHash: effectiveHash,
+            phoneCode: digitsOnly,
+            emailVerification: nil
+        ),
+        automaticFloodWait: false
+    )
+    |> mapError { error -> FdbAuthError in
+        return mapFdbAuthRpcError(error, context: .smsSignIn)
+    }
+    |> mapToSignal { authorization -> Signal<Void, FdbAuthError> in
+        return completeFdbAuthorization(accountManager: accountManager, account: account, authorization: authorization)
+    })
+    |> timeout(15.0, queue: Queue.mainQueue(), alternate: .fail(.message("连接服务器超时，请检查网络后重试")))
 }
 
 public func fdbSendRegisterSmsCode(

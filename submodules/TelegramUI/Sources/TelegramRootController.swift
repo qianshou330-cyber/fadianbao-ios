@@ -335,7 +335,8 @@ public final class TelegramRootController: NavigationController, TelegramRootCon
         self.context.account.shouldBeServiceTaskMaster.set(.single(.always))
         NSLog("[FdbSim] root screen=%@ peerId=%lld", screen, self.context.account.peerId.toInt64())
         switch screen {
-        case "private_chat_media":
+        case "private_chat_media", "stickers_panel_local":
+            let openStickersPanel = (screen == "stickers_panel_local")
             let targetUsername = env["FDB_SIM_CHAT_PEER"] ?? "test02"
             DispatchQueue.main.asyncAfter(deadline: .now() + 3.0) { [weak self] in
                 guard let self else { return }
@@ -347,6 +348,16 @@ public final class TelegramRootController: NavigationController, TelegramRootCon
                             context: self.context,
                             chatLocation: .peer(peer),
                             animated: false,
+                            completion: { chatController in
+                                guard openStickersPanel else { return }
+                                DispatchQueue.main.asyncAfter(deadline: .now() + 2.0) { [weak chatController] in
+                                    if let chatImpl = chatController as? ChatControllerImpl {
+                                        chatImpl.chatDisplayNode.openStickers(beginWithEmoji: false)
+                                    } else {
+                                        chatController?.activateInput(type: .entityInput)
+                                    }
+                                }
+                            },
                             forceOpenChat: forceOpen
                         )
                     )
@@ -405,8 +416,8 @@ public final class TelegramRootController: NavigationController, TelegramRootCon
             DispatchQueue.main.asyncAfter(deadline: .now() + 3.0) { [weak self] in
                 guard let self else { return }
                 let alert = UIAlertController(
-                    title: "企业功能管控提示",
-                    message: "管理员已关闭此企业功能开关（禁止转发 / 禁止媒体导出 / 禁止发起通话），操作已被实时拦截。",
+                    title: "功能暂未开放",
+                    message: "管理员暂未开启此项功能，如有需要请联系管理员。",
                     preferredStyle: .alert
                 )
                 alert.addAction(UIAlertAction(title: "确定", style: .default, handler: nil))
@@ -427,7 +438,7 @@ public final class TelegramRootController: NavigationController, TelegramRootCon
                             return
                         case let .upToDate(currentVersion):
                             title = "已是最新版本"
-                            message = "当前已安装发电报 iOS v\(currentVersion)（构建号 \(FdbBuildConfig.versionCode)），无需更新。"
+                            message = "当前已安装发电报最新版本 v\(currentVersion)，无需更新。"
                         case let .updateAvailable(versionName, releaseNotes, _, otaUrl, _):
                             title = "发现新版本 v\(versionName)"
                             message = FdbUpdater.sideloadGuideMessage(versionName: versionName, releaseNotes: releaseNotes, hasOta: otaUrl != nil)

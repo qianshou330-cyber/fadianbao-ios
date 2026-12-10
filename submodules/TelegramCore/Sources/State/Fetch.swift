@@ -75,6 +75,52 @@ func fetchResource(account: Account, resource: MediaResource, intervals: Signal<
     )
 }
     
+private let fdbHostAppBundle: Bundle = {
+    var bundle = Bundle.main
+    let ext = bundle.bundleURL.pathExtension
+    if ext == "appex" || ext == "framework" {
+        if let parent = Bundle(url: bundle.bundleURL.deletingLastPathComponent().deletingLastPathComponent()) {
+            bundle = parent
+        }
+    } else if ext == "Frameworks" {
+        if let parent = Bundle(url: bundle.bundleURL.deletingLastPathComponent()) {
+            bundle = parent
+        }
+    }
+    return bundle
+}()
+
+private let fdbBundledStickerUrls: [Int64: URL] = {
+    var result: [Int64: URL] = [:]
+    let subdirectories: [String?] = [nil, "FdbStickers"]
+    for subdir in subdirectories {
+        guard let urls = fdbHostAppBundle.urls(forResourcesWithExtension: "tgs", subdirectory: subdir) else {
+            continue
+        }
+        for url in urls {
+            let stem = url.deletingPathExtension().lastPathComponent
+            if stem.hasPrefix("fdb_sticker_") {
+                if let fileId = Int64(stem.dropFirst("fdb_sticker_".count)) {
+                    result[fileId] = url
+                }
+            } else if subdir == "FdbStickers", let fileId = Int64(stem) {
+                result[fileId] = url
+            }
+        }
+    }
+    return result
+}()
+
+private func fdbLoadBundledStickerData(fileId: Int64) -> Data? {
+    guard let url = fdbBundledStickerUrls[fileId] else {
+        return nil
+    }
+    guard let data = try? Data(contentsOf: url, options: .mappedIfSafe), !data.isEmpty else {
+        return nil
+    }
+    return data
+}
+
 func fetchResource(
     accountPeerId: PeerId,
     postbox: Postbox,
@@ -101,6 +147,8 @@ func fetchResource(
             intervals: intervals,
             parameters: parameters
         ))
+    } else if let docResource = resource as? CloudDocumentMediaResource, let bundledData = fdbLoadBundledStickerData(fileId: docResource.fileId) {
+        return .single(.dataPart(resourceOffset: 0, data: bundledData, range: 0 ..< Int64(bundledData.count), complete: true))
     } else if let cloudResource = resource as? TelegramMultipartFetchableResource {
         return .single(.dataPart(resourceOffset: 0, data: Data(), range: 0 ..< 0, complete: false))
         |> then(fetchCloudMediaLocation(

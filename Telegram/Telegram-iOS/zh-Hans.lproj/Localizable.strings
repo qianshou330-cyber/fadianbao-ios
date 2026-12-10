@@ -2560,7 +2560,7 @@
 "SocksProxySetup.ProxyStatusNotTested" = "not tested";
 "SocksProxySetup.ProxyType" = "类型";
 "SocksProxySetup.ProxySocks5" = "SOCKS5";
-"SocksProxySetup.ProxyTelegram" = "MTProto";
+"SocksProxySetup.ProxyTelegram" = "安全网络";
 "SocksProxySetup.ProxyWeb" = "WEB";
 "SocksProxySetup.HostnamePlaceholder" = "服务器";
 "SocksProxySetup.PortPlaceholder" = "端口";
@@ -3454,7 +3454,7 @@
 "SettingsSearch.Synonyms.Data.SaveIncomingPhotos" = " ";
 "SettingsSearch.Synonyms.Data.SaveEditedPhotos" = " ";
 "SettingsSearch.Synonyms.Data.DownloadInBackground" = " ";
-"SettingsSearch.Synonyms.Proxy.Title" = "SOCKS5\nMTProto";
+"SettingsSearch.Synonyms.Proxy.Title" = "SOCKS5\n安全网络";
 "SettingsSearch.Synonyms.Proxy.AddProxy" = " ";
 "SettingsSearch.Synonyms.Proxy.UseForCalls" = " ";
 "SettingsSearch.Synonyms.Appearance.Title" = " ";
@@ -12176,7 +12176,7 @@
 "Conversation.Dice.Stake" = "投注：";
 "Conversation.Dice.Change" = "更改";
 "EmojiStake.Title" = "表情符号投注";
-"EmojiStake.Description" = "面向 发电报 高级版用户的实验性功能。";
+"EmojiStake.Description" = "面向 发电报 高级版用户的新特性体验。";
 "EmojiStake.ResultsTitle" = "结果与收益";
 "EmojiStake.StreakInfo" = "连续记录将在 3 次 # 后或更改投注时重置。";
 "EmojiStake.StakeTitle" = "投注";

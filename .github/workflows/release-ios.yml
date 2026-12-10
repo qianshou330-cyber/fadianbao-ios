@@ -4,13 +4,13 @@ on:
   workflow_dispatch:
     inputs:
       version:
-        description: "Release version (e.g. 4.0.3)"
+        description: "Release version (e.g. 4.0.4)"
         required: false
-        default: "4.0.3"
+        default: "4.0.4"
       build_number:
-        description: "Numeric build number (e.g. 4000003)"
+        description: "Numeric build number (e.g. 4000004)"
         required: false
-        default: "4000003"
+        default: "4000004"
       publish_release:
         description: "Publish GitHub Release with unsigned arm64 IPA and SHA256SUMS"
         type: boolean
@@ -69,8 +69,8 @@ jobs:
           FDB_MTPROTO_PORT: ${{ secrets.FDB_MTPROTO_PORT }}
           FDB_PUBLIC_BASE_URL: ${{ secrets.FDB_PUBLIC_BASE_URL }}
           FDB_RSA_PUBKEY_PEM: ${{ secrets.FDB_RSA_PUBKEY_PEM }}
-          FDB_APP_VERSION: ${{ inputs.version || '4.0.3' }}
-          FDB_VERSION_CODE: ${{ inputs.build_number || '4000003' }}
+          FDB_APP_VERSION: ${{ inputs.version || '4.0.4' }}
+          FDB_VERSION_CODE: ${{ inputs.build_number || '4000004' }}
         run: |
           set -e
           cd /Users/Shared/fadianbao-ios
@@ -261,6 +261,12 @@ jobs:
             echo "ERROR: Missing bundled zh-Hans.lproj/Localizable.strings in IPA!"
             exit 1
           fi
+          STICKER_COUNT=$(find "${APP_DIR}" -name "fdb_sticker_*.tgs" | wc -l | tr -d ' ')
+          echo "Bundled local .tgs stickers: ${STICKER_COUNT}"
+          if [ "${STICKER_COUNT}" -lt 282 ]; then
+            echo "ERROR: Expected at least 282 bundled fdb_sticker_*.tgs files in IPA, got ${STICKER_COUNT}"
+            exit 1
+          fi
           python3 - "$PLIST" <<'PY'
           import plistlib, sys
           with open(sys.argv[1], "rb") as f:
@@ -309,13 +315,13 @@ jobs:
             "## 发电报 (FaDianBao) iOS 原生开源版 ${TAG}" \
             "" \
             "- **应用标识**：\`com.fadianbao.im\`（发电报 · 仅注册 \`fdb://\` 协议，与官方 Telegram 零冲突共存）" \
-            "- **架构**：原生 Swift/ObjC \`arm64\`（\`${FDB_IPA_SUFFIX}\` IPA，可通过 AltStore / Sideloadly / TrollStore 自签安装，已预留企业签名 \`itms-services://\` OTA 在线安装钩子）" \
+            "- **架构**：原生 Swift/ObjC \`arm64\`（\`${FDB_IPA_SUFFIX}\` IPA，可通过 AltStore / Sideloadly / TrollStore 自签安装，已预留企业签名在线安装钩子）" \
             "- **核心同步特性 (${TAG})**：" \
-            "  - **开箱 100% 简体中文**：内置完整去品牌化 \`zh-Hans.lproj\`（14,300+ 词条），保留设置内切换英文能力" \
-            "  - **全量 48 项企业功能开关 + 账号级严格隔离**：解析 \`fdb_global_protect_content\`，防转发/防下载/全局保护三项严格解耦，登出与切号彻底隔离管理员邀请码" \
+            "  - **极简两步式 +86 手机号登录/自动注册**：原生弹簧过渡动画、6 格独立验证码框支持 iOS 短信键盘自动填充与输满 6 位自动提交，底部保留「使用账号密码登录」切换入口" \
+            "  - **内置 282 款官方动态贴纸（0ms 本地秒开）**：所有常用动态贴纸直接打包进安装包，跳过网络下载直接渲染" \
+            "  - **开箱 100% 简体中文与通俗化文案**：内置完整去品牌化 \`zh-Hans.lproj\`，彻底清除面向终端用户的底层协议与技术术语" \
+            "  - **全量 48 项企业功能开关 + 账号级严格隔离**：防转发/防下载/全局保护三项严格解耦，登出与切号彻底隔离管理员邀请码" \
             "  - **文件自动下载默认关闭**：蜂窝/Wi-Fi/漫游全场景默认关闭文件自动下载并同步服务端策略" \
-            "  - **无感换服即时重连**：锁定私有节点不被旧 \`help.getConfig\` 覆盖，支持自定义更新源 URL 与换服自动登出" \
-            "  - **零外泄净化**：禁用 Rust 引擎外部 Web 回退、清除旧蓝标与外部链接" \
             "- **安装包体积**：${SIZE}" \
             "- **SHA-256**：\`${SHA}\`" \
             > /tmp/ios_release_notes.md
@@ -379,8 +385,8 @@ jobs:
           FDB_MTPROTO_PORT: ${{ secrets.FDB_MTPROTO_PORT }}
           FDB_PUBLIC_BASE_URL: ${{ secrets.FDB_PUBLIC_BASE_URL }}
           FDB_RSA_PUBKEY_PEM: ${{ secrets.FDB_RSA_PUBKEY_PEM }}
-          FDB_APP_VERSION: ${{ inputs.version || '4.0.3' }}
-          FDB_VERSION_CODE: ${{ inputs.build_number || '4000003' }}
+          FDB_APP_VERSION: ${{ inputs.version || '4.0.4' }}
+          FDB_VERSION_CODE: ${{ inputs.build_number || '4000004' }}
         run: |
           set -e
           cd /Users/Shared/fadianbao-ios-sim
@@ -466,6 +472,12 @@ jobs:
             echo "ERROR: Extracted simulator .app bundle not found!"
             exit 1
           fi
+          SIM_STICKER_COUNT=$(find "$APP_BUNDLE" -name "fdb_sticker_*.tgs" | wc -l | tr -d ' ')
+          echo "Simulator bundled local .tgs stickers: ${SIM_STICKER_COUNT}"
+          if [ "${SIM_STICKER_COUNT}" -lt 282 ]; then
+            echo "ERROR: Expected at least 282 bundled fdb_sticker_*.tgs files in Simulator .app, got ${SIM_STICKER_COUNT}"
+            exit 1
+          fi
 
           # Pick best available single-display iPhone Simulator (avoid dual-display iPhone Duo/Fold)
           SIM_UDID=$(python3 - <<'PY'
@@ -544,27 +556,27 @@ jobs:
             echo "Captured ${filename} ($(stat -f%z "${SHOTS_DIR}/${filename}") bytes)"
           }
 
-          # 1-4: Pre-login screens (cold launch zh-Hans, login, register invite, clean zero-IP register UI)
+          # 1-3: Minimalist +86 two-step animated SMS login + subtle password mode
           reinstall_clean
           capture_screen "01_cold_launch_zh.png" "cold_launch_zh" 10 "" "" ""
-          capture_screen "02_login_screen.png" "login_screen" 7 "" "" "${FDB_CI_TEST_USER:-test01}"
-          capture_screen "03_register_invite.png" "register_invite" 7 "" "" "new_member"
-          capture_screen "04_register_clean_no_ip.png" "register_clean_no_ip" 7 "" "" ""
+          capture_screen "02_otp_step2_animated.png" "otp_step2" 8 "" "" ""
+          capture_screen "03_password_mode.png" "password_mode" 8 "" "" "${FDB_CI_TEST_USER:-test01}"
 
-          # 5-7, 9-10: Logged-in test user screens (chat list, 1v1 chat, autodownload files OFF, feature gate, updater)
+          # 4-7, 9-10: Logged-in test user screens (chat list, 1v1 chat, local stickers panel, autodownload files OFF, feature gate, updater)
           if [ -n "$FDB_CI_TEST_USER" ] && [ -n "$FDB_CI_TEST_PASS" ]; then
             reinstall_clean
-            capture_screen "05_chat_list.png" "chat_list" 22 "$FDB_CI_TEST_USER" "$FDB_CI_TEST_PASS" ""
-            capture_screen "05_chat_list.png" "chat_list" 8 "" "" ""
-            capture_screen "06_private_chat_media.png" "private_chat_media" 12 "" "" ""
+            capture_screen "04_chat_list.png" "chat_list" 22 "$FDB_CI_TEST_USER" "$FDB_CI_TEST_PASS" ""
+            capture_screen "04_chat_list.png" "chat_list" 8 "" "" ""
+            capture_screen "05_private_chat_media.png" "private_chat_media" 12 "" "" ""
+            capture_screen "06_stickers_panel_local.png" "stickers_panel_local" 14 "" "" ""
             capture_screen "07_autodownload_files_off.png" "autodownload_files_off" 10 "" "" ""
             capture_screen "09_feature_gate_blocked.png" "feature_gate_blocked" 10 "" "" ""
             capture_screen "10_inapp_updater.png" "inapp_updater" 12 "" "" ""
           else
-            echo "WARN: FDB_CI_TEST_USER/FDB_CI_TEST_PASS not set; skipping logged-in test-user screenshots 05-07, 09-10."
+            echo "WARN: FDB_CI_TEST_USER/FDB_CI_TEST_PASS not set; skipping logged-in test-user screenshots 04-07, 09-10."
           fi
 
-          # 8: Logged-in admin Settings screen (6-digit personal invite code + debranded footer)
+          # 8: Logged-in admin Settings screen (6-digit personal invite code + Check Update v4.0.4, zero server IP row)
           if [ -n "$FDB_CI_ADMIN_USER" ] && [ -n "$FDB_CI_ADMIN_PASS" ]; then
             reinstall_clean
             capture_screen "08_settings_admin_invite.png" "settings_admin_invite" 24 "$FDB_CI_ADMIN_USER" "$FDB_CI_ADMIN_PASS" ""
@@ -592,7 +604,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: ios-v${{ env.APP_VERSION || inputs.version || '4.0.3' }}-screenshots
+          name: ios-v${{ env.APP_VERSION || inputs.version || '4.0.4' }}-screenshots
           path: /Users/Shared/fdb-ios-screenshots/*.png
           retention-days: 30
           if-no-files-found: warn

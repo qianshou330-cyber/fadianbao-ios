@@ -7,6 +7,12 @@ import SwiftSignalKit
 import TelegramPresentationData
 
 public final class FdbAuthViewController: ViewController, UITextFieldDelegate {
+    private enum AuthStep: Equatable {
+        case phoneStep1
+        case otpStep2
+        case passwordLogin
+    }
+
     private let accountManager: AccountManager<TelegramAccountManagerTypes>
     private let account: UnauthorizedAccount
     private let presentationData: PresentationData
@@ -18,31 +24,75 @@ public final class FdbAuthViewController: ViewController, UITextFieldDelegate {
     private var smsCountdownTimer: SwiftSignalKit.Timer?
     private var smsCountdownRemaining: Int = 0
     private var isSendingSms = false
-    private var isRegisterMode = false
     private var isLoading = false
     private var preLoginConfigLoaded = false
+    #if targetEnvironment(simulator)
     private var didRunSimulatorAutomation = false
+    #endif
     private var opsTapTimestamps: [CFAbsoluteTime] = []
-    private var fieldPlaceholderColor: UIColor = UIColor(red: 0.55, green: 0.59, blue: 0.65, alpha: 1.0)
 
+    private var currentStep: AuthStep = .phoneStep1
+    private var currentPhone: String = ""
+    private var currentPhoneCodeHash: String = ""
+    private var lastAutoSubmittedOtp: String = ""
+    private var isOtpErrorHighlighted = false
+
+    // Theme palette
+    private var isDarkAppearance = false
+    private var fieldBgColor: UIColor = .white
+    private var fieldBorderColor: UIColor = UIColor(white: 0.0, alpha: 0.12)
+    private var activeBorderColor: UIColor = UIColor(red: 0.08, green: 0.09, blue: 0.12, alpha: 1.0)
+    private var primaryTextColor: UIColor = UIColor(red: 0.09, green: 0.10, blue: 0.13, alpha: 1.0)
+    private var secondaryTextColor: UIColor = UIColor(red: 0.42, green: 0.46, blue: 0.52, alpha: 1.0)
+    private var tertiaryTextColor: UIColor = UIColor(red: 0.58, green: 0.62, blue: 0.68, alpha: 1.0)
+    private var placeholderColor: UIColor = UIColor(red: 0.55, green: 0.59, blue: 0.65, alpha: 1.0)
+    private var primaryButtonBgColor: UIColor = UIColor(red: 0.08, green: 0.09, blue: 0.12, alpha: 1.0)
+    private var primaryButtonTextColor: UIColor = .white
+
+    // Top bar controls
     private let cancelButton = UIButton(type: .system)
-    private let scrollView = UIScrollView()
-    private let contentStack = UIStackView()
-    private let logoContainer = UIView()
-    private let titleLabel = UILabel()
-    private let subtitleLabel = UILabel()
-    private let modeControl = UISegmentedControl(items: ["账号登录", "注册账号"])
+    private let backButton = UIButton(type: .system)
+
+    // Clipped stage hosting all 3 steps with native spring transitions
+    private let stageClipView = UIView()
+
+    // Step 1: Minimalist +86 Phone Screen
+    private let phoneStepScrollView = UIScrollView()
+    private let phoneStepStack = UIStackView()
+    private let phoneInputCard = UIView()
+    private let phonePrefixLabel = UILabel()
+    private let phoneDividerView = UIView()
     private let phoneField = UITextField()
-    private let smsRowStack = UIStackView()
-    private let smsCodeField = UITextField()
-    private let sendSmsButton = UIButton(type: .system)
+    private let inviteCodeField = UITextField()
+    private let phoneErrorLabel = UILabel()
+    private let nextButton = UIButton(type: .system)
+    private let nextButtonSpinner = UIActivityIndicatorView(style: .medium)
+    private let switchToPasswordButton = UIButton(type: .system)
+    private let versionFooterLabel = UILabel()
+
+    // Step 2: 6-Box OTP Verification Screen
+    private let otpStepScrollView = UIScrollView()
+    private let otpStepStack = UIStackView()
+    private let otpTitleLabel = UILabel()
+    private let otpSubtitleLabel = UILabel()
+    private let otpBoxesWrapper = UIView()
+    private let otpBoxesStack = UIStackView()
+    private var otpBoxLabels: [UILabel] = []
+    private let otpHiddenField = UITextField()
+    private let otpStatusLabel = UILabel()
+    private let otpSpinner = UIActivityIndicatorView(style: .medium)
+    private let resendOtpButton = UIButton(type: .system)
+    private let otpAutoRegisterHintLabel = UILabel()
+
+    // Screen 3: Minimal Username + Password Login (admins / legacy accounts)
+    private let passwordStepScrollView = UIScrollView()
+    private let passwordStepStack = UIStackView()
     private let usernameField = UITextField()
     private let passwordField = UITextField()
-    private let nicknameField = UITextField()
-    private let inviteCodeField = UITextField()
-    private let errorLabel = UILabel()
-    private let submitButton = UIButton(type: .system)
-    private let spinner = UIActivityIndicatorView(style: .medium)
+    private let passwordErrorLabel = UILabel()
+    private let passwordSubmitButton = UIButton(type: .system)
+    private let passwordSubmitSpinner = UIActivityIndicatorView(style: .medium)
+    private let backToPhoneLinkButton = UIButton(type: .system)
 
     public init(
         accountManager: AccountManager<TelegramAccountManagerTypes>,
@@ -81,236 +131,69 @@ public final class FdbAuthViewController: ViewController, UITextFieldDelegate {
         super.displayNodeDidLoad()
 
         let isDark = self.presentationData.theme.overallDarkAppearance
-        // Explicitly align view userInterfaceStyle with PresentationTheme so UIKit controls
-        // (segmented control, alerts, keyboard, placeholder) never suffer black-on-black mismatch.
+        self.isDarkAppearance = isDark
         self.displayNode.view.overrideUserInterfaceStyle = isDark ? .dark : .light
 
         let bgColor = isDark
             ? UIColor(red: 0.05, green: 0.06, blue: 0.08, alpha: 1.0)
-            : UIColor(red: 0.97, green: 0.98, blue: 0.99, alpha: 1.0)
-        let fieldBg = isDark
-            ? UIColor(red: 0.12, green: 0.14, blue: 0.18, alpha: 1.0)
-            : UIColor(red: 1.0, green: 1.0, blue: 1.0, alpha: 1.0)
-        let fieldBorder = isDark
-            ? UIColor(white: 1.0, alpha: 0.14).cgColor
-            : UIColor(white: 0.0, alpha: 0.12).cgColor
-        let primaryText = isDark
+            : UIColor(red: 0.98, green: 0.985, blue: 0.992, alpha: 1.0)
+        self.fieldBgColor = isDark
+            ? UIColor(red: 0.11, green: 0.13, blue: 0.17, alpha: 1.0)
+            : UIColor.white
+        self.fieldBorderColor = isDark
+            ? UIColor(white: 1.0, alpha: 0.13)
+            : UIColor(white: 0.0, alpha: 0.10)
+        self.activeBorderColor = isDark
+            ? UIColor(white: 1.0, alpha: 0.85)
+            : UIColor(red: 0.08, green: 0.09, blue: 0.12, alpha: 1.0)
+        self.primaryTextColor = isDark
             ? UIColor.white
-            : UIColor(red: 0.09, green: 0.10, blue: 0.13, alpha: 1.0)
-        let secondaryText = isDark
-            ? UIColor(white: 0.72, alpha: 1.0)
-            : UIColor(red: 0.38, green: 0.42, blue: 0.48, alpha: 1.0)
-        let placeholderColor = isDark
-            ? UIColor(white: 0.52, alpha: 1.0)
-            : UIColor(red: 0.55, green: 0.59, blue: 0.65, alpha: 1.0)
-        self.fieldPlaceholderColor = placeholderColor
+            : UIColor(red: 0.08, green: 0.09, blue: 0.12, alpha: 1.0)
+        self.secondaryTextColor = isDark
+            ? UIColor(white: 0.68, alpha: 1.0)
+            : UIColor(red: 0.42, green: 0.46, blue: 0.52, alpha: 1.0)
+        self.tertiaryTextColor = isDark
+            ? UIColor(white: 0.45, alpha: 1.0)
+            : UIColor(red: 0.58, green: 0.62, blue: 0.68, alpha: 1.0)
+        self.placeholderColor = isDark
+            ? UIColor(white: 0.48, alpha: 1.0)
+            : UIColor(red: 0.56, green: 0.60, blue: 0.66, alpha: 1.0)
+        self.primaryButtonBgColor = isDark
+            ? UIColor.white
+            : UIColor(red: 0.08, green: 0.09, blue: 0.12, alpha: 1.0)
+        self.primaryButtonTextColor = isDark
+            ? UIColor(red: 0.07, green: 0.08, blue: 0.10, alpha: 1.0)
+            : UIColor.white
 
         self.displayNode.backgroundColor = bgColor
 
-        let tapGesture = UITapGestureRecognizer(target: self, action: #selector(self.dismissKeyboard))
+        let tapGesture = UITapGestureRecognizer(target: self, action: #selector(self.dismissKeyboard(_:)))
         tapGesture.cancelsTouchesInView = false
         self.displayNode.view.addGestureRecognizer(tapGesture)
 
-        self.scrollView.translatesAutoresizingMaskIntoConstraints = false
-        self.scrollView.alwaysBounceVertical = true
-        self.scrollView.keyboardDismissMode = .interactive
-        self.displayNode.view.addSubview(self.scrollView)
+        self.stageClipView.translatesAutoresizingMaskIntoConstraints = false
+        self.stageClipView.clipsToBounds = true
+        self.stageClipView.backgroundColor = .clear
+        self.displayNode.view.addSubview(self.stageClipView)
 
-        self.contentStack.axis = .vertical
-        self.contentStack.alignment = .fill
-        self.contentStack.spacing = 11.0
-        self.contentStack.translatesAutoresizingMaskIntoConstraints = false
-        self.scrollView.addSubview(self.contentStack)
+        NSLayoutConstraint.activate([
+            self.stageClipView.topAnchor.constraint(equalTo: self.displayNode.view.safeAreaLayoutGuide.topAnchor),
+            self.stageClipView.leadingAnchor.constraint(equalTo: self.displayNode.view.leadingAnchor),
+            self.stageClipView.trailingAnchor.constraint(equalTo: self.displayNode.view.trailingAnchor),
+            self.stageClipView.bottomAnchor.constraint(equalTo: self.displayNode.view.keyboardLayoutGuide.topAnchor),
+        ])
 
-        let topPadding: CGFloat = self.hasOtherAccounts ? 52.0 : 20.0
-        var constraints: [NSLayoutConstraint] = [
-            self.scrollView.topAnchor.constraint(equalTo: self.displayNode.view.safeAreaLayoutGuide.topAnchor),
-            self.scrollView.leadingAnchor.constraint(equalTo: self.displayNode.view.leadingAnchor),
-            self.scrollView.trailingAnchor.constraint(equalTo: self.displayNode.view.trailingAnchor),
-            self.scrollView.bottomAnchor.constraint(equalTo: self.displayNode.view.keyboardLayoutGuide.topAnchor),
+        self.setupPhoneStepView()
+        self.setupOtpStepView()
+        self.setupPasswordStepView()
+        self.setupTopNavigationButtons()
 
-            self.contentStack.topAnchor.constraint(equalTo: self.scrollView.contentLayoutGuide.topAnchor, constant: topPadding),
-            self.contentStack.leadingAnchor.constraint(equalTo: self.scrollView.frameLayoutGuide.leadingAnchor, constant: 28.0),
-            self.contentStack.trailingAnchor.constraint(equalTo: self.scrollView.frameLayoutGuide.trailingAnchor, constant: -28.0),
-            self.contentStack.bottomAnchor.constraint(equalTo: self.scrollView.contentLayoutGuide.bottomAnchor, constant: -28.0),
-        ]
-
-        // Multi-account Add Account cancel button so user never deadlocks on login screen.
-        if self.hasOtherAccounts {
-            self.cancelButton.translatesAutoresizingMaskIntoConstraints = false
-            self.cancelButton.setTitle("取消", for: .normal)
-            self.cancelButton.titleLabel?.font = UIFont.systemFont(ofSize: 17.0, weight: .medium)
-            self.cancelButton.setTitleColor(isDark ? UIColor.white : UIColor(red: 0.08, green: 0.45, blue: 0.92, alpha: 1.0), for: .normal)
-            self.cancelButton.addTarget(self, action: #selector(self.cancelAddAccountPressed), for: .touchUpInside)
-            self.displayNode.view.addSubview(self.cancelButton)
-            constraints.append(contentsOf: [
-                self.cancelButton.topAnchor.constraint(equalTo: self.displayNode.view.safeAreaLayoutGuide.topAnchor, constant: 8.0),
-                self.cancelButton.leadingAnchor.constraint(equalTo: self.displayNode.view.leadingAnchor, constant: 18.0),
-                self.cancelButton.heightAnchor.constraint(equalToConstant: 36.0),
-            ])
-        }
-
-        NSLayoutConstraint.activate(constraints)
-
-        // 3D faceted black FaDianBao brand logo (matching Android & Windows)
-        let logoWrapper = UIView()
-        logoWrapper.translatesAutoresizingMaskIntoConstraints = false
-        self.logoContainer.translatesAutoresizingMaskIntoConstraints = false
-        self.logoContainer.backgroundColor = UIColor(red: 0.07, green: 0.08, blue: 0.10, alpha: 1.0)
-        self.logoContainer.layer.cornerRadius = 18.0
-        self.logoContainer.layer.cornerCurve = .continuous
-        self.logoContainer.clipsToBounds = true
-        self.logoContainer.isUserInteractionEnabled = false
-
-        let logoImageView = UIImageView()
-        logoImageView.translatesAutoresizingMaskIntoConstraints = false
-        logoImageView.layer.cornerRadius = 18.0
-        logoImageView.layer.cornerCurve = .continuous
-        logoImageView.clipsToBounds = true
-
-        var logoConstraints: [NSLayoutConstraint] = [
-            logoWrapper.heightAnchor.constraint(equalToConstant: 78.0),
-            self.logoContainer.centerXAnchor.constraint(equalTo: logoWrapper.centerXAnchor),
-            self.logoContainer.centerYAnchor.constraint(equalTo: logoWrapper.centerYAnchor),
-            self.logoContainer.widthAnchor.constraint(equalToConstant: 72.0),
-            self.logoContainer.heightAnchor.constraint(equalToConstant: 72.0),
-        ]
-
-        if let brandLogo = UIImage(bundleImageName: "FdbAuthLogo") {
-            logoImageView.contentMode = .scaleAspectFill
-            logoImageView.image = brandLogo
-            self.logoContainer.addSubview(logoImageView)
-            logoConstraints.append(contentsOf: [
-                logoImageView.topAnchor.constraint(equalTo: self.logoContainer.topAnchor),
-                logoImageView.bottomAnchor.constraint(equalTo: self.logoContainer.bottomAnchor),
-                logoImageView.leadingAnchor.constraint(equalTo: self.logoContainer.leadingAnchor),
-                logoImageView.trailingAnchor.constraint(equalTo: self.logoContainer.trailingAnchor),
-            ])
-        } else {
-            logoImageView.contentMode = .scaleAspectFit
-            logoImageView.tintColor = .white
-            let cfg = UIImage.SymbolConfiguration(pointSize: 34.0, weight: .semibold)
-            logoImageView.image = UIImage(systemName: "paperplane.fill", withConfiguration: cfg)
-            self.logoContainer.addSubview(logoImageView)
-            logoConstraints.append(contentsOf: [
-                logoImageView.centerXAnchor.constraint(equalTo: self.logoContainer.centerXAnchor),
-                logoImageView.centerYAnchor.constraint(equalTo: self.logoContainer.centerYAnchor),
-                logoImageView.widthAnchor.constraint(equalToConstant: 40.0),
-                logoImageView.heightAnchor.constraint(equalToConstant: 40.0),
-            ])
-        }
-        logoWrapper.addSubview(self.logoContainer)
-        NSLayoutConstraint.activate(logoConstraints)
-        self.contentStack.addArrangedSubview(logoWrapper)
-
-        self.titleLabel.text = "发电报"
-        self.titleLabel.font = UIFont.systemFont(ofSize: 28.0, weight: .bold)
-        self.titleLabel.textAlignment = .center
-        self.titleLabel.textColor = primaryText
-        self.contentStack.addArrangedSubview(self.titleLabel)
-
-        self.subtitleLabel.text = "私有加密即时通讯 · v\(FdbUpdater.normalizeVersion(FdbBuildConfig.appVersion))"
-        self.subtitleLabel.font = UIFont.systemFont(ofSize: 13.0, weight: .regular)
-        self.subtitleLabel.textAlignment = .center
-        self.subtitleLabel.textColor = secondaryText
-        self.subtitleLabel.isUserInteractionEnabled = true
-        let opsTap = UITapGestureRecognizer(target: self, action: #selector(self.handleSubtitleOpsTap))
-        self.subtitleLabel.addGestureRecognizer(opsTap)
-        self.contentStack.addArrangedSubview(self.subtitleLabel)
-
-        self.modeControl.selectedSegmentIndex = 0
-        self.modeControl.backgroundColor = isDark
-            ? UIColor(red: 0.14, green: 0.16, blue: 0.20, alpha: 1.0)
-            : UIColor(red: 0.90, green: 0.92, blue: 0.95, alpha: 1.0)
-        self.modeControl.selectedSegmentTintColor = isDark
-            ? UIColor(red: 0.24, green: 0.27, blue: 0.33, alpha: 1.0)
-            : UIColor.white
-        self.modeControl.setTitleTextAttributes([.foregroundColor: secondaryText], for: .normal)
-        self.modeControl.setTitleTextAttributes([.foregroundColor: primaryText], for: .selected)
-        self.modeControl.addTarget(self, action: #selector(self.modeChanged), for: .valueChanged)
-        self.contentStack.addArrangedSubview(self.modeControl)
-
-        self.configureTextField(self.phoneField, placeholder: "手机号（11位）", bg: fieldBg, border: fieldBorder, text: primaryText, placeholderColor: placeholderColor, isSecure: false, returnKey: .next)
-        self.phoneField.keyboardType = .phonePad
-        self.phoneField.textContentType = .telephoneNumber
-
-        self.configureTextField(self.smsCodeField, placeholder: "6 位短信验证码", bg: fieldBg, border: fieldBorder, text: primaryText, placeholderColor: placeholderColor, isSecure: false, returnKey: .next)
-        self.smsCodeField.keyboardType = .numberPad
-        self.smsCodeField.textContentType = .oneTimeCode
-        self.smsCodeField.setContentHuggingPriority(.defaultLow, for: .horizontal)
-        self.smsCodeField.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
-
-        self.sendSmsButton.setTitle("获取验证码", for: .normal)
-        self.sendSmsButton.titleLabel?.font = UIFont.systemFont(ofSize: 14.0, weight: .semibold)
-        self.sendSmsButton.titleLabel?.adjustsFontSizeToFitWidth = true
-        self.sendSmsButton.titleLabel?.minimumScaleFactor = 0.85
-        self.sendSmsButton.backgroundColor = isDark
-            ? UIColor(red: 0.18, green: 0.32, blue: 0.54, alpha: 0.38)
-            : UIColor(red: 0.08, green: 0.45, blue: 0.92, alpha: 0.12)
-        self.sendSmsButton.setTitleColor(
-            isDark
-                ? UIColor(red: 0.52, green: 0.78, blue: 1.0, alpha: 1.0)
-                : UIColor(red: 0.06, green: 0.38, blue: 0.85, alpha: 1.0),
-            for: .normal
-        )
-        self.sendSmsButton.setTitleColor(secondaryText, for: .disabled)
-        self.sendSmsButton.layer.cornerRadius = 12.0
-        self.sendSmsButton.layer.borderWidth = 1.0
-        self.sendSmsButton.layer.borderColor = isDark
-            ? UIColor(red: 0.38, green: 0.65, blue: 1.0, alpha: 0.35).cgColor
-            : UIColor(red: 0.08, green: 0.45, blue: 0.92, alpha: 0.28).cgColor
-        self.sendSmsButton.setContentHuggingPriority(.required, for: .horizontal)
-        self.sendSmsButton.setContentCompressionResistancePriority(.required, for: .horizontal)
-        self.sendSmsButton.widthAnchor.constraint(equalToConstant: 118.0).isActive = true
-        let smsButtonHeight = self.sendSmsButton.heightAnchor.constraint(equalToConstant: 46.0)
-        smsButtonHeight.priority = UILayoutPriority(998)
-        smsButtonHeight.isActive = true
-        self.sendSmsButton.addTarget(self, action: #selector(self.sendSmsPressed), for: .touchUpInside)
-
-        self.smsRowStack.axis = .horizontal
-        self.smsRowStack.alignment = .fill
-        self.smsRowStack.distribution = .fill
-        self.smsRowStack.spacing = 10.0
-        self.smsRowStack.addArrangedSubview(self.smsCodeField)
-        self.smsRowStack.addArrangedSubview(self.sendSmsButton)
-
-        self.configureTextField(self.usernameField, placeholder: "账号 / 用户名 / 手机号", bg: fieldBg, border: fieldBorder, text: primaryText, placeholderColor: placeholderColor, isSecure: false, returnKey: .next)
-        self.configureTextField(self.nicknameField, placeholder: "昵称（选填）", bg: fieldBg, border: fieldBorder, text: primaryText, placeholderColor: placeholderColor, isSecure: false, returnKey: .next)
-        self.configureTextField(self.passwordField, placeholder: "密码", bg: fieldBg, border: fieldBorder, text: primaryText, placeholderColor: placeholderColor, isSecure: true, returnKey: .done)
-        self.configureTextField(self.inviteCodeField, placeholder: "管理员 6 位邀请码（选填）", bg: fieldBg, border: fieldBorder, text: primaryText, placeholderColor: placeholderColor, isSecure: false, returnKey: .done)
-        self.inviteCodeField.keyboardType = .asciiCapable
-
-        self.contentStack.addArrangedSubview(self.phoneField)
-        self.contentStack.addArrangedSubview(self.smsRowStack)
-        self.contentStack.addArrangedSubview(self.usernameField)
-        self.contentStack.addArrangedSubview(self.nicknameField)
-        self.contentStack.addArrangedSubview(self.passwordField)
-        self.contentStack.addArrangedSubview(self.inviteCodeField)
-
-        self.errorLabel.font = UIFont.systemFont(ofSize: 13.0, weight: .medium)
-        self.errorLabel.textColor = UIColor.systemRed
-        self.errorLabel.textAlignment = .center
-        self.errorLabel.numberOfLines = 0
-        self.errorLabel.isHidden = true
-        self.contentStack.addArrangedSubview(self.errorLabel)
-
-        self.submitButton.setTitle("登录", for: .normal)
-        self.submitButton.titleLabel?.font = UIFont.systemFont(ofSize: 17.0, weight: .semibold)
-        self.submitButton.backgroundColor = isDark
-            ? UIColor.white
-            : UIColor(red: 0.08, green: 0.09, blue: 0.12, alpha: 1.0)
-        self.submitButton.setTitleColor(isDark ? UIColor.black : UIColor.white, for: .normal)
-        self.submitButton.layer.cornerRadius = 12.0
-        self.submitButton.heightAnchor.constraint(equalToConstant: 48.0).isActive = true
-        self.submitButton.addTarget(self, action: #selector(self.submitPressed), for: .touchUpInside)
-        self.contentStack.addArrangedSubview(self.submitButton)
-
-        self.spinner.hidesWhenStopped = true
-        self.spinner.color = primaryText
-        self.contentStack.addArrangedSubview(self.spinner)
-
-        self.updateRegistrationAvailability()
-        self.updateModeVisibility()
+        self.otpStepScrollView.isHidden = true
+        self.passwordStepScrollView.isHidden = true
+        self.updateTopNavigationVisibility()
+        self.updateInvitePlaceholder()
+        self.updateOtpBoxAppearance(focused: false)
+        self.updateResendButtonState()
         self.fetchPreLoginAppConfig()
 
         NotificationCenter.default.addObserver(
@@ -334,207 +217,763 @@ public final class FdbAuthViewController: ViewController, UITextFieldDelegate {
         #endif
     }
 
-    #if targetEnvironment(simulator)
-    private func runSimulatorDemoHookIfNeeded() {
-        guard !self.didRunSimulatorAutomation else {
-            return
-        }
-        let env = ProcessInfo.processInfo.environment
-        guard let screen = env["FDB_SIM_DEMO_SCREEN"], !screen.isEmpty else {
-            return
-        }
-        self.didRunSimulatorAutomation = true
-        switch screen {
-        case "register_invite":
-            self.modeControl.isHidden = false
-            self.modeControl.selectedSegmentIndex = 1
-            self.isRegisterMode = true
-            self.updateModeVisibility()
-            let prefillPhone = env["FDB_SIM_PREFILL_PHONE"].flatMap { $0.isEmpty ? nil : $0 } ?? "13800138000"
-            let prefillSmsCode = env["FDB_SIM_PREFILL_SMS_CODE"].flatMap { $0.isEmpty ? nil : $0 } ?? "123456"
-            let prefillUser = env["FDB_SIM_PREFILL_USER"].flatMap { $0.isEmpty ? nil : $0 } ?? "new_member"
-            self.phoneField.text = prefillPhone
-            self.smsCodeField.text = prefillSmsCode
-            self.usernameField.text = prefillUser
-            self.nicknameField.text = "演示新成员"
-            self.inviteCodeField.text = "888666"
-        case "register_clean_no_ip":
-            self.modeControl.isHidden = false
-            self.modeControl.selectedSegmentIndex = 1
-            self.isRegisterMode = true
-            self.updateModeVisibility()
-        case "login_screen":
-            if let prefillUser = env["FDB_SIM_PREFILL_USER"], !prefillUser.isEmpty {
-                self.usernameField.text = prefillUser
-            }
-        case "auto_login", "chat_list", "private_chat_media", "autodownload_files_off", "settings_admin_invite", "feature_gate_blocked", "inapp_updater":
-            if let user = env["FDB_SIM_USER"], !user.isEmpty,
-               let pass = env["FDB_SIM_PASS"], !pass.isEmpty {
-                self.account.shouldBeServiceTaskMaster.set(.single(.always))
-                self.account.network.shouldKeepConnection.set(.single(true))
-                self.usernameField.text = user
-                self.passwordField.text = pass
-                NSLog("[FdbSim] auth screen=%@ user=%@", screen, user)
-                DispatchQueue.main.asyncAfter(deadline: .now() + 1.0) { [weak self] in
-                    self?.submitPressed()
-                }
-            }
-        default:
-            break
-        }
-    }
-    #endif
+    // MARK: - View Construction
 
-    private func fetchPreLoginAppConfig() {
-        self.preLoginConfigDisposable.set(
-            (fdbFetchPreLoginAppConfig(account: self.account)
-             |> deliverOnMainQueue).startStrict(next: { [weak self] snapshot in
-                guard let self, snapshot != nil else {
-                    return
-                }
-                self.preLoginConfigLoaded = true
-                self.updateRegistrationAvailability()
-                self.updateModeVisibility()
-            })
+    private func setupTopNavigationButtons() {
+        let chevronCfg = UIImage.SymbolConfiguration(pointSize: 16.0, weight: .semibold)
+        self.backButton.setImage(UIImage(systemName: "chevron.left", withConfiguration: chevronCfg), for: .normal)
+        self.backButton.setTitle(" 返回", for: .normal)
+        self.backButton.titleLabel?.font = UIFont.systemFont(ofSize: 17.0, weight: .medium)
+        self.backButton.tintColor = self.primaryTextColor
+        self.backButton.setTitleColor(self.primaryTextColor, for: .normal)
+        self.backButton.translatesAutoresizingMaskIntoConstraints = false
+        self.backButton.addTarget(self, action: #selector(self.backToPhoneStepPressed), for: .touchUpInside)
+        self.displayNode.view.addSubview(self.backButton)
+
+        var constraints: [NSLayoutConstraint] = [
+            self.backButton.topAnchor.constraint(equalTo: self.displayNode.view.safeAreaLayoutGuide.topAnchor, constant: 8.0),
+            self.backButton.leadingAnchor.constraint(equalTo: self.displayNode.view.leadingAnchor, constant: 14.0),
+            self.backButton.heightAnchor.constraint(equalToConstant: 36.0),
+        ]
+
+        if self.hasOtherAccounts {
+            self.cancelButton.translatesAutoresizingMaskIntoConstraints = false
+            self.cancelButton.setTitle("取消", for: .normal)
+            self.cancelButton.titleLabel?.font = UIFont.systemFont(ofSize: 17.0, weight: .medium)
+            self.cancelButton.setTitleColor(self.primaryTextColor, for: .normal)
+            self.cancelButton.addTarget(self, action: #selector(self.cancelAddAccountPressed), for: .touchUpInside)
+            self.displayNode.view.addSubview(self.cancelButton)
+            constraints.append(contentsOf: [
+                self.cancelButton.topAnchor.constraint(equalTo: self.displayNode.view.safeAreaLayoutGuide.topAnchor, constant: 8.0),
+                self.cancelButton.leadingAnchor.constraint(equalTo: self.displayNode.view.leadingAnchor, constant: 18.0),
+                self.cancelButton.heightAnchor.constraint(equalToConstant: 36.0),
+            ])
+        }
+
+        NSLayoutConstraint.activate(constraints)
+    }
+
+    private func makeBrandLogoHeader(size: CGFloat) -> UIView {
+        let wrapper = UIView()
+        wrapper.translatesAutoresizingMaskIntoConstraints = false
+
+        let shadowHolder = UIView()
+        shadowHolder.translatesAutoresizingMaskIntoConstraints = false
+        shadowHolder.backgroundColor = .clear
+        shadowHolder.layer.shadowColor = UIColor.black.cgColor
+        shadowHolder.layer.shadowOpacity = self.isDarkAppearance ? 0.35 : 0.16
+        shadowHolder.layer.shadowRadius = 16.0
+        shadowHolder.layer.shadowOffset = CGSize(width: 0.0, height: 8.0)
+
+        let container = UIView()
+        container.translatesAutoresizingMaskIntoConstraints = false
+        container.backgroundColor = UIColor(red: 0.07, green: 0.08, blue: 0.10, alpha: 1.0)
+        container.layer.cornerRadius = size * 0.25
+        container.layer.cornerCurve = .continuous
+        container.clipsToBounds = true
+        container.isUserInteractionEnabled = false
+
+        let logoImageView = UIImageView()
+        logoImageView.translatesAutoresizingMaskIntoConstraints = false
+        logoImageView.clipsToBounds = true
+
+        var constraints: [NSLayoutConstraint] = [
+            wrapper.heightAnchor.constraint(equalToConstant: size + 12.0),
+            shadowHolder.centerXAnchor.constraint(equalTo: wrapper.centerXAnchor),
+            shadowHolder.centerYAnchor.constraint(equalTo: wrapper.centerYAnchor),
+            shadowHolder.widthAnchor.constraint(equalToConstant: size),
+            shadowHolder.heightAnchor.constraint(equalToConstant: size),
+            container.topAnchor.constraint(equalTo: shadowHolder.topAnchor),
+            container.bottomAnchor.constraint(equalTo: shadowHolder.bottomAnchor),
+            container.leadingAnchor.constraint(equalTo: shadowHolder.leadingAnchor),
+            container.trailingAnchor.constraint(equalTo: shadowHolder.trailingAnchor),
+        ]
+
+        if let brandLogo = UIImage(bundleImageName: "FdbAuthLogo") {
+            logoImageView.contentMode = .scaleAspectFill
+            logoImageView.image = brandLogo
+            container.addSubview(logoImageView)
+            constraints.append(contentsOf: [
+                logoImageView.topAnchor.constraint(equalTo: container.topAnchor),
+                logoImageView.bottomAnchor.constraint(equalTo: container.bottomAnchor),
+                logoImageView.leadingAnchor.constraint(equalTo: container.leadingAnchor),
+                logoImageView.trailingAnchor.constraint(equalTo: container.trailingAnchor),
+            ])
+        } else {
+            logoImageView.contentMode = .scaleAspectFit
+            logoImageView.tintColor = .white
+            let cfg = UIImage.SymbolConfiguration(pointSize: size * 0.45, weight: .semibold)
+            logoImageView.image = UIImage(systemName: "paperplane.fill", withConfiguration: cfg)
+            container.addSubview(logoImageView)
+            constraints.append(contentsOf: [
+                logoImageView.centerXAnchor.constraint(equalTo: container.centerXAnchor),
+                logoImageView.centerYAnchor.constraint(equalTo: container.centerYAnchor),
+                logoImageView.widthAnchor.constraint(equalToConstant: size * 0.54),
+                logoImageView.heightAnchor.constraint(equalToConstant: size * 0.54),
+            ])
+        }
+
+        shadowHolder.addSubview(container)
+        wrapper.addSubview(shadowHolder)
+        NSLayoutConstraint.activate(constraints)
+        return wrapper
+    }
+
+    private func makeSpacer(_ height: CGFloat) -> UIView {
+        let spacer = UIView()
+        spacer.translatesAutoresizingMaskIntoConstraints = false
+        spacer.heightAnchor.constraint(equalToConstant: height).isActive = true
+        return spacer
+    }
+
+    private func configureStageScrollView(_ scrollView: UIScrollView, stack: UIStackView, topPadding: CGFloat) {
+        scrollView.translatesAutoresizingMaskIntoConstraints = false
+        scrollView.alwaysBounceVertical = true
+        scrollView.showsVerticalScrollIndicator = false
+        scrollView.keyboardDismissMode = .interactive
+        self.stageClipView.addSubview(scrollView)
+
+        stack.axis = .vertical
+        stack.alignment = .fill
+        stack.spacing = 12.0
+        stack.translatesAutoresizingMaskIntoConstraints = false
+        scrollView.addSubview(stack)
+
+        NSLayoutConstraint.activate([
+            scrollView.topAnchor.constraint(equalTo: self.stageClipView.topAnchor),
+            scrollView.bottomAnchor.constraint(equalTo: self.stageClipView.bottomAnchor),
+            scrollView.leadingAnchor.constraint(equalTo: self.stageClipView.leadingAnchor),
+            scrollView.trailingAnchor.constraint(equalTo: self.stageClipView.trailingAnchor),
+
+            stack.topAnchor.constraint(equalTo: scrollView.contentLayoutGuide.topAnchor, constant: topPadding),
+            stack.leadingAnchor.constraint(equalTo: scrollView.frameLayoutGuide.leadingAnchor, constant: 28.0),
+            stack.trailingAnchor.constraint(equalTo: scrollView.frameLayoutGuide.trailingAnchor, constant: -28.0),
+            stack.bottomAnchor.constraint(equalTo: scrollView.contentLayoutGuide.bottomAnchor, constant: -24.0),
+        ])
+    }
+
+    private func setupPhoneStepView() {
+        let topPadding: CGFloat = self.hasOtherAccounts ? 64.0 : 54.0
+        self.configureStageScrollView(self.phoneStepScrollView, stack: self.phoneStepStack, topPadding: topPadding)
+
+        let logoHeader = self.makeBrandLogoHeader(size: 80.0)
+        self.phoneStepStack.addArrangedSubview(logoHeader)
+        self.phoneStepStack.setCustomSpacing(14.0, after: logoHeader)
+
+        let titleLabel = UILabel()
+        titleLabel.text = "发电报"
+        titleLabel.font = UIFont.systemFont(ofSize: 28.0, weight: .bold)
+        titleLabel.textAlignment = .center
+        titleLabel.textColor = self.primaryTextColor
+        self.phoneStepStack.addArrangedSubview(titleLabel)
+        self.phoneStepStack.setCustomSpacing(6.0, after: titleLabel)
+
+        let subtitleLabel = UILabel()
+        subtitleLabel.text = "安全加密即时通讯"
+        subtitleLabel.font = UIFont.systemFont(ofSize: 14.0, weight: .regular)
+        subtitleLabel.textAlignment = .center
+        subtitleLabel.textColor = self.secondaryTextColor
+        self.phoneStepStack.addArrangedSubview(subtitleLabel)
+        self.phoneStepStack.setCustomSpacing(34.0, after: subtitleLabel)
+
+        // Unified +86 phone input card
+        self.phoneInputCard.translatesAutoresizingMaskIntoConstraints = false
+        self.phoneInputCard.backgroundColor = self.fieldBgColor
+        self.phoneInputCard.layer.cornerRadius = 14.0
+        self.phoneInputCard.layer.cornerCurve = .continuous
+        self.phoneInputCard.layer.borderWidth = 1.0
+        self.phoneInputCard.layer.borderColor = self.fieldBorderColor.cgColor
+
+        self.phonePrefixLabel.translatesAutoresizingMaskIntoConstraints = false
+        self.phonePrefixLabel.text = "+86"
+        self.phonePrefixLabel.font = UIFont.monospacedDigitSystemFont(ofSize: 16.0, weight: .semibold)
+        self.phonePrefixLabel.textAlignment = .center
+        self.phonePrefixLabel.textColor = self.primaryTextColor
+
+        self.phoneDividerView.translatesAutoresizingMaskIntoConstraints = false
+        self.phoneDividerView.backgroundColor = self.fieldBorderColor
+
+        self.phoneField.translatesAutoresizingMaskIntoConstraints = false
+        self.phoneField.attributedPlaceholder = NSAttributedString(
+            string: "请输入手机号",
+            attributes: [.foregroundColor: self.placeholderColor]
         )
-    }
+        self.phoneField.textColor = self.primaryTextColor
+        self.phoneField.tintColor = self.primaryTextColor
+        self.phoneField.font = UIFont.monospacedDigitSystemFont(ofSize: 17.0, weight: .medium)
+        self.phoneField.keyboardType = .phonePad
+        self.phoneField.textContentType = .telephoneNumber
+        self.phoneField.clearButtonMode = .whileEditing
+        self.phoneField.autocorrectionType = .no
+        self.phoneField.autocapitalizationType = .none
+        self.phoneField.delegate = self
+        self.phoneField.addTarget(self, action: #selector(self.phoneFieldEditingChanged), for: .editingChanged)
 
-    private func setPlaceholder(_ field: UITextField, text: String) {
-        field.attributedPlaceholder = NSAttributedString(
-            string: text,
-            attributes: [.foregroundColor: self.fieldPlaceholderColor]
+        self.phoneInputCard.addSubview(self.phonePrefixLabel)
+        self.phoneInputCard.addSubview(self.phoneDividerView)
+        self.phoneInputCard.addSubview(self.phoneField)
+
+        NSLayoutConstraint.activate([
+            self.phoneInputCard.heightAnchor.constraint(equalToConstant: 52.0),
+            self.phonePrefixLabel.leadingAnchor.constraint(equalTo: self.phoneInputCard.leadingAnchor, constant: 6.0),
+            self.phonePrefixLabel.centerYAnchor.constraint(equalTo: self.phoneInputCard.centerYAnchor),
+            self.phonePrefixLabel.widthAnchor.constraint(equalToConstant: 54.0),
+
+            self.phoneDividerView.leadingAnchor.constraint(equalTo: self.phonePrefixLabel.trailingAnchor, constant: 2.0),
+            self.phoneDividerView.centerYAnchor.constraint(equalTo: self.phoneInputCard.centerYAnchor),
+            self.phoneDividerView.widthAnchor.constraint(equalToConstant: 1.0),
+            self.phoneDividerView.heightAnchor.constraint(equalToConstant: 22.0),
+
+            self.phoneField.leadingAnchor.constraint(equalTo: self.phoneDividerView.trailingAnchor, constant: 12.0),
+            self.phoneField.trailingAnchor.constraint(equalTo: self.phoneInputCard.trailingAnchor, constant: -12.0),
+            self.phoneField.topAnchor.constraint(equalTo: self.phoneInputCard.topAnchor),
+            self.phoneField.bottomAnchor.constraint(equalTo: self.phoneInputCard.bottomAnchor),
+        ])
+        self.phoneStepStack.addArrangedSubview(self.phoneInputCard)
+        self.phoneStepStack.setCustomSpacing(12.0, after: self.phoneInputCard)
+
+        // Single optional invite code field
+        self.configureStandardTextField(
+            self.inviteCodeField,
+            placeholder: "邀请码（选填）",
+            isSecure: false,
+            returnKey: .go,
+            height: 50.0
         )
+        self.inviteCodeField.keyboardType = .asciiCapable
+        self.phoneStepStack.addArrangedSubview(self.inviteCodeField)
+
+        self.phoneErrorLabel.font = UIFont.systemFont(ofSize: 13.0, weight: .medium)
+        self.phoneErrorLabel.textColor = UIColor.systemRed
+        self.phoneErrorLabel.textAlignment = .center
+        self.phoneErrorLabel.numberOfLines = 0
+        self.phoneErrorLabel.isHidden = true
+        self.phoneStepStack.addArrangedSubview(self.phoneErrorLabel)
+        self.phoneStepStack.setCustomSpacing(18.0, after: self.inviteCodeField)
+
+        // Obsidian-black primary CTA: 下一步
+        self.configurePrimaryButton(self.nextButton, title: "下一步", spinner: self.nextButtonSpinner)
+        self.nextButton.addTarget(self, action: #selector(self.nextStepPressed), for: .touchUpInside)
+        self.phoneStepStack.addArrangedSubview(self.nextButton)
+        self.phoneStepStack.setCustomSpacing(18.0, after: self.nextButton)
+
+        // Subtle bottom gray link to password mode
+        self.switchToPasswordButton.setTitle("使用账号密码登录", for: .normal)
+        self.switchToPasswordButton.titleLabel?.font = UIFont.systemFont(ofSize: 14.0, weight: .medium)
+        self.switchToPasswordButton.setTitleColor(self.secondaryTextColor, for: .normal)
+        self.switchToPasswordButton.heightAnchor.constraint(equalToConstant: 40.0).isActive = true
+        self.switchToPasswordButton.addTarget(self, action: #selector(self.switchToPasswordModePressed), for: .touchUpInside)
+        self.phoneStepStack.addArrangedSubview(self.switchToPasswordButton)
+
+        self.phoneStepStack.addArrangedSubview(self.makeSpacer(28.0))
+
+        // Quiet version text with undocumented 7-rapid-tap ops escape hatch (zero IP or hint text)
+        self.versionFooterLabel.text = "v\(FdbUpdater.normalizeVersion(FdbBuildConfig.appVersion))"
+        self.versionFooterLabel.font = UIFont.systemFont(ofSize: 12.0, weight: .regular)
+        self.versionFooterLabel.textAlignment = .center
+        self.versionFooterLabel.textColor = self.tertiaryTextColor
+        self.versionFooterLabel.isUserInteractionEnabled = true
+        self.versionFooterLabel.heightAnchor.constraint(equalToConstant: 36.0).isActive = true
+        let opsTap = UITapGestureRecognizer(target: self, action: #selector(self.handleVersionOpsTap))
+        self.versionFooterLabel.addGestureRecognizer(opsTap)
+        self.phoneStepStack.addArrangedSubview(self.versionFooterLabel)
     }
 
-    private func configureTextField(
+    private func setupOtpStepView() {
+        self.configureStageScrollView(self.otpStepScrollView, stack: self.otpStepStack, topPadding: 74.0)
+
+        self.otpTitleLabel.text = "输入验证码"
+        self.otpTitleLabel.font = UIFont.systemFont(ofSize: 27.0, weight: .bold)
+        self.otpTitleLabel.textAlignment = .center
+        self.otpTitleLabel.textColor = self.primaryTextColor
+        self.otpStepStack.addArrangedSubview(self.otpTitleLabel)
+        self.otpStepStack.setCustomSpacing(8.0, after: self.otpTitleLabel)
+
+        self.otpSubtitleLabel.text = "验证码已发送至 +86 138 **** 8000"
+        self.otpSubtitleLabel.font = UIFont.systemFont(ofSize: 15.0, weight: .regular)
+        self.otpSubtitleLabel.textAlignment = .center
+        self.otpSubtitleLabel.textColor = self.secondaryTextColor
+        self.otpSubtitleLabel.numberOfLines = 0
+        self.otpStepStack.addArrangedSubview(self.otpSubtitleLabel)
+        self.otpStepStack.setCustomSpacing(34.0, after: self.otpSubtitleLabel)
+
+        // 6 individual rounded OTP boxes + hidden 1pt .oneTimeCode UITextField (supports iOS SMS AutoFill)
+        self.otpBoxesWrapper.translatesAutoresizingMaskIntoConstraints = false
+        self.otpBoxesWrapper.isUserInteractionEnabled = true
+        let otpTap = UITapGestureRecognizer(target: self, action: #selector(self.focusOtpField))
+        self.otpBoxesWrapper.addGestureRecognizer(otpTap)
+
+        self.otpBoxesStack.translatesAutoresizingMaskIntoConstraints = false
+        self.otpBoxesStack.axis = .horizontal
+        self.otpBoxesStack.alignment = .fill
+        self.otpBoxesStack.distribution = .fillEqually
+        self.otpBoxesStack.spacing = 10.0
+        self.otpBoxesStack.isUserInteractionEnabled = false
+
+        self.otpBoxLabels = (0 ..< 6).map { _ in
+            let label = UILabel()
+            label.font = UIFont.monospacedDigitSystemFont(ofSize: 24.0, weight: .semibold)
+            label.textAlignment = .center
+            label.textColor = self.primaryTextColor
+            label.backgroundColor = self.fieldBgColor
+            label.layer.cornerRadius = 13.0
+            label.layer.cornerCurve = .continuous
+            label.layer.borderWidth = 1.0
+            label.layer.borderColor = self.fieldBorderColor.cgColor
+            label.clipsToBounds = true
+            return label
+        }
+        for label in self.otpBoxLabels {
+            self.otpBoxesStack.addArrangedSubview(label)
+        }
+
+        self.otpHiddenField.translatesAutoresizingMaskIntoConstraints = false
+        self.otpHiddenField.keyboardType = .numberPad
+        self.otpHiddenField.textContentType = .oneTimeCode
+        self.otpHiddenField.autocorrectionType = .no
+        self.otpHiddenField.autocapitalizationType = .none
+        self.otpHiddenField.alpha = 0.01
+        self.otpHiddenField.textColor = .clear
+        self.otpHiddenField.tintColor = .clear
+        self.otpHiddenField.backgroundColor = .clear
+        self.otpHiddenField.delegate = self
+        self.otpHiddenField.addTarget(self, action: #selector(self.otpFieldEditingChanged), for: .editingChanged)
+
+        self.otpBoxesWrapper.addSubview(self.otpHiddenField)
+        self.otpBoxesWrapper.addSubview(self.otpBoxesStack)
+
+        NSLayoutConstraint.activate([
+            self.otpBoxesWrapper.heightAnchor.constraint(equalToConstant: 56.0),
+            self.otpBoxesStack.topAnchor.constraint(equalTo: self.otpBoxesWrapper.topAnchor),
+            self.otpBoxesStack.bottomAnchor.constraint(equalTo: self.otpBoxesWrapper.bottomAnchor),
+            self.otpBoxesStack.leadingAnchor.constraint(equalTo: self.otpBoxesWrapper.leadingAnchor),
+            self.otpBoxesStack.trailingAnchor.constraint(equalTo: self.otpBoxesWrapper.trailingAnchor),
+
+            self.otpHiddenField.leadingAnchor.constraint(equalTo: self.otpBoxesWrapper.leadingAnchor),
+            self.otpHiddenField.centerYAnchor.constraint(equalTo: self.otpBoxesWrapper.centerYAnchor),
+            self.otpHiddenField.widthAnchor.constraint(equalToConstant: 1.0),
+            self.otpHiddenField.heightAnchor.constraint(equalToConstant: 1.0),
+        ])
+        self.otpStepStack.addArrangedSubview(self.otpBoxesWrapper)
+        self.otpStepStack.setCustomSpacing(16.0, after: self.otpBoxesWrapper)
+
+        self.otpStatusLabel.font = UIFont.systemFont(ofSize: 13.0, weight: .medium)
+        self.otpStatusLabel.textColor = UIColor.systemRed
+        self.otpStatusLabel.textAlignment = .center
+        self.otpStatusLabel.numberOfLines = 0
+        self.otpStatusLabel.isHidden = true
+        self.otpStepStack.addArrangedSubview(self.otpStatusLabel)
+
+        self.otpSpinner.hidesWhenStopped = true
+        self.otpSpinner.color = self.primaryTextColor
+        self.otpStepStack.addArrangedSubview(self.otpSpinner)
+
+        self.resendOtpButton.setTitle("重新获取验证码", for: .normal)
+        self.resendOtpButton.titleLabel?.font = UIFont.systemFont(ofSize: 15.0, weight: .medium)
+        self.resendOtpButton.setTitleColor(self.primaryTextColor, for: .normal)
+        self.resendOtpButton.setTitleColor(self.secondaryTextColor, for: .disabled)
+        self.resendOtpButton.heightAnchor.constraint(equalToConstant: 42.0).isActive = true
+        self.resendOtpButton.addTarget(self, action: #selector(self.resendOtpPressed), for: .touchUpInside)
+        self.otpStepStack.addArrangedSubview(self.resendOtpButton)
+        self.otpStepStack.setCustomSpacing(10.0, after: self.resendOtpButton)
+
+        self.otpAutoRegisterHintLabel.text = "未注册手机号验证通过后将自动创建账号"
+        self.otpAutoRegisterHintLabel.font = UIFont.systemFont(ofSize: 12.0, weight: .regular)
+        self.otpAutoRegisterHintLabel.textAlignment = .center
+        self.otpAutoRegisterHintLabel.textColor = self.tertiaryTextColor
+        self.otpStepStack.addArrangedSubview(self.otpAutoRegisterHintLabel)
+    }
+
+    private func setupPasswordStepView() {
+        self.configureStageScrollView(self.passwordStepScrollView, stack: self.passwordStepStack, topPadding: 64.0)
+
+        let logoHeader = self.makeBrandLogoHeader(size: 72.0)
+        self.passwordStepStack.addArrangedSubview(logoHeader)
+        self.passwordStepStack.setCustomSpacing(14.0, after: logoHeader)
+
+        let titleLabel = UILabel()
+        titleLabel.text = "账号密码登录"
+        titleLabel.font = UIFont.systemFont(ofSize: 26.0, weight: .bold)
+        titleLabel.textAlignment = .center
+        titleLabel.textColor = self.primaryTextColor
+        self.passwordStepStack.addArrangedSubview(titleLabel)
+        self.passwordStepStack.setCustomSpacing(6.0, after: titleLabel)
+
+        let subtitleLabel = UILabel()
+        subtitleLabel.text = "使用已有账号与密码登录发电报"
+        subtitleLabel.font = UIFont.systemFont(ofSize: 14.0, weight: .regular)
+        subtitleLabel.textAlignment = .center
+        subtitleLabel.textColor = self.secondaryTextColor
+        self.passwordStepStack.addArrangedSubview(subtitleLabel)
+        self.passwordStepStack.setCustomSpacing(30.0, after: subtitleLabel)
+
+        self.configureStandardTextField(
+            self.usernameField,
+            placeholder: "账号 / 用户名 / 手机号",
+            isSecure: false,
+            returnKey: .next,
+            height: 50.0
+        )
+        self.configureStandardTextField(
+            self.passwordField,
+            placeholder: "密码",
+            isSecure: true,
+            returnKey: .done,
+            height: 50.0
+        )
+        self.passwordStepStack.addArrangedSubview(self.usernameField)
+        self.passwordStepStack.addArrangedSubview(self.passwordField)
+
+        self.passwordErrorLabel.font = UIFont.systemFont(ofSize: 13.0, weight: .medium)
+        self.passwordErrorLabel.textColor = UIColor.systemRed
+        self.passwordErrorLabel.textAlignment = .center
+        self.passwordErrorLabel.numberOfLines = 0
+        self.passwordErrorLabel.isHidden = true
+        self.passwordStepStack.addArrangedSubview(self.passwordErrorLabel)
+        self.passwordStepStack.setCustomSpacing(18.0, after: self.passwordField)
+
+        self.configurePrimaryButton(self.passwordSubmitButton, title: "登录", spinner: self.passwordSubmitSpinner)
+        self.passwordSubmitButton.addTarget(self, action: #selector(self.passwordSubmitPressed), for: .touchUpInside)
+        self.passwordStepStack.addArrangedSubview(self.passwordSubmitButton)
+        self.passwordStepStack.setCustomSpacing(18.0, after: self.passwordSubmitButton)
+
+        self.backToPhoneLinkButton.setTitle("返回手机号登录", for: .normal)
+        self.backToPhoneLinkButton.titleLabel?.font = UIFont.systemFont(ofSize: 14.0, weight: .medium)
+        self.backToPhoneLinkButton.setTitleColor(self.secondaryTextColor, for: .normal)
+        self.backToPhoneLinkButton.heightAnchor.constraint(equalToConstant: 40.0).isActive = true
+        self.backToPhoneLinkButton.addTarget(self, action: #selector(self.backToPhoneStepPressed), for: .touchUpInside)
+        self.passwordStepStack.addArrangedSubview(self.backToPhoneLinkButton)
+    }
+
+    private func configureStandardTextField(
         _ field: UITextField,
         placeholder: String,
-        bg: UIColor,
-        border: CGColor,
-        text: UIColor,
-        placeholderColor: UIColor,
         isSecure: Bool,
-        returnKey: UIReturnKeyType
+        returnKey: UIReturnKeyType,
+        height: CGFloat
     ) {
         field.attributedPlaceholder = NSAttributedString(
             string: placeholder,
-            attributes: [.foregroundColor: placeholderColor]
+            attributes: [.foregroundColor: self.placeholderColor]
         )
-        field.backgroundColor = bg
-        field.textColor = text
-        field.tintColor = text
+        field.backgroundColor = self.fieldBgColor
+        field.textColor = self.primaryTextColor
+        field.tintColor = self.primaryTextColor
         field.font = UIFont.systemFont(ofSize: 16.0)
         field.isSecureTextEntry = isSecure
         field.autocapitalizationType = .none
         field.autocorrectionType = .no
         field.returnKeyType = returnKey
-        field.layer.cornerRadius = 12.0
+        field.layer.cornerRadius = 14.0
+        field.layer.cornerCurve = .continuous
         field.layer.borderWidth = 1.0
-        field.layer.borderColor = border
-        field.leftView = UIView(frame: CGRect(x: 0.0, y: 0.0, width: 14.0, height: 46.0))
+        field.layer.borderColor = self.fieldBorderColor.cgColor
+        field.leftView = UIView(frame: CGRect(x: 0.0, y: 0.0, width: 14.0, height: height))
         field.leftViewMode = .always
-        field.rightView = UIView(frame: CGRect(x: 0.0, y: 0.0, width: 14.0, height: 46.0))
+        field.rightView = UIView(frame: CGRect(x: 0.0, y: 0.0, width: 14.0, height: height))
         field.rightViewMode = .always
-        let fieldHeight = field.heightAnchor.constraint(equalToConstant: 46.0)
-        fieldHeight.priority = UILayoutPriority(998)
-        fieldHeight.isActive = true
+        let heightConstraint = field.heightAnchor.constraint(equalToConstant: height)
+        heightConstraint.priority = UILayoutPriority(998)
+        heightConstraint.isActive = true
         field.delegate = self
     }
 
-    private func updateRegistrationAvailability() {
-        let flags = FdbFeatureFlags.shared.snapshot(for: self.account.id)
-        let canRegister = flags.allowUserRegister && flags.registrationMode != "admin_only"
-        #if targetEnvironment(simulator)
-        let simScreen = ProcessInfo.processInfo.environment["FDB_SIM_DEMO_SCREEN"] ?? ""
-        if simScreen == "register_invite" || simScreen == "register_clean_no_ip" {
-            self.modeControl.isHidden = false
+    private func configurePrimaryButton(_ button: UIButton, title: String, spinner: UIActivityIndicatorView) {
+        button.setTitle(title, for: .normal)
+        button.titleLabel?.font = UIFont.systemFont(ofSize: 17.0, weight: .semibold)
+        button.backgroundColor = self.primaryButtonBgColor
+        button.setTitleColor(self.primaryButtonTextColor, for: .normal)
+        button.layer.cornerRadius = 14.0
+        button.layer.cornerCurve = .continuous
+        button.heightAnchor.constraint(equalToConstant: 52.0).isActive = true
+
+        spinner.translatesAutoresizingMaskIntoConstraints = false
+        spinner.hidesWhenStopped = true
+        spinner.color = self.primaryButtonTextColor
+        button.addSubview(spinner)
+        NSLayoutConstraint.activate([
+            spinner.centerXAnchor.constraint(equalTo: button.centerXAnchor),
+            spinner.centerYAnchor.constraint(equalTo: button.centerYAnchor),
+        ])
+    }
+
+    // MARK: - Native Spring Transitions
+
+    private func stepView(for step: AuthStep) -> UIScrollView {
+        switch step {
+        case .phoneStep1:
+            return self.phoneStepScrollView
+        case .otpStep2:
+            return self.otpStepScrollView
+        case .passwordLogin:
+            return self.passwordStepScrollView
+        }
+    }
+
+    private func updateTopNavigationVisibility() {
+        let showBack = self.currentStep != .phoneStep1
+        self.backButton.isHidden = !showBack
+        self.backButton.alpha = showBack ? 1.0 : 0.0
+        if self.hasOtherAccounts {
+            let showCancel = self.currentStep == .phoneStep1
+            self.cancelButton.isHidden = !showCancel
+            self.cancelButton.alpha = showCancel ? 1.0 : 0.0
+        }
+    }
+
+    private func transition(to targetStep: AuthStep, forward: Bool, animated: Bool, focusAfter: Bool = true) {
+        let fromStep = self.currentStep
+        guard fromStep != targetStep else {
+            self.updateTopNavigationVisibility()
             return
         }
-        #endif
-        self.modeControl.isHidden = !canRegister
-        if !canRegister && self.isRegisterMode {
-            self.isRegisterMode = false
-            self.modeControl.selectedSegmentIndex = 0
-            self.updateModeVisibility()
+
+        let fromView = self.stepView(for: fromStep)
+        let toView = self.stepView(for: targetStep)
+        self.currentStep = targetStep
+
+        if !animated {
+            fromView.isHidden = true
+            fromView.alpha = 1.0
+            fromView.transform = .identity
+            toView.isHidden = false
+            toView.alpha = 1.0
+            toView.transform = .identity
+            self.updateTopNavigationVisibility()
+            return
+        }
+
+        self.view.endEditing(true)
+
+        let width = self.stageClipView.bounds.width > 0.0
+            ? self.stageClipView.bounds.width
+            : (self.view.bounds.width > 0.0 ? self.view.bounds.width : 390.0)
+        let incomingOffset: CGFloat = forward ? width : -width * 0.35
+        let outgoingOffset: CGFloat = forward ? -width * 0.35 : width
+
+        toView.isHidden = false
+        toView.alpha = 0.0
+        toView.transform = CGAffineTransform(translationX: incomingOffset, y: 0.0)
+
+        let showBack = targetStep != .phoneStep1
+        if showBack {
+            self.backButton.isHidden = false
+            self.backButton.alpha = 0.0
+        }
+        if self.hasOtherAccounts && !showBack {
+            self.cancelButton.isHidden = false
+            self.cancelButton.alpha = 0.0
+        }
+
+        let feedback = UIImpactFeedbackGenerator(style: .light)
+        feedback.impactOccurred()
+
+        UIView.animate(
+            withDuration: 0.42,
+            delay: 0.0,
+            usingSpringWithDamping: 0.88,
+            initialSpringVelocity: 0.4,
+            options: [.curveEaseInOut, .allowUserInteraction],
+            animations: {
+                fromView.transform = CGAffineTransform(translationX: outgoingOffset, y: 0.0)
+                fromView.alpha = 0.0
+                toView.transform = .identity
+                toView.alpha = 1.0
+                self.backButton.alpha = showBack ? 1.0 : 0.0
+                if self.hasOtherAccounts {
+                    self.cancelButton.alpha = showBack ? 0.0 : 1.0
+                }
+            },
+            completion: { [weak self] _ in
+                guard let self else {
+                    return
+                }
+                fromView.isHidden = (self.currentStep != fromStep)
+                fromView.transform = .identity
+                fromView.alpha = 1.0
+                self.updateTopNavigationVisibility()
+                if focusAfter {
+                    switch self.currentStep {
+                    case .otpStep2:
+                        self.otpHiddenField.becomeFirstResponder()
+                    case .passwordLogin:
+                        self.usernameField.becomeFirstResponder()
+                    case .phoneStep1:
+                        break
+                    }
+                }
+            }
+        )
+    }
+
+    // MARK: - Formatting & OTP Rendering
+
+    private func normalizeChinaMobile(_ raw: String) -> String {
+        var digits = String(raw.unicodeScalars.filter { $0.value >= 48 && $0.value <= 57 }.map(Character.init))
+        if digits.hasPrefix("86") && digits.count > 11 {
+            digits = String(digits.dropFirst(2))
+        }
+        if digits.count > 11 {
+            digits = String(digits.prefix(11))
+        }
+        return digits
+    }
+
+    private func formattedMaskedChinaPhone(_ phone: String) -> String {
+        let digits = self.normalizeChinaMobile(phone)
+        guard digits.count == 11 else {
+            return "+86 \(digits)"
+        }
+        let head = digits.prefix(3)
+        let tail = digits.suffix(4)
+        return "+86 \(head) **** \(tail)"
+    }
+
+    private func currentOtpDigits() -> String {
+        let raw = self.otpHiddenField.text ?? ""
+        let digits = String(raw.unicodeScalars.filter { $0.value >= 48 && $0.value <= 57 }.map(Character.init))
+        return String(digits.prefix(6))
+    }
+
+    private func updateOtpBoxAppearance(focused: Bool, highlightSlotIndex: Int? = nil) {
+        let digits = Array(self.currentOtpDigits())
+        let activeIndex: Int?
+        if let explicit = highlightSlotIndex {
+            activeIndex = explicit
+        } else if focused && digits.count < 6 {
+            activeIndex = digits.count
+        } else {
+            activeIndex = nil
+        }
+
+        for idx in 0 ..< self.otpBoxLabels.count {
+            let box = self.otpBoxLabels[idx]
+            if idx < digits.count {
+                let newText = String(digits[idx])
+                let changed = box.text != newText
+                box.text = newText
+                if changed {
+                    box.transform = CGAffineTransform(scaleX: 0.90, y: 0.90)
+                    UIView.animate(withDuration: 0.22, delay: 0.0, usingSpringWithDamping: 0.65, initialSpringVelocity: 0.5, options: [.allowUserInteraction], animations: {
+                        box.transform = .identity
+                    }, completion: nil)
+                }
+            } else {
+                box.text = ""
+            }
+
+            if self.isOtpErrorHighlighted {
+                box.layer.borderWidth = 1.6
+                box.layer.borderColor = UIColor.systemRed.cgColor
+            } else if activeIndex == idx {
+                box.layer.borderWidth = 1.8
+                box.layer.borderColor = self.activeBorderColor.cgColor
+            } else if idx < digits.count {
+                box.layer.borderWidth = 1.2
+                box.layer.borderColor = self.activeBorderColor.withAlphaComponent(0.55).cgColor
+            } else {
+                box.layer.borderWidth = 1.0
+                box.layer.borderColor = self.fieldBorderColor.cgColor
+            }
         }
     }
 
-    private func updateModeVisibility() {
-        let flags = FdbFeatureFlags.shared.snapshot(for: self.account.id)
-        let mode = flags.registrationMode
-        var showSms = true
-        var requireInvite = false
-        if self.preLoginConfigLoaded && !mode.isEmpty {
-            showSms = flags.smsRegisterEnabled || mode == "sms_open" || mode == "sms_and_invite"
-            requireInvite = (mode == "invite_only" || mode == "sms_and_invite")
-        }
-        #if targetEnvironment(simulator)
-        let simScreen = ProcessInfo.processInfo.environment["FDB_SIM_DEMO_SCREEN"] ?? ""
-        if simScreen == "register_invite" {
-            showSms = true
-        }
-        #endif
-
-        self.phoneField.isHidden = !self.isRegisterMode || !showSms
-        self.smsRowStack.isHidden = !self.isRegisterMode || !showSms
-        self.nicknameField.isHidden = !self.isRegisterMode
-        self.inviteCodeField.isHidden = !self.isRegisterMode
-        self.setPlaceholder(
-            self.usernameField,
-            text: self.isRegisterMode ? (showSms ? "用户名（选填，默认手机号）" : "用户名") : "账号 / 用户名 / 手机号"
-        )
-        self.setPlaceholder(
-            self.passwordField,
-            text: self.isRegisterMode ? "密码（至少 6 位）" : "密码"
-        )
-        self.setPlaceholder(
-            self.inviteCodeField,
-            text: requireInvite ? "管理员 6 位邀请码（必填）" : "管理员 6 位邀请码（选填）"
-        )
-        self.passwordField.returnKeyType = self.isRegisterMode ? .next : .done
-        self.submitButton.setTitle(self.isRegisterMode ? "立即注册" : "登录", for: .normal)
-        self.errorLabel.isHidden = true
-        self.updateSendSmsButtonState()
+    private func shakeOtpBoxes() {
+        let animation = CAKeyframeAnimation(keyPath: "transform.translation.x")
+        animation.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
+        animation.duration = 0.36
+        animation.values = [-9.0, 9.0, -7.0, 7.0, -4.0, 4.0, 0.0]
+        self.otpBoxesStack.layer.add(animation, forKey: "fdbOtpShake")
+        let generator = UINotificationFeedbackGenerator()
+        generator.notificationOccurred(.error)
     }
 
-    private func updateSendSmsButtonState() {
+    private func setPhoneLoading(_ loading: Bool) {
+        self.isSendingSms = loading
+        self.nextButton.isEnabled = !loading
+        self.nextButton.alpha = loading ? 0.85 : 1.0
+        self.switchToPasswordButton.isEnabled = !loading
+        self.phoneField.isEnabled = !loading
+        self.inviteCodeField.isEnabled = !loading
+        UIView.performWithoutAnimation {
+            self.nextButton.setTitle(loading ? "" : "下一步", for: .normal)
+            self.nextButton.layoutIfNeeded()
+        }
+        if loading {
+            self.nextButtonSpinner.startAnimating()
+        } else {
+            self.nextButtonSpinner.stopAnimating()
+        }
+    }
+
+    private func setOtpLoading(_ loading: Bool) {
+        self.isLoading = loading
+        self.otpHiddenField.isEnabled = !loading
+        self.backButton.isEnabled = !loading
+        self.updateResendButtonState()
+        if loading {
+            self.otpSpinner.startAnimating()
+        } else {
+            self.otpSpinner.stopAnimating()
+        }
+    }
+
+    private func setPasswordLoading(_ loading: Bool) {
+        self.isLoading = loading
+        self.passwordSubmitButton.isEnabled = !loading
+        self.passwordSubmitButton.alpha = loading ? 0.85 : 1.0
+        self.backToPhoneLinkButton.isEnabled = !loading
+        self.backButton.isEnabled = !loading
+        self.usernameField.isEnabled = !loading
+        self.passwordField.isEnabled = !loading
+        UIView.performWithoutAnimation {
+            self.passwordSubmitButton.setTitle(loading ? "" : "登录", for: .normal)
+            self.passwordSubmitButton.layoutIfNeeded()
+        }
+        if loading {
+            self.passwordSubmitSpinner.startAnimating()
+        } else {
+            self.passwordSubmitSpinner.stopAnimating()
+        }
+    }
+
+    private func updateResendButtonState() {
         let title: String
         let enabled: Bool
         if self.isSendingSms {
-            title = "发送中..."
+            title = "正在重新发送..."
             enabled = false
         } else if self.smsCountdownRemaining > 0 {
-            title = "\(self.smsCountdownRemaining)s 重发"
+            title = "\(self.smsCountdownRemaining) 秒后重新获取"
             enabled = false
         } else {
-            title = "获取验证码"
+            title = "重新获取验证码"
             enabled = !self.isLoading
         }
         UIView.performWithoutAnimation {
-            self.sendSmsButton.setTitle(title, for: .normal)
-            self.sendSmsButton.layoutIfNeeded()
+            self.resendOtpButton.setTitle(title, for: .normal)
+            self.resendOtpButton.layoutIfNeeded()
         }
-        self.sendSmsButton.isEnabled = enabled
-        self.sendSmsButton.alpha = enabled ? 1.0 : 0.6
+        self.resendOtpButton.isEnabled = enabled
     }
 
     private func startSmsCountdown(seconds: Int) {
         self.smsCountdownTimer?.invalidate()
         self.smsCountdownTimer = nil
         self.smsCountdownRemaining = max(1, seconds)
-        self.updateSendSmsButtonState()
+        self.updateResendButtonState()
         let timer = SwiftSignalKit.Timer(timeout: 1.0, repeat: true, completion: { [weak self] in
             guard let self else {
                 return
             }
             if self.smsCountdownRemaining > 1 {
                 self.smsCountdownRemaining -= 1
-                self.updateSendSmsButtonState()
+                self.updateResendButtonState()
             } else {
                 self.smsCountdownRemaining = 0
                 self.smsCountdownTimer?.invalidate()
                 self.smsCountdownTimer = nil
-                self.updateSendSmsButtonState()
+                self.updateResendButtonState()
             }
         }, queue: Queue.mainQueue())
         self.smsCountdownTimer = timer
@@ -549,6 +988,289 @@ public final class FdbAuthViewController: ViewController, UITextFieldDelegate {
         self.smsDisposable.set(nil)
     }
 
+    private func updateInvitePlaceholder() {
+        let flags = FdbFeatureFlags.shared.snapshot(for: self.account.id)
+        let mode = flags.registrationMode
+        let requireInvite = self.preLoginConfigLoaded && (mode == "invite_only" || mode == "sms_and_invite")
+        let placeholder = requireInvite ? "邀请码（必填）" : "邀请码（选填）"
+        self.inviteCodeField.attributedPlaceholder = NSAttributedString(
+            string: placeholder,
+            attributes: [.foregroundColor: self.placeholderColor]
+        )
+    }
+
+    private func fetchPreLoginAppConfig() {
+        self.preLoginConfigDisposable.set(
+            (fdbFetchPreLoginAppConfig(account: self.account)
+             |> deliverOnMainQueue).startStrict(next: { [weak self] snapshot in
+                guard let self, snapshot != nil else {
+                    return
+                }
+                self.preLoginConfigLoaded = true
+                self.updateInvitePlaceholder()
+            })
+        )
+    }
+
+    // MARK: - Actions
+
+    @objc private func phoneFieldEditingChanged() {
+        self.phoneErrorLabel.isHidden = true
+        let normalized = self.normalizeChinaMobile(self.phoneField.text ?? "")
+        if self.phoneField.text != normalized {
+            self.phoneField.text = normalized
+        }
+    }
+
+    @objc private func otpFieldEditingChanged() {
+        let digits = self.currentOtpDigits()
+        if self.otpHiddenField.text != digits {
+            self.otpHiddenField.text = digits
+        }
+        if digits.count < 6 {
+            self.lastAutoSubmittedOtp = ""
+        }
+        self.isOtpErrorHighlighted = false
+        self.otpStatusLabel.isHidden = true
+        self.updateOtpBoxAppearance(focused: self.otpHiddenField.isFirstResponder)
+
+        if digits.count == 6 && !self.isLoading && digits != self.lastAutoSubmittedOtp {
+            self.lastAutoSubmittedOtp = digits
+            self.submitOtpCode(digits)
+        }
+    }
+
+    @objc private func nextStepPressed() {
+        guard !self.isSendingSms, !self.isLoading else {
+            return
+        }
+        self.view.endEditing(true)
+        self.phoneErrorLabel.isHidden = true
+
+        let normalizedPhone = self.normalizeChinaMobile(self.phoneField.text ?? "")
+        self.phoneField.text = normalizedPhone
+        guard normalizedPhone.count == 11, normalizedPhone.first == "1" else {
+            self.showPhoneError("请输入 11 位中国大陆手机号")
+            return
+        }
+
+        let inviteCode = (self.inviteCodeField.text ?? "").components(separatedBy: .whitespacesAndNewlines).joined()
+        self.setPhoneLoading(true)
+
+        self.smsDisposable.set(
+            (fdbSendAuthSmsCode(account: self.account, phone: normalizedPhone, inviteCode: inviteCode)
+             |> deliverOnMainQueue).startStrict(
+                next: { [weak self] sentCode in
+                    guard let self else {
+                        return
+                    }
+                    self.setPhoneLoading(false)
+                    self.currentPhone = sentCode.phone
+                    self.currentPhoneCodeHash = sentCode.phoneCodeHash
+                    self.lastAutoSubmittedOtp = ""
+                    self.isOtpErrorHighlighted = false
+                    self.otpHiddenField.text = ""
+                    self.otpStatusLabel.isHidden = true
+                    self.otpSubtitleLabel.text = "验证码已发送至 \(self.formattedMaskedChinaPhone(sentCode.phone))"
+                    self.updateOtpBoxAppearance(focused: true)
+                    self.startSmsCountdown(seconds: Int(sentCode.timeout))
+                    self.transition(to: .otpStep2, forward: true, animated: true, focusAfter: true)
+                },
+                error: { [weak self] error in
+                    guard let self else {
+                        return
+                    }
+                    self.setPhoneLoading(false)
+                    switch error {
+                    case let .message(msg):
+                        self.showPhoneError(msg)
+                        if msg.contains("超时") {
+                            self.presentSimpleAlert(title: "连接超时", message: msg)
+                        }
+                    }
+                },
+                completed: { [weak self] in
+                    if let self, self.isSendingSms {
+                        self.setPhoneLoading(false)
+                    }
+                }
+            )
+        )
+    }
+
+    @objc private func resendOtpPressed() {
+        guard !self.isLoading, !self.isSendingSms, self.smsCountdownRemaining == 0 else {
+            return
+        }
+        let inviteCode = (self.inviteCodeField.text ?? "").components(separatedBy: .whitespacesAndNewlines).joined()
+        self.isSendingSms = true
+        self.otpStatusLabel.isHidden = true
+        self.updateResendButtonState()
+
+        self.smsDisposable.set(
+            (fdbSendAuthSmsCode(account: self.account, phone: self.currentPhone, inviteCode: inviteCode)
+             |> deliverOnMainQueue).startStrict(
+                next: { [weak self] sentCode in
+                    guard let self else {
+                        return
+                    }
+                    self.isSendingSms = false
+                    self.currentPhone = sentCode.phone
+                    self.currentPhoneCodeHash = sentCode.phoneCodeHash
+                    self.lastAutoSubmittedOtp = ""
+                    self.isOtpErrorHighlighted = false
+                    self.otpHiddenField.text = ""
+                    self.updateOtpBoxAppearance(focused: true)
+                    self.startSmsCountdown(seconds: Int(sentCode.timeout))
+                    self.showOtpStatus("验证码已重新发送，请注意查收", isError: false)
+                    self.otpHiddenField.becomeFirstResponder()
+                },
+                error: { [weak self] error in
+                    guard let self else {
+                        return
+                    }
+                    self.isSendingSms = false
+                    self.updateResendButtonState()
+                    switch error {
+                    case let .message(msg):
+                        self.showOtpStatus(msg, isError: true)
+                    }
+                },
+                completed: { [weak self] in
+                    if let self, self.isSendingSms {
+                        self.isSendingSms = false
+                        self.updateResendButtonState()
+                    }
+                }
+            )
+        )
+    }
+
+    private func submitOtpCode(_ code: String) {
+        guard !self.isLoading else {
+            return
+        }
+        self.otpStatusLabel.isHidden = true
+        self.isOtpErrorHighlighted = false
+        self.setOtpLoading(true)
+
+        self.actionDisposable.set(
+            (fdbSignInWithSmsCode(
+                accountManager: self.accountManager,
+                account: self.account,
+                phone: self.currentPhone,
+                phoneCodeHash: self.currentPhoneCodeHash,
+                code: code
+            )
+            |> timeout(20.0, queue: Queue.mainQueue(), alternate: .fail(.message("连接服务器超时，请检查网络后重试")))
+            |> deliverOnMainQueue).startStrict(
+                next: { [weak self] _ in
+                    #if targetEnvironment(simulator)
+                    NSLog("[FdbSim] otp auth succeeded")
+                    #endif
+                    self?.stopSmsCountdown()
+                    self?.setOtpLoading(false)
+                },
+                error: { [weak self] error in
+                    guard let self else {
+                        return
+                    }
+                    self.setOtpLoading(false)
+                    self.isOtpErrorHighlighted = true
+                    self.updateOtpBoxAppearance(focused: true)
+                    self.shakeOtpBoxes()
+                    self.otpHiddenField.becomeFirstResponder()
+                    switch error {
+                    case let .message(msg):
+                        #if targetEnvironment(simulator)
+                        NSLog("[FdbSim] otp auth error=%@", msg)
+                        #endif
+                        self.showOtpStatus(msg, isError: true)
+                        if msg.contains("超时") {
+                            self.presentSimpleAlert(title: "连接超时", message: msg)
+                        }
+                    }
+                },
+                completed: { [weak self] in
+                    self?.setOtpLoading(false)
+                }
+            )
+        )
+    }
+
+    @objc private func switchToPasswordModePressed() {
+        guard !self.isLoading, !self.isSendingSms else {
+            return
+        }
+        self.passwordErrorLabel.isHidden = true
+        self.transition(to: .passwordLogin, forward: true, animated: true, focusAfter: true)
+    }
+
+    @objc private func backToPhoneStepPressed() {
+        guard !self.isLoading else {
+            return
+        }
+        self.actionDisposable.set(nil)
+        self.otpStatusLabel.isHidden = true
+        self.passwordErrorLabel.isHidden = true
+        self.isOtpErrorHighlighted = false
+        self.transition(to: .phoneStep1, forward: false, animated: true, focusAfter: false)
+    }
+
+    @objc private func passwordSubmitPressed() {
+        guard !self.isLoading else {
+            return
+        }
+        self.view.endEditing(true)
+        self.passwordErrorLabel.isHidden = true
+
+        let username = self.usernameField.text ?? ""
+        let password = self.passwordField.text ?? ""
+        self.performPasswordLogin(username: username, password: password)
+    }
+
+    private func performPasswordLogin(username: String, password: String) {
+        self.setPasswordLoading(true)
+        self.actionDisposable.set(
+            (fdbSignInWithPassword(
+                accountManager: self.accountManager,
+                account: self.account,
+                username: username,
+                password: password
+            )
+            |> timeout(20.0, queue: Queue.mainQueue(), alternate: .fail(.message("连接服务器超时，请检查网络后重试")))
+            |> deliverOnMainQueue).startStrict(
+                next: { [weak self] _ in
+                    #if targetEnvironment(simulator)
+                    NSLog("[FdbSim] password auth succeeded")
+                    #endif
+                    self?.stopSmsCountdown()
+                    self?.setPasswordLoading(false)
+                },
+                error: { [weak self] error in
+                    guard let self else {
+                        return
+                    }
+                    self.setPasswordLoading(false)
+                    switch error {
+                    case let .message(msg):
+                        #if targetEnvironment(simulator)
+                        NSLog("[FdbSim] password auth error=%@", msg)
+                        #endif
+                        self.passwordErrorLabel.text = msg
+                        self.passwordErrorLabel.isHidden = false
+                        if msg.contains("超时") {
+                            self.presentSimpleAlert(title: "连接超时", message: msg)
+                        }
+                    }
+                },
+                completed: { [weak self] in
+                    self?.setPasswordLoading(false)
+                }
+            )
+        )
+    }
+
     @objc private func cancelAddAccountPressed() {
         self.stopSmsCountdown()
         self.preLoginConfigDisposable.set(nil)
@@ -558,14 +1280,28 @@ public final class FdbAuthViewController: ViewController, UITextFieldDelegate {
         }).startStandalone()
     }
 
-    @objc private func dismissKeyboard() {
-        self.view.endEditing(true)
+    @objc private func focusOtpField() {
+        guard !self.isLoading else {
+            return
+        }
+        self.otpHiddenField.becomeFirstResponder()
+        self.updateOtpBoxAppearance(focused: true)
     }
 
-    @objc private func modeChanged() {
-        self.stopSmsCountdown()
-        self.isRegisterMode = self.modeControl.selectedSegmentIndex == 1
-        self.updateModeVisibility()
+    @objc private func dismissKeyboard(_ recognizer: UITapGestureRecognizer) {
+        if self.currentStep == .otpStep2 {
+            let otpPoint = recognizer.location(in: self.otpBoxesWrapper)
+            if self.otpBoxesWrapper.bounds.contains(otpPoint) {
+                return
+            }
+        }
+        if self.currentStep == .phoneStep1 {
+            let footerPoint = recognizer.location(in: self.versionFooterLabel)
+            if self.versionFooterLabel.bounds.contains(footerPoint) {
+                return
+            }
+        }
+        self.view.endEditing(true)
     }
 
     @objc private func serverConfigChanged() {
@@ -574,11 +1310,10 @@ public final class FdbAuthViewController: ViewController, UITextFieldDelegate {
     }
 
     @objc private func featureFlagsChanged() {
-        self.updateRegistrationAvailability()
-        self.updateModeVisibility()
+        self.updateInvitePlaceholder()
     }
 
-    @objc private func handleSubtitleOpsTap() {
+    @objc private func handleVersionOpsTap() {
         let now = CFAbsoluteTimeGetCurrent()
         self.opsTapTimestamps = self.opsTapTimestamps.filter { now - $0 <= 3.0 }
         self.opsTapTimestamps.append(now)
@@ -587,6 +1322,19 @@ public final class FdbAuthViewController: ViewController, UITextFieldDelegate {
             self.presentServerSwitchDialog()
         }
     }
+
+    private func showPhoneError(_ message: String) {
+        self.phoneErrorLabel.text = message
+        self.phoneErrorLabel.isHidden = false
+    }
+
+    private func showOtpStatus(_ message: String, isError: Bool) {
+        self.otpStatusLabel.textColor = isError ? UIColor.systemRed : UIColor.systemGreen
+        self.otpStatusLabel.text = message
+        self.otpStatusLabel.isHidden = false
+    }
+
+    // MARK: - Alerts & Hidden Ops Server Switcher
 
     private func topHostViewController() -> UIViewController? {
         let scenes = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
@@ -622,7 +1370,7 @@ public final class FdbAuthViewController: ViewController, UITextFieldDelegate {
             field.autocorrectionType = .no
         }
         alert.addTextField { field in
-            field.placeholder = "MTProto 端口（默认 \(FdbBuildConfig.defaultPort)）"
+            field.placeholder = "服务端口（默认 \(FdbBuildConfig.defaultPort)）"
             field.text = "\(FdbServerConfig.port)"
             field.keyboardType = .numberPad
         }
@@ -671,185 +1419,118 @@ public final class FdbAuthViewController: ViewController, UITextFieldDelegate {
         }
     }
 
-    private func setLoading(_ loading: Bool) {
-        self.isLoading = loading
-        self.submitButton.isEnabled = !loading
-        self.submitButton.alpha = loading ? 0.6 : 1.0
-        self.modeControl.isEnabled = !loading
-        self.updateSendSmsButtonState()
-        if loading {
-            self.spinner.startAnimating()
-        } else {
-            self.spinner.stopAnimating()
-        }
-    }
-
-    private func showStatusMessage(_ message: String, isError: Bool) {
-        self.errorLabel.textColor = isError ? UIColor.systemRed : UIColor.systemGreen
-        self.errorLabel.text = message
-        self.errorLabel.isHidden = false
-    }
-
-    private func showError(_ message: String) {
-        self.showStatusMessage(message, isError: true)
-    }
-
-    @objc private func sendSmsPressed() {
-        guard !self.isLoading, !self.isSendingSms, self.smsCountdownRemaining == 0 else {
-            return
-        }
-        self.errorLabel.isHidden = true
-        let phone = self.phoneField.text ?? ""
-        self.isSendingSms = true
-        self.updateSendSmsButtonState()
-
-        self.smsDisposable.set(
-            (fdbSendRegisterSmsCode(account: self.account, phone: phone)
-             |> deliverOnMainQueue).startStrict(
-                next: { [weak self] timeoutSeconds in
-                    guard let self else {
-                        return
-                    }
-                    self.isSendingSms = false
-                    let cooldown = timeoutSeconds > 0 ? Int(timeoutSeconds) : 60
-                    self.startSmsCountdown(seconds: cooldown)
-                    self.showStatusMessage("短信验证码已发送，请注意查收", isError: false)
-                    self.smsCodeField.becomeFirstResponder()
-                },
-                error: { [weak self] error in
-                    guard let self else {
-                        return
-                    }
-                    self.isSendingSms = false
-                    self.updateSendSmsButtonState()
-                    switch error {
-                    case let .message(msg):
-                        self.showError(msg)
-                        if msg.contains("超时") {
-                            self.presentSimpleAlert(title: "连接超时", message: msg)
-                        }
-                    }
-                },
-                completed: { [weak self] in
-                    guard let self else {
-                        return
-                    }
-                    if self.isSendingSms {
-                        self.isSendingSms = false
-                        self.updateSendSmsButtonState()
-                    }
-                }
-            )
-        )
-    }
-
-    @objc private func submitPressed() {
-        guard !self.isLoading else {
-            return
-        }
-        self.view.endEditing(true)
-        self.errorLabel.isHidden = true
-
-        let phone = self.phoneField.isHidden ? "" : (self.phoneField.text ?? "")
-        let smsCode = self.smsRowStack.isHidden ? "" : (self.smsCodeField.text ?? "").components(separatedBy: .whitespacesAndNewlines).joined()
-        let username = self.usernameField.text ?? ""
-        let password = self.passwordField.text ?? ""
-        let nickname = self.nicknameField.text ?? ""
-        let inviteCode = (self.inviteCodeField.text ?? "").components(separatedBy: .whitespacesAndNewlines).joined()
-
-        self.setLoading(true)
-
-        let signal: Signal<Void, FdbAuthError>
-        if self.isRegisterMode {
-            signal = fdbSignUpWithInvite(
-                accountManager: self.accountManager,
-                account: self.account,
-                username: username,
-                password: password,
-                nickname: nickname,
-                inviteCode: inviteCode,
-                phone: phone,
-                smsCode: smsCode
-            )
-        } else {
-            signal = fdbSignInWithPassword(
-                accountManager: self.accountManager,
-                account: self.account,
-                username: username,
-                password: password
-            )
-        }
-
-        self.actionDisposable.set(
-            (signal
-             |> timeout(20.0, queue: Queue.mainQueue(), alternate: .fail(.message("连接服务器超时，请检查网络后重试")))
-             |> deliverOnMainQueue).startStrict(
-                next: { [weak self] _ in
-                    #if targetEnvironment(simulator)
-                    NSLog("[FdbSim] auth submit succeeded")
-                    #endif
-                    self?.stopSmsCountdown()
-                    self?.setLoading(false)
-                },
-                error: { [weak self] error in
-                    guard let self else {
-                        return
-                    }
-                    self.setLoading(false)
-                    switch error {
-                    case let .message(msg):
-                        #if targetEnvironment(simulator)
-                        NSLog("[FdbSim] auth submit error=%@", msg)
-                        #endif
-                        self.showError(msg)
-                        if msg.contains("超时") {
-                            self.presentSimpleAlert(title: "连接超时", message: msg)
-                        }
-                    }
-                },
-                completed: { [weak self] in
-                    self?.setLoading(false)
-                }
-            )
-        )
-    }
+    // MARK: - UITextFieldDelegate
 
     public func textFieldDidBeginEditing(_ textField: UITextField) {
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) { [weak self, weak textField] in
-            guard let self, let textField else { return }
-            let fieldRect = textField.convert(textField.bounds, to: self.scrollView)
+        if textField === self.phoneField {
+            self.phoneInputCard.layer.borderWidth = 1.6
+            self.phoneInputCard.layer.borderColor = self.activeBorderColor.cgColor
+        } else if textField === self.otpHiddenField {
+            self.updateOtpBoxAppearance(focused: true)
+        } else {
+            textField.layer.borderWidth = 1.6
+            textField.layer.borderColor = self.activeBorderColor.cgColor
+        }
+
+        let targetScrollView = self.stepView(for: self.currentStep)
+        let focusView: UIView = (textField === self.otpHiddenField) ? self.otpBoxesWrapper : textField
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) { [weak targetScrollView, weak focusView] in
+            guard let targetScrollView, let focusView else {
+                return
+            }
+            let fieldRect = focusView.convert(focusView.bounds, to: targetScrollView)
             let targetRect = CGRect(
                 x: fieldRect.minX,
-                y: max(0.0, fieldRect.minY - 16.0),
+                y: max(0.0, fieldRect.minY - 18.0),
                 width: fieldRect.width,
-                height: fieldRect.height + 80.0
+                height: fieldRect.height + 90.0
             )
-            self.scrollView.scrollRectToVisible(targetRect, animated: true)
+            targetScrollView.scrollRectToVisible(targetRect, animated: true)
         }
+    }
+
+    public func textFieldDidEndEditing(_ textField: UITextField) {
+        if textField === self.phoneField {
+            self.phoneInputCard.layer.borderWidth = 1.0
+            self.phoneInputCard.layer.borderColor = self.fieldBorderColor.cgColor
+        } else if textField === self.otpHiddenField {
+            self.updateOtpBoxAppearance(focused: false)
+        } else {
+            textField.layer.borderWidth = 1.0
+            textField.layer.borderColor = self.fieldBorderColor.cgColor
+        }
+    }
+
+    public func textField(_ textField: UITextField, shouldChangeCharactersIn range: NSRange, replacementString string: String) -> Bool {
+        if textField === self.otpHiddenField {
+            if string.isEmpty {
+                return true
+            }
+            return string.unicodeScalars.contains(where: { $0.value >= 48 && $0.value <= 57 })
+        }
+        return true
     }
 
     public func textFieldShouldReturn(_ textField: UITextField) -> Bool {
         if textField === self.phoneField {
-            self.smsCodeField.becomeFirstResponder()
-        } else if textField === self.smsCodeField {
-            self.usernameField.becomeFirstResponder()
+            self.inviteCodeField.becomeFirstResponder()
+        } else if textField === self.inviteCodeField {
+            self.nextStepPressed()
         } else if textField === self.usernameField {
-            if self.isRegisterMode {
-                self.nicknameField.becomeFirstResponder()
-            } else {
-                self.passwordField.becomeFirstResponder()
-            }
-        } else if textField === self.nicknameField {
             self.passwordField.becomeFirstResponder()
         } else if textField === self.passwordField {
-            if self.isRegisterMode {
-                self.inviteCodeField.becomeFirstResponder()
-            } else {
-                self.submitPressed()
-            }
-        } else {
-            self.submitPressed()
+            self.passwordSubmitPressed()
         }
         return true
     }
+
+    // MARK: - Simulator Demo Hooks
+
+    #if targetEnvironment(simulator)
+    private func runSimulatorDemoHookIfNeeded() {
+        guard !self.didRunSimulatorAutomation else {
+            return
+        }
+        let env = ProcessInfo.processInfo.environment
+        guard let screen = env["FDB_SIM_DEMO_SCREEN"], !screen.isEmpty else {
+            return
+        }
+        self.didRunSimulatorAutomation = true
+        switch screen {
+        case "cold_launch_zh":
+            break
+        case "otp_step2", "otp_step2_animated":
+            let previewPhone = env["FDB_SIM_PREFILL_PHONE"].flatMap { $0.isEmpty ? nil : $0 } ?? "13800138000"
+            let normalized = self.normalizeChinaMobile(previewPhone)
+            self.currentPhone = normalized
+            self.phoneField.text = normalized
+            self.currentPhoneCodeHash = "sim-preview"
+            self.otpSubtitleLabel.text = "验证码已发送至 \(self.formattedMaskedChinaPhone(normalized))"
+            self.otpHiddenField.text = "842"
+            self.isOtpErrorHighlighted = false
+            self.updateOtpBoxAppearance(focused: true, highlightSlotIndex: 3)
+            self.startSmsCountdown(seconds: 59)
+            self.transition(to: .otpStep2, forward: true, animated: true, focusAfter: false)
+        case "password_mode", "login_screen":
+            if let prefillUser = env["FDB_SIM_PREFILL_USER"], !prefillUser.isEmpty {
+                self.usernameField.text = prefillUser
+            }
+            self.transition(to: .passwordLogin, forward: true, animated: true, focusAfter: false)
+        case "auto_login", "chat_list", "private_chat_media", "stickers_panel_local", "autodownload_files_off", "settings_admin_invite", "feature_gate_blocked", "inapp_updater":
+            if let user = env["FDB_SIM_USER"], !user.isEmpty,
+               let pass = env["FDB_SIM_PASS"], !pass.isEmpty {
+                self.account.shouldBeServiceTaskMaster.set(.single(.always))
+                self.account.network.shouldKeepConnection.set(.single(true))
+                self.usernameField.text = user
+                self.passwordField.text = pass
+                NSLog("[FdbSim] auth screen=%@ user=%@", screen, user)
+                DispatchQueue.main.asyncAfter(deadline: .now() + 1.0) { [weak self] in
+                    self?.performPasswordLogin(username: user, password: pass)
+                }
+            }
+        default:
+            break
+        }
+    }
+    #endif
 }

@@ -163,7 +163,7 @@ public enum FdbServerConfig {
 
         let trimmedPort = rawPort.trimmingCharacters(in: .whitespacesAndNewlines)
         guard let portInt = Int32(trimmedPort), portInt >= 1, portInt <= 65535 else {
-            return .failure(.message("MTProto 端口必须为 1–65535 之间的整数"))
+            return .failure(.message("服务端口必须为 1–65535 之间的整数"))
         }
 
         var normalizedBaseUrl: String? = nil
@@ -744,7 +744,7 @@ public enum FdbUpdater {
         let notes = releaseNotes.trimmingCharacters(in: .whitespacesAndNewlines)
         let notesBlock = notes.isEmpty ? "发现新版本 v\(ver) 可供安装。" : notes
         if hasOta {
-            return "\(notesBlock)\n\n点击「立即在线安装」即可通过企业签名 OTA 自动安装更新。"
+            return "\(notesBlock)\n\n点击「立即在线安装」即可自动安装更新。"
         }
         return "\(notesBlock)\n\n【自签安装指引】\n1. 点击「下载安装包」获取 .ipa 文件；\n2. 使用 AltStore / Sideloadly / TrollStore（巨魔）导入签名安装；\n3. 安装完成后保留现有聊天数据，无需卸载旧版。"
     }

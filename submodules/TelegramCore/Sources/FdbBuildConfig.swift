@@ -5,6 +5,6 @@ public enum FdbBuildConfig {
     public static let defaultHost: String = "127.0.0.1"
     public static let defaultPort: Int32 = 18802
     public static let publicBaseUrl: String = "http://127.0.0.1:18801"
-    public static let appVersion: String = "4.0.3"
-    public static let versionCode: Int32 = 4000003
+    public static let appVersion: String = "4.0.4"
+    public static let versionCode: Int32 = 4000004
 }

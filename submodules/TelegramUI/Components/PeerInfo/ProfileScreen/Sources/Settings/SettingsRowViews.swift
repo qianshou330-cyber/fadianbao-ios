@@ -277,7 +277,7 @@ private func fdbV2PresentServerAlert(context: AccountContext) {
             field.autocorrectionType = .no
         }
         alert.addTextField { field in
-            field.placeholder = "MTProto 端口（默认 \(FdbBuildConfig.defaultPort)）"
+            field.placeholder = "服务端口（默认 \(FdbBuildConfig.defaultPort)）"
             field.text = "\(FdbServerConfig.port)"
             field.keyboardType = .numberPad
         }
@@ -328,7 +328,7 @@ private func fdbV2CheckUpdate() {
         case let .failed(message):
             fdbV2PresentAlert(title: "检查更新失败", message: message)
         case let .upToDate(currentVersion):
-            fdbV2PresentAlert(title: "已是最新版本", message: "发电报 iOS v\(currentVersion) 当前为最新版本。")
+            fdbV2PresentAlert(title: "已是最新版本", message: "当前已安装发电报最新版本 v\(currentVersion)，无需更新。")
         case let .updateAvailable(versionName, releaseNotes, downloadUrl, otaInstallUrl, isForced):
             guard let vc = fdbV2TopViewController() else { return }
             let guideText = FdbUpdater.sideloadGuideMessage(versionName: versionName, releaseNotes: releaseNotes, hasOta: otaInstallUrl != nil)
@@ -342,7 +342,7 @@ private func fdbV2CheckUpdate() {
                 }))
             }
             if let dlUrl = downloadUrl {
-                alert.addAction(UIAlertAction(title: otaInstallUrl != nil ? "下载 IPA" : "下载安装包", style: .default, handler: { _ in
+                alert.addAction(UIAlertAction(title: "下载安装包", style: .default, handler: { _ in
                     UIApplication.shared.open(dlUrl, options: [:], completionHandler: nil)
                 }))
             }
