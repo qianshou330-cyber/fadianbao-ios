@@ -476,7 +476,7 @@ final class LocalizationListControllerNode: ViewControllerTracingNode {
                 translateButtonAvailable = true
             }
         default:
-            if FdbFeatureFlags.shared.snapshot(for: context.account.id).allowTranslate {
+            if FdbFeatureFlags.shared.snapshot(for: context.account.id).allowMessageTranslate {
                 translateButtonAvailable = true
             }
         }
