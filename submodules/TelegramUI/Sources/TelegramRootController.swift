@@ -344,31 +344,46 @@ public final class TelegramRootController: NavigationController, TelegramRootCon
             })
             return
         }
-        let _ = (self.context.engine.peers.resolvePeerByName(name: username, referrer: nil)
-        |> filter { result in
-            if case .result = result { return true }
-            return false
-        }
+        let lowered = username.lowercased()
+        // 1. Check local contacts first (0ms — never blocks on initial MTProto reconnect!)
+        let _ = (self.context.engine.contacts.searchContacts(query: username)
         |> take(1)
-        |> timeout(5.0, queue: Queue.mainQueue(), alternate: .single(.result(nil)))
-        |> deliverOnMainQueue).startStandalone(next: { [weak self] result in
+        |> deliverOnMainQueue).startStandalone(next: { [weak self] contactPeers, _ in
             guard let self else {
                 completion(nil)
                 return
             }
-            if case let .result(maybePeer) = result, let peer = maybePeer {
-                completion(peer)
-            } else {
-                let _ = (self.context.engine.messages.chatListPeers(group: .root, filterPredicate: nil, count: 30)
+            if let matchedContact = contactPeers.first(where: { ($0.addressName ?? "").lowercased() == lowered }) {
+                completion(matchedContact)
+                return
+            }
+            // 2. Check local chat list dialogs (0ms)
+            let _ = (self.context.engine.messages.chatListPeers(group: .root, filterPredicate: nil, count: 50)
+            |> take(1)
+            |> deliverOnMainQueue).startStandalone(next: { [weak self] peers, _ in
+                guard let self else {
+                    completion(nil)
+                    return
+                }
+                if let matchedDialog = peers.first(where: { ($0.addressName ?? "").lowercased() == lowered }) {
+                    completion(matchedDialog)
+                    return
+                }
+                // 3. Fall back to network resolvePeerByName (8s timeout), then firstOther / selfPeer
+                let _ = (self.context.engine.peers.resolvePeerByName(name: username, referrer: nil)
+                |> filter { result in
+                    if case .result = result { return true }
+                    return false
+                }
                 |> take(1)
-                |> deliverOnMainQueue).startStandalone(next: { [weak self] peers, _ in
+                |> timeout(8.0, queue: Queue.mainQueue(), alternate: .single(.result(nil)))
+                |> deliverOnMainQueue).startStandalone(next: { [weak self] result in
                     guard let self else {
                         completion(nil)
                         return
                     }
-                    let lowered = username.lowercased()
-                    if let matched = peers.first(where: { ($0.addressName ?? "").lowercased() == lowered }) {
-                        completion(matched)
+                    if case let .result(maybePeer) = result, let peer = maybePeer {
+                        completion(peer)
                     } else if let firstOther = peers.first(where: { $0.id != self.context.account.peerId }) {
                         completion(firstOther)
                     } else {
@@ -380,7 +395,7 @@ public final class TelegramRootController: NavigationController, TelegramRootCon
                         })
                     }
                 })
-            }
+            })
         })
     }
 
@@ -399,11 +414,11 @@ public final class TelegramRootController: NavigationController, TelegramRootCon
         )
     }
 
-    private func fdbSimPushFromSettings(_ makeController: @escaping () -> ViewController, delay: TimeInterval = 2.0) {
+    private func fdbSimPushFromSettings(_ makeController: @escaping () -> ViewController, delay: TimeInterval = 1.2) {
         DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [weak self] in
             guard let self else { return }
             self.openSettings(edit: false)
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.8) { [weak self] in
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) { [weak self] in
                 guard let self else { return }
                 let controller = makeController()
                 self.pushViewController(controller, animated: false)
@@ -417,6 +432,7 @@ public final class TelegramRootController: NavigationController, TelegramRootCon
             return
         }
         self.context.account.shouldBeServiceTaskMaster.set(.single(.always))
+        self.context.account.network.shouldKeepConnection.set(.single(true))
         NSLog("[FdbSim] root screen=%@ peerId=%lld", screen, self.context.account.peerId.toInt64())
         switch screen {
         case "chat_list":
@@ -427,16 +443,16 @@ public final class TelegramRootController: NavigationController, TelegramRootCon
             })
         case "global_search":
             let query = env["FDB_SIM_SEARCH_QUERY"].flatMap { $0.isEmpty ? nil : $0 } ?? "test"
-            DispatchQueue.main.asyncAfter(deadline: .now() + 2.5) { [weak self] in
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { [weak self] in
                 self?.openChatsController(activateSearch: true, filter: .chats, query: query)
             }
         case "contacts_tab":
-            DispatchQueue.main.asyncAfter(deadline: .now() + 2.0) { [weak self] in
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1.2) { [weak self] in
                 self?.openContacts()
             }
         case "private_chat_media", "stickers_panel_local", "custom_emoji_panel", "chat_in_search":
             let targetUsername = env["FDB_SIM_CHAT_PEER"].flatMap { $0.isEmpty ? nil : $0 } ?? "test02"
-            DispatchQueue.main.asyncAfter(deadline: .now() + 3.0) { [weak self] in
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { [weak self] in
                 guard let self else { return }
                 self.fdbSimResolvePeer(username: targetUsername) { [weak self] peer in
                     guard let self, let peer else { return }
@@ -444,7 +460,7 @@ public final class TelegramRootController: NavigationController, TelegramRootCon
                     self.fdbSimOpenChat(peer: peer, forceOpen: isSelf) { chatController in
                         if screen == "stickers_panel_local" || screen == "custom_emoji_panel" {
                             let beginWithEmoji = (screen == "custom_emoji_panel")
-                            DispatchQueue.main.asyncAfter(deadline: .now() + 2.0) { [weak chatController] in
+                            DispatchQueue.main.asyncAfter(deadline: .now() + 2.5) { [weak chatController] in
                                 if let chatImpl = chatController as? ChatControllerImpl {
                                     chatImpl.chatDisplayNode.openStickers(beginWithEmoji: beginWithEmoji)
                                 } else {
@@ -452,7 +468,7 @@ public final class TelegramRootController: NavigationController, TelegramRootCon
                                 }
                             }
                         } else if screen == "chat_in_search" {
-                            DispatchQueue.main.asyncAfter(deadline: .now() + 1.8) { [weak chatController] in
+                            DispatchQueue.main.asyncAfter(deadline: .now() + 2.0) { [weak chatController] in
                                 if let chatImpl = chatController as? ChatControllerImpl {
                                     chatImpl.activateSearch(domain: .everything, query: "test")
                                 }
@@ -463,7 +479,7 @@ public final class TelegramRootController: NavigationController, TelegramRootCon
             }
         case "group_chat":
             let fallbackUser = env["FDB_SIM_CHAT_PEER"].flatMap { $0.isEmpty ? nil : $0 } ?? "admin"
-            DispatchQueue.main.asyncAfter(deadline: .now() + 3.0) { [weak self] in
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { [weak self] in
                 guard let self else { return }
                 self.fdbSimResolvePeer(username: fallbackUser, preferGroup: true) { [weak self] peer in
                     guard let self, let peer else { return }
@@ -471,7 +487,7 @@ public final class TelegramRootController: NavigationController, TelegramRootCon
                 }
             }
         case "saved_messages":
-            DispatchQueue.main.asyncAfter(deadline: .now() + 2.5) { [weak self] in
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { [weak self] in
                 guard let self else { return }
                 let _ = (self.context.engine.data.get(
                     TelegramEngine.EngineData.Item.Peer.Peer(id: self.context.account.peerId)
@@ -492,16 +508,16 @@ public final class TelegramRootController: NavigationController, TelegramRootCon
         case "username_setup":
             self.fdbSimPushFromSettings({ [context = self.context] in
                 usernameSetupController(context: context, mode: .account)
-            }, delay: 3.0)
+            }, delay: 2.0)
         case "settings_member":
-            DispatchQueue.main.asyncAfter(deadline: .now() + 2.5) { [weak self] in
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { [weak self] in
                 self?.openSettings(edit: false)
             }
         case "settings_admin_invite":
-            DispatchQueue.main.asyncAfter(deadline: .now() + 2.5) { [weak self] in
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { [weak self] in
                 guard let self else { return }
                 self.openSettings(edit: false)
-                DispatchQueue.main.asyncAfter(deadline: .now() + 2.0) { [weak self] in
+                DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { [weak self] in
                     self?.fdbSimScrollSettingsDown()
                 }
             }
@@ -511,7 +527,15 @@ public final class TelegramRootController: NavigationController, TelegramRootCon
             })
         case "two_step_password":
             self.fdbSimPushFromSettings({ [context = self.context] in
-                twoStepVerificationUnlockSettingsController(context: context, mode: .access(intro: true, data: nil))
+                let dataSignal: Signal<TwoStepVerificationUnlockSettingsControllerData, NoError> =
+                    .single(.access(configuration: .notSet(pendingEmail: nil)))
+                    |> then(
+                        context.engine.auth.twoStepVerificationConfiguration()
+                        |> map { configuration -> TwoStepVerificationUnlockSettingsControllerData in
+                            return .access(configuration: TwoStepVerificationAccessConfiguration(configuration: configuration, password: nil))
+                        }
+                    )
+                return twoStepVerificationUnlockSettingsController(context: context, mode: .access(intro: true, data: dataSignal))
             })
         case "passcode_lock":
             self.fdbSimPushFromSettings({ [context = self.context] in
@@ -540,7 +564,9 @@ public final class TelegramRootController: NavigationController, TelegramRootCon
         case "peer_profile_test01", "edit_contact_test01":
             let targetUsername = env["FDB_SIM_TARGET_PEER"].flatMap { $0.isEmpty ? nil : $0 } ?? "test01"
             let shouldActivateEdit = (screen == "edit_contact_test01")
-            DispatchQueue.main.asyncAfter(deadline: .now() + 3.0) { [weak self] in
+            // Kick off a fresh server resolve in background so TL_user phone/remark is guaranteed up to date
+            let _ = self.context.engine.peers.resolvePeerByName(name: targetUsername, referrer: nil, ageLimit: 0).startStandalone()
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { [weak self] in
                 guard let self else { return }
                 self.fdbSimResolvePeer(username: targetUsername) { [weak self] peer in
                     guard let self, let peer else { return }
@@ -554,7 +580,7 @@ public final class TelegramRootController: NavigationController, TelegramRootCon
                                 guard let self else { return }
                                 self.pushViewController(controller, animated: false)
                                 if shouldActivateEdit {
-                                    DispatchQueue.main.asyncAfter(deadline: .now() + 2.0) { [weak controller] in
+                                    DispatchQueue.main.asyncAfter(deadline: .now() + 2.5) { [weak controller] in
                                         (controller as? PeerInfoScreen)?.activateEdit()
                                     }
                                 }
@@ -564,23 +590,23 @@ public final class TelegramRootController: NavigationController, TelegramRootCon
                 }
             }
         case "back_nav_verify":
-            DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { [weak self] in
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1.0) { [weak self] in
                 guard let self else { return }
                 self.openSettings(edit: false)
-                DispatchQueue.main.asyncAfter(deadline: .now() + 1.0) { [weak self] in
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.8) { [weak self] in
                     guard let self else { return }
                     let privacy = privacyAndSecurityController(context: self.context)
                     self.pushViewController(privacy, animated: true)
-                    DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { [weak self] in
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 1.2) { [weak self] in
                         self?.popToRoot(animated: true)
-                        DispatchQueue.main.asyncAfter(deadline: .now() + 0.8) { [weak self] in
+                        DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) { [weak self] in
                             self?.openChats()
                         }
                     }
                 }
             }
         case "feature_gate_blocked":
-            DispatchQueue.main.asyncAfter(deadline: .now() + 3.0) { [weak self] in
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { [weak self] in
                 guard let self else { return }
                 let alert = UIAlertController(
                     title: "功能暂未开放",
@@ -591,7 +617,7 @@ public final class TelegramRootController: NavigationController, TelegramRootCon
                 self.fdbSimPresentAlert(alert)
             }
         case "forwards_restricted_alert":
-            DispatchQueue.main.asyncAfter(deadline: .now() + 3.0) { [weak self] in
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { [weak self] in
                 guard let self else { return }
                 let alert = UIAlertController(
                     title: "禁止转发",
@@ -602,7 +628,7 @@ public final class TelegramRootController: NavigationController, TelegramRootCon
                 self.fdbSimPresentAlert(alert)
             }
         case "muted_send_alert":
-            DispatchQueue.main.asyncAfter(deadline: .now() + 3.0) { [weak self] in
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { [weak self] in
                 guard let self else { return }
                 let alert = UIAlertController(
                     title: "发送受限",
@@ -613,10 +639,10 @@ public final class TelegramRootController: NavigationController, TelegramRootCon
                 self.fdbSimPresentAlert(alert)
             }
         case "inapp_updater":
-            DispatchQueue.main.asyncAfter(deadline: .now() + 2.0) { [weak self] in
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { [weak self] in
                 guard let self else { return }
                 self.openSettings(edit: false)
-                DispatchQueue.main.asyncAfter(deadline: .now() + 1.0) { [weak self] in
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) { [weak self] in
                     guard let self else { return }
                     FdbUpdater.checkForUpdate { [weak self] result in
                         guard let self else { return }
