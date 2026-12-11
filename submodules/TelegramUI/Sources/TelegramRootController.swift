@@ -443,7 +443,7 @@ public final class TelegramRootController: NavigationController, TelegramRootCon
         })
     }
 
-    private func fdbSimResolvePeerLocal(username: String, completion: @escaping (EnginePeer?) -> Void) {
+    private func fdbSimResolvePeerLocal(username: String, allowFallbackToOther: Bool = true, completion: @escaping (EnginePeer?) -> Void) {
         let lowered = username.lowercased()
         let _ = (self.context.engine.contacts.searchContacts(query: username)
         |> take(1)
@@ -465,15 +465,17 @@ public final class TelegramRootController: NavigationController, TelegramRootCon
                 }
                 if let matchedDialog = peers.first(where: { ($0.addressName ?? "").lowercased() == lowered }) {
                     completion(matchedDialog)
-                } else if let firstOther = peers.first(where: { $0.id != self.context.account.peerId }) {
+                } else if allowFallbackToOther, let firstOther = peers.first(where: { $0.id != self.context.account.peerId }) {
                     completion(firstOther)
-                } else {
+                } else if allowFallbackToOther {
                     let _ = (self.context.engine.data.get(
                         TelegramEngine.EngineData.Item.Peer.Peer(id: self.context.account.peerId)
                     )
                     |> deliverOnMainQueue).startStandalone(next: { selfPeer in
                         completion(selfPeer)
                     })
+                } else {
+                    completion(nil)
                 }
             })
         })
@@ -489,7 +491,27 @@ public final class TelegramRootController: NavigationController, TelegramRootCon
         Logger.shared.log("FdbSim", "root screen=\(screen) peerId=\(self.context.account.peerId.toInt64())")
         switch screen {
         case "chat_list":
-            break
+            if let warmupTarget = env["FDB_SIM_TARGET_PEER"], !warmupTarget.isEmpty {
+                DispatchQueue.main.asyncAfter(deadline: .now() + 3.0) { [weak self] in
+                    guard let self else { return }
+                    self.fdbSimWaitConnected(maxWait: 8.0) { [weak self] connStatus in
+                        guard let self else { return }
+                        let _ = (self.context.engine.peers.resolvePeerByName(name: warmupTarget, referrer: nil, ageLimit: 0)
+                        |> filter { if case .result = $0 { return true }; return false }
+                        |> take(1)
+                        |> timeout(12.0, queue: Queue.mainQueue(), alternate: .single(.result(nil)))
+                        |> deliverOnMainQueue).startStandalone(next: { [weak self] result in
+                            guard let self else { return }
+                            if case let .result(maybePeer) = result, let peer = maybePeer {
+                                Logger.shared.log("FdbSim", "warmup resolved target=\(warmupTarget) peerId=\(peer.id.toInt64()) conn=\(connStatus)")
+                                let _ = self.context.engine.peers.fetchAndUpdateCachedPeerData(peerId: peer.id).startStandalone()
+                            } else {
+                                Logger.shared.log("FdbSim", "warmup resolve nil target=\(warmupTarget) conn=\(connStatus)")
+                            }
+                        })
+                    }
+                }
+            }
         case "chat_folders":
             self.fdbSimPushFromSettings({ [context = self.context] in
                 chatListFilterPresetListController(context: context, mode: .default)
@@ -635,7 +657,7 @@ public final class TelegramRootController: NavigationController, TelegramRootCon
                         let peerId = resolvedPeer.id
                         let _ = (self.context.engine.peers.fetchAndUpdateCachedPeerData(peerId: peerId)
                         |> take(1)
-                        |> timeout(6.0, queue: Queue.mainQueue(), alternate: .single(false))
+                        |> timeout(8.0, queue: Queue.mainQueue(), alternate: .single(false))
                         |> mapToSignal { [weak self] fetched -> Signal<(EnginePeer?, Bool, EngineCachedPeerData?, Bool), NoError> in
                             guard let self else { return .single((nil, false, nil, fetched)) }
                             return self.context.engine.data.get(
@@ -674,18 +696,34 @@ public final class TelegramRootController: NavigationController, TelegramRootCon
                         return false
                     }
                     |> take(1)
-                    |> timeout(6.0, queue: Queue.mainQueue(), alternate: .single(.result(nil)))
+                    |> timeout(14.0, queue: Queue.mainQueue(), alternate: .single(.result(nil)))
                     |> deliverOnMainQueue).startStandalone(next: { [weak self] result in
                         guard let self else { return }
                         if case let .result(maybePeer) = result, let peer = maybePeer {
                             openProfileWithPeer(peer)
                         } else {
-                            Logger.shared.log("FdbSim", "resolvePeerByName nil/timeout screen=\(screen) conn=\(connStatus) target=\(targetUsername), falling back to local")
-                            self.fdbSimResolvePeerLocal(username: targetUsername) { peer in
-                                if let peer {
-                                    openProfileWithPeer(peer)
-                                }
+                            Logger.shared.log("FdbSim", "resolvePeerByName(age=0) nil/timeout screen=\(screen) conn=\(connStatus) target=\(targetUsername), checking Postbox cache")
+                            let _ = (self.context.engine.peers.resolvePeerByName(name: targetUsername, referrer: nil)
+                            |> filter { result in
+                                if case .result = result { return true }
+                                return false
                             }
+                            |> take(1)
+                            |> timeout(4.0, queue: Queue.mainQueue(), alternate: .single(.result(nil)))
+                            |> deliverOnMainQueue).startStandalone(next: { [weak self] cachedResult in
+                                guard let self else { return }
+                                if case let .result(maybeCached) = cachedResult, let peer = maybeCached {
+                                    openProfileWithPeer(peer)
+                                } else {
+                                    self.fdbSimResolvePeerLocal(username: targetUsername, allowFallbackToOther: false) { peer in
+                                        if let peer {
+                                            openProfileWithPeer(peer)
+                                        } else {
+                                            Logger.shared.log("FdbSim", "FAILED to resolve exact target=\(targetUsername) screen=\(screen)")
+                                        }
+                                    }
+                                }
+                            })
                         }
                     })
                 }

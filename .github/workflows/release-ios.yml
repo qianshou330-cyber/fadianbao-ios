@@ -647,7 +647,7 @@ jobs:
               MEMBER_VIEWER_USER="test01"
             fi
             reinstall_clean
-            capture_screen "" "chat_list" 22 "$MEMBER_VIEWER_USER" "$FDB_CI_TEST_PASS" "" ""
+            capture_screen "" "chat_list" 22 "$MEMBER_VIEWER_USER" "$FDB_CI_TEST_PASS" "" "$TARGET_PRIVACY_USER"
             capture_screen "33_g6_member_view_test01_phone_hidden.png" "peer_profile_test01" 28 "" "" "" "$TARGET_PRIVACY_USER"
           else
             echo "WARN: FDB_CI_TEST_USER/FDB_CI_TEST_PASS not set; skipping logged-in member screenshots."
@@ -659,25 +659,21 @@ jobs:
           if [ -n "$FDB_CI_ADMIN_USER" ] && [ -n "$FDB_CI_ADMIN_PASS" ]; then
             TARGET_PRIVACY_USER="${FDB_CI_TEST_USER:-test01}"
             reinstall_clean
-            capture_screen "" "chat_list" 24 "$FDB_CI_ADMIN_USER" "$FDB_CI_ADMIN_PASS" "" ""
-            capture_screen "34_g6_admin_view_test01_phone_visible.png" "peer_profile_test01" 30 "" "" "" "$TARGET_PRIVACY_USER"
-            capture_screen "35_g8_admin_edit_contact_remark_note.png" "edit_contact_test01" 30 "" "" "" "$TARGET_PRIVACY_USER"
+            capture_screen "" "chat_list" 24 "$FDB_CI_ADMIN_USER" "$FDB_CI_ADMIN_PASS" "" "$TARGET_PRIVACY_USER"
+            capture_screen "34_g6_admin_view_test01_phone_visible.png" "peer_profile_test01" 32 "" "" "" "$TARGET_PRIVACY_USER"
+            capture_screen "35_g8_admin_edit_contact_remark_note.png" "edit_contact_test01" 32 "" "" "" "$TARGET_PRIVACY_USER"
             capture_screen "36_g7_username_unlocked_admin.png" "username_setup" 10 "" "" "" ""
             capture_screen "37_g9_settings_admin_invite.png" "settings_admin_invite" 10 "" "" "" ""
           else
             echo "WARN: FDB_CI_ADMIN_USER/FDB_CI_ADMIN_PASS not set; skipping admin screenshots."
           fi
 
-          echo "=== Telegram On-Disk Diagnostic Log Tail (FdbSim / State / MTProto) ==="
+          echo "=== Telegram On-Disk Diagnostic Log Tail (FdbSim) ==="
           APP_GROUPS=$(xcrun simctl get_app_container "$SIM_UDID" "$BUNDLE_ID" groups 2>/dev/null || true)
           if [ -n "$APP_GROUPS" ]; then
             echo "$APP_GROUPS" | awk '{print $2}' | while read -r grpdir; do
               if [ -d "$grpdir/telegram-data/logs" ]; then
-                LATEST_LOG=$(find "$grpdir/telegram-data/logs" -type f -name "*.txt" -print0 2>/dev/null | xargs -0 ls -1t 2>/dev/null | head -n 1)
-                if [ -n "$LATEST_LOG" ]; then
-                  echo "--- $LATEST_LOG ---"
-                  grep -E "FdbSim|State|MTProto|getDifference|getFullUser|getPrivacy|getLanguages|error|fail" "$LATEST_LOG" | tail -n 100 || true
-                fi
+                find "$grpdir/telegram-data/logs" -type f -name "*.txt" -exec grep -h "FdbSim" {} + 2>/dev/null | tail -n 100 || true
               fi
             done
           fi
