@@ -594,7 +594,9 @@ jobs:
           # Phase 1 (G1): Pre-login minimalist +86 2-step SMS & password & errors
           # =====================================================================
           reinstall_clean
-          capture_screen "01_g1_cold_launch_zh.png" "cold_launch_zh" 9 "" "" "" ""
+          # Warm dyld / debug binary caches on first cold launch after install
+          capture_screen "" "cold_launch_zh" 10 "" "" "" ""
+          capture_screen "01_g1_cold_launch_zh.png" "cold_launch_zh" 10 "" "" "" ""
           capture_screen "02_g1_otp_step2_animated.png" "otp_step2" 7 "" "" "" ""
           capture_screen "03_g1_password_mode.png" "password_mode" 7 "" "" "${FDB_CI_TEST_USER:-test01}" ""
           capture_screen "04_g1_login_error_invalid.png" "login_error_invalid" 7 "" "" "${FDB_CI_TEST_USER:-test01}" ""
@@ -609,20 +611,20 @@ jobs:
             capture_screen "06_g2_chat_list.png" "chat_list" 22 "$FDB_CI_TEST_USER" "$FDB_CI_TEST_PASS" "" ""
             capture_screen "06_g2_chat_list.png" "chat_list" 12 "" "" "" ""
             capture_screen "07_g2_chat_folders.png" "chat_folders" 9 "" "" "" ""
-            capture_screen "08_g2_global_search.png" "global_search" 9 "" "" "" ""
+            capture_screen "08_g2_global_search.png" "global_search" 12 "" "" "" ""
             capture_screen "09_g2_contacts_tab.png" "contacts_tab" 9 "" "" "" ""
-            capture_screen "" "private_chat_media" 12 "" "" "" ""
-            capture_screen "10_g3_private_chat_1v1.png" "private_chat_media" 14 "" "" "" ""
             capture_screen "11_g3_group_chat.png" "group_chat" 14 "" "" "" ""
             capture_screen "12_g3_saved_messages.png" "saved_messages" 11 "" "" "" ""
-            capture_screen "13_g4_stickers_local_282.png" "stickers_panel_local" 15 "" "" "" ""
+            capture_screen "13_g4_stickers_local_282.png" "stickers_panel_local" 16 "" "" "" ""
             capture_screen "14_g4_custom_emoji_panel.png" "custom_emoji_panel" 15 "" "" "" ""
+            # Capture 1v1 chat after 测试二号 history is synced & cached in Postbox
+            capture_screen "10_g3_private_chat_1v1.png" "private_chat_media" 14 "" "" "" ""
             capture_screen "15_g4_stickers_installed_list.png" "stickers_installed" 10 "" "" "" ""
             capture_screen "16_g5_language_translate.png" "language_translate" 12 "" "" "" ""
             capture_screen "17_g5_chat_in_search.png" "chat_in_search" 13 "" "" "" ""
             capture_screen "18_g7_username_locked_member.png" "username_setup" 10 "" "" "" ""
             capture_screen "19_g9_settings_member.png" "settings_member" 9 "" "" "" ""
-            capture_screen "20_g9_privacy_security.png" "privacy_security" 18 "" "" "" ""
+            capture_screen "20_g9_privacy_security.png" "privacy_security" 28 "" "" "" ""
             capture_screen "21_g9_two_step_password.png" "two_step_password" 10 "" "" "" ""
             capture_screen "22_g9_passcode_lock.png" "passcode_lock" 9 "" "" "" ""
             capture_screen "23_g9_data_storage.png" "data_storage" 9 "" "" "" ""
@@ -646,7 +648,7 @@ jobs:
             fi
             reinstall_clean
             capture_screen "" "chat_list" 22 "$MEMBER_VIEWER_USER" "$FDB_CI_TEST_PASS" "" ""
-            capture_screen "33_g6_member_view_test01_phone_hidden.png" "peer_profile_test01" 18 "" "" "" "$TARGET_PRIVACY_USER"
+            capture_screen "33_g6_member_view_test01_phone_hidden.png" "peer_profile_test01" 28 "" "" "" "$TARGET_PRIVACY_USER"
           else
             echo "WARN: FDB_CI_TEST_USER/FDB_CI_TEST_PASS not set; skipping logged-in member screenshots."
           fi
@@ -658,8 +660,8 @@ jobs:
             TARGET_PRIVACY_USER="${FDB_CI_TEST_USER:-test01}"
             reinstall_clean
             capture_screen "" "chat_list" 24 "$FDB_CI_ADMIN_USER" "$FDB_CI_ADMIN_PASS" "" ""
-            capture_screen "34_g6_admin_view_test01_phone_visible.png" "peer_profile_test01" 20 "" "" "" "$TARGET_PRIVACY_USER"
-            capture_screen "35_g8_admin_edit_contact_remark_note.png" "edit_contact_test01" 20 "" "" "" "$TARGET_PRIVACY_USER"
+            capture_screen "34_g6_admin_view_test01_phone_visible.png" "peer_profile_test01" 30 "" "" "" "$TARGET_PRIVACY_USER"
+            capture_screen "35_g8_admin_edit_contact_remark_note.png" "edit_contact_test01" 30 "" "" "" "$TARGET_PRIVACY_USER"
             capture_screen "36_g7_username_unlocked_admin.png" "username_setup" 10 "" "" "" ""
             capture_screen "37_g9_settings_admin_invite.png" "settings_admin_invite" 10 "" "" "" ""
           else
@@ -671,10 +673,10 @@ jobs:
           if [ -n "$APP_GROUPS" ]; then
             echo "$APP_GROUPS" | awk '{print $2}' | while read -r grpdir; do
               if [ -d "$grpdir/telegram-data/logs" ]; then
-                LATEST_LOG=$(ls -1t "$grpdir/telegram-data/logs"/*.txt 2>/dev/null | head -n 1)
+                LATEST_LOG=$(find "$grpdir/telegram-data/logs" -type f -name "*.txt" -print0 2>/dev/null | xargs -0 ls -1t 2>/dev/null | head -n 1)
                 if [ -n "$LATEST_LOG" ]; then
                   echo "--- $LATEST_LOG ---"
-                  grep -E "FdbSim|State|MTProto|getDifference|getFullUser|getPrivacy|getLanguages|error|fail" "$LATEST_LOG" | tail -n 80 || true
+                  grep -E "FdbSim|State|MTProto|getDifference|getFullUser|getPrivacy|getLanguages|error|fail" "$LATEST_LOG" | tail -n 100 || true
                 fi
               fi
             done
