@@ -53,6 +53,7 @@ func _internal_resolvePeerByName(postbox: Postbox, network: Network, accountPeer
                             peerId = peer.id
                             
                             updatePeers(transaction: transaction, accountPeerId: accountPeerId, peers: parsedPeers)
+                            updateContacts(transaction: transaction, apiUsers: users)
                         }
                     }
                     
@@ -103,6 +104,7 @@ func _internal_resolvePeerByPhone(account: Account, phone: String, ageLimit: Int
                                 peerId = peer.id
                                 
                                 updatePeers(transaction: transaction, accountPeerId: accountPeerId, peers: parsedPeers)
+                                updateContacts(transaction: transaction, apiUsers: users)
                             }
                     }
                     

@@ -2,6 +2,18 @@ import Foundation
 import Postbox
 internal import TelegramApi
 import SwiftSignalKit
+import MtProtoKit
+
+private func resilientPrivacyRequest<T>(_ signal: Signal<T, MTRpcError>, fallback: T) -> Signal<T, NoError> {
+    return signal
+    |> retry(retryOnError: { error in
+        return error.errorCode >= 500 || error.errorCode == 420 || error.errorCode == 401
+    }, delayIncrement: 0.3, maxDelay: 2.0, maxRetries: 4, onQueue: Queue.concurrentDefaultQueue())
+    |> `catch` { _ -> Signal<T, NoError> in
+        return .single(fallback)
+    }
+    |> timeout(10.0, queue: Queue.concurrentDefaultQueue(), alternate: .single(fallback))
+}
 
 func _internal_updateGlobalPrivacySettings(account: Account) -> Signal<Never, NoError> {
     return account.network.request(Api.functions.account.getGlobalPrivacySettings())
@@ -55,29 +67,27 @@ func _internal_updateGlobalPrivacySettings(account: Account) -> Signal<Never, No
 }
 
 func _internal_requestAccountPrivacySettings(account: Account) -> Signal<AccountPrivacySettings, NoError> {
-    let lastSeenPrivacy = account.network.request(Api.functions.account.getPrivacy(key: .inputPrivacyKeyStatusTimestamp))
-    let groupPrivacy = account.network.request(Api.functions.account.getPrivacy(key: .inputPrivacyKeyChatInvite))
-    let voiceCallPrivacy = account.network.request(Api.functions.account.getPrivacy(key: .inputPrivacyKeyPhoneCall))
-    let voiceCallP2P = account.network.request(Api.functions.account.getPrivacy(key: .inputPrivacyKeyPhoneP2P))
-    let profilePhotoPrivacy = account.network.request(Api.functions.account.getPrivacy(key: .inputPrivacyKeyProfilePhoto))
-    let forwardPrivacy = account.network.request(Api.functions.account.getPrivacy(key: .inputPrivacyKeyForwards))
-    let phoneNumberPrivacy = account.network.request(Api.functions.account.getPrivacy(key: .inputPrivacyKeyPhoneNumber))
-    let phoneDiscoveryPrivacy = account.network.request(Api.functions.account.getPrivacy(key: .inputPrivacyKeyAddedByPhone))
-    let voiceMessagesPrivacy = account.network.request(Api.functions.account.getPrivacy(key: .inputPrivacyKeyVoiceMessages))
-    let bioPrivacy = account.network.request(Api.functions.account.getPrivacy(key: .inputPrivacyKeyAbout))
-    let birthdayPrivacy = account.network.request(Api.functions.account.getPrivacy(key: .inputPrivacyKeyBirthday))
-    let giftsAutoSavePrivacy = account.network.request(Api.functions.account.getPrivacy(key: .inputPrivacyKeyStarGiftsAutoSave))
-    let noPaidMessagesPrivacy = account.network.request(Api.functions.account.getPrivacy(key: .inputPrivacyKeyNoPaidMessages))
-    let savedMusicPrivacy = account.network.request(Api.functions.account.getPrivacy(key: .inputPrivacyKeySavedMusic))
+    let defaultAllowAllRules: Api.account.PrivacyRules = .privacyRules(.init(rules: [.privacyValueAllowAll], chats: [], users: []))
+    let lastSeenPrivacy = resilientPrivacyRequest(account.network.request(Api.functions.account.getPrivacy(key: .inputPrivacyKeyStatusTimestamp)), fallback: defaultAllowAllRules)
+    let groupPrivacy = resilientPrivacyRequest(account.network.request(Api.functions.account.getPrivacy(key: .inputPrivacyKeyChatInvite)), fallback: defaultAllowAllRules)
+    let voiceCallPrivacy = resilientPrivacyRequest(account.network.request(Api.functions.account.getPrivacy(key: .inputPrivacyKeyPhoneCall)), fallback: defaultAllowAllRules)
+    let voiceCallP2P = resilientPrivacyRequest(account.network.request(Api.functions.account.getPrivacy(key: .inputPrivacyKeyPhoneP2P)), fallback: defaultAllowAllRules)
+    let profilePhotoPrivacy = resilientPrivacyRequest(account.network.request(Api.functions.account.getPrivacy(key: .inputPrivacyKeyProfilePhoto)), fallback: defaultAllowAllRules)
+    let forwardPrivacy = resilientPrivacyRequest(account.network.request(Api.functions.account.getPrivacy(key: .inputPrivacyKeyForwards)), fallback: defaultAllowAllRules)
+    let phoneNumberPrivacy = resilientPrivacyRequest(account.network.request(Api.functions.account.getPrivacy(key: .inputPrivacyKeyPhoneNumber)), fallback: defaultAllowAllRules)
+    let phoneDiscoveryPrivacy = resilientPrivacyRequest(account.network.request(Api.functions.account.getPrivacy(key: .inputPrivacyKeyAddedByPhone)), fallback: defaultAllowAllRules)
+    let voiceMessagesPrivacy = resilientPrivacyRequest(account.network.request(Api.functions.account.getPrivacy(key: .inputPrivacyKeyVoiceMessages)), fallback: defaultAllowAllRules)
+    let bioPrivacy = resilientPrivacyRequest(account.network.request(Api.functions.account.getPrivacy(key: .inputPrivacyKeyAbout)), fallback: defaultAllowAllRules)
+    let birthdayPrivacy = resilientPrivacyRequest(account.network.request(Api.functions.account.getPrivacy(key: .inputPrivacyKeyBirthday)), fallback: defaultAllowAllRules)
+    let giftsAutoSavePrivacy = resilientPrivacyRequest(account.network.request(Api.functions.account.getPrivacy(key: .inputPrivacyKeyStarGiftsAutoSave)), fallback: defaultAllowAllRules)
+    let noPaidMessagesPrivacy = resilientPrivacyRequest(account.network.request(Api.functions.account.getPrivacy(key: .inputPrivacyKeyNoPaidMessages)), fallback: defaultAllowAllRules)
+    let savedMusicPrivacy = resilientPrivacyRequest(account.network.request(Api.functions.account.getPrivacy(key: .inputPrivacyKeySavedMusic)), fallback: defaultAllowAllRules)
     
-    let autoremoveTimeout = account.network.request(Api.functions.account.getAccountTTL())
-    let globalPrivacySettings = account.network.request(Api.functions.account.getGlobalPrivacySettings())
-    let messageAutoremoveTimeout = account.network.request(Api.functions.messages.getDefaultHistoryTTL())
+    let autoremoveTimeout = resilientPrivacyRequest(account.network.request(Api.functions.account.getAccountTTL()), fallback: .accountDaysTTL(.init(days: 365)))
+    let globalPrivacySettings = resilientPrivacyRequest(account.network.request(Api.functions.account.getGlobalPrivacySettings()), fallback: .globalPrivacySettings(.init(flags: 0, noncontactPeersPaidStars: nil, disallowedGifts: nil)))
+    let messageAutoremoveTimeout = resilientPrivacyRequest(account.network.request(Api.functions.messages.getDefaultHistoryTTL()), fallback: .defaultHistoryTTL(.init(period: 0)))
     
     return combineLatest(lastSeenPrivacy, groupPrivacy, voiceCallPrivacy, voiceCallP2P, profilePhotoPrivacy, forwardPrivacy, phoneNumberPrivacy, phoneDiscoveryPrivacy, voiceMessagesPrivacy, bioPrivacy, birthdayPrivacy, giftsAutoSavePrivacy, noPaidMessagesPrivacy, savedMusicPrivacy, autoremoveTimeout, globalPrivacySettings, messageAutoremoveTimeout)
-    |> `catch` { _ in
-        return .complete()
-    }
     |> mapToSignal { lastSeenPrivacy, groupPrivacy, voiceCallPrivacy, voiceCallP2P, profilePhotoPrivacy, forwardPrivacy, phoneNumberPrivacy, phoneDiscoveryPrivacy, voiceMessagesPrivacy, bioPrivacy, birthdayPrivacy, giftsAutoSavePrivacy, noPaidMessagesPrivacy, savedMusicPrivacy, autoremoveTimeout, globalPrivacySettings, messageAutoremoveTimeout -> Signal<AccountPrivacySettings, NoError> in
         let accountTimeoutSeconds: Int32
         switch autoremoveTimeout {

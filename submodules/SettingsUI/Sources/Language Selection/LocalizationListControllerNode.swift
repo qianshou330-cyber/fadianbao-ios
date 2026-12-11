@@ -476,7 +476,9 @@ final class LocalizationListControllerNode: ViewControllerTracingNode {
                 translateButtonAvailable = true
             }
         default:
-            break
+            if FdbFeatureFlags.shared.snapshot(for: context.account.id).allowTranslate {
+                translateButtonAvailable = true
+            }
         }
         
         switch translationConfiguration.auto {
@@ -489,6 +491,31 @@ final class LocalizationListControllerNode: ViewControllerTracingNode {
         default:
             break
         }
+        
+        let fdbBuiltinOfficialLocalizations: [LocalizationInfo] = [
+            LocalizationInfo(
+                languageCode: "zh-hans",
+                baseLanguageCode: nil,
+                customPluralizationCode: "zh",
+                title: "Chinese (Simplified)",
+                localizedTitle: "简体中文 (发电报)",
+                isOfficial: true,
+                totalStringCount: 4000,
+                translatedStringCount: 4000,
+                platformUrl: "https://fadianbao.local/lang/zh-hans"
+            ),
+            LocalizationInfo(
+                languageCode: "en",
+                baseLanguageCode: nil,
+                customPluralizationCode: "en",
+                title: "English",
+                localizedTitle: "English",
+                isOfficial: true,
+                totalStringCount: 4000,
+                translatedStringCount: 4000,
+                platformUrl: "https://fadianbao.local/lang/en"
+            )
+        ]
         
         let previousState = Atomic<LocalizationListState?>(value: nil)
         let previousEntriesHolder = Atomic<([LanguageListEntry], PresentationTheme, PresentationStrings)?>(value: nil)
@@ -512,6 +539,17 @@ final class LocalizationListControllerNode: ViewControllerTracingNode {
             var activeLanguageCode: String?
             if let localizationSettings = sharedData.entries[SharedDataKeys.localizationSettings]?.get(LocalizationSettings.self) {
                 activeLanguageCode = localizationSettings.primaryComponent.languageCode
+            }
+            let normalizedActiveCode = (activeLanguageCode ?? "zh-hans").lowercased()
+            let isCodeSelected: (String) -> Bool = { code in
+                let lower = code.lowercased()
+                if lower == normalizedActiveCode {
+                    return true
+                }
+                if lower == "zh-hans" && (normalizedActiveCode == "zh" || normalizedActiveCode.hasPrefix("zh-hans") || normalizedActiveCode == "zh-cn") {
+                    return true
+                }
+                return false
             }
             var existingIds = Set<String>()
             
@@ -552,8 +590,14 @@ final class LocalizationListControllerNode: ViewControllerTracingNode {
                 }
             }
             
-            if !localizationListState.availableOfficialLocalizations.isEmpty {
-                strongSelf.currentListState = localizationListState
+            let effectiveOfficialLocalizations = localizationListState.availableOfficialLocalizations.isEmpty
+                ? fdbBuiltinOfficialLocalizations
+                : localizationListState.availableOfficialLocalizations
+            if !effectiveOfficialLocalizations.isEmpty {
+                strongSelf.currentListState = LocalizationListState(
+                    availableOfficialLocalizations: effectiveOfficialLocalizations,
+                    availableSavedLocalizations: localizationListState.availableSavedLocalizations
+                )
                 
                 if translateButtonAvailable || chatTranslationAvailable {
                     entries.append(.translateTitle(text: presentationData.strings.Localization_TranslateMessages.uppercased()))
@@ -595,7 +639,7 @@ final class LocalizationListControllerNode: ViewControllerTracingNode {
                     }
                 }
                 
-                let availableSavedLocalizations = localizationListState.availableSavedLocalizations.filter({ info in !localizationListState.availableOfficialLocalizations.contains(where: { $0.languageCode == info.languageCode }) })
+                let availableSavedLocalizations = localizationListState.availableSavedLocalizations.filter({ info in !effectiveOfficialLocalizations.contains(where: { $0.languageCode == info.languageCode }) })
                 if availableSavedLocalizations.isEmpty {
                     updateCanStartEditing(nil)
                 } else {
@@ -608,17 +652,17 @@ final class LocalizationListControllerNode: ViewControllerTracingNode {
                             continue
                         }
                         existingIds.insert(info.languageCode)
-                        entries.append(.localization(index: entries.count, info: info, type: .unofficial, selected: info.languageCode == activeLanguageCode, activity: applyingCode == info.languageCode, revealed: revealedCode == info.languageCode, editing: isEditing))
+                        entries.append(.localization(index: entries.count, info: info, type: .unofficial, selected: isCodeSelected(info.languageCode), activity: applyingCode == info.languageCode, revealed: revealedCode == info.languageCode, editing: isEditing))
                     }
                 } else {
                     entries.append(.localizationTitle(text: presentationData.strings.Localization_InterfaceLanguage.uppercased(), section: LanguageListSection.official.rawValue))
                 }
-                for info in localizationListState.availableOfficialLocalizations {
+                for info in effectiveOfficialLocalizations {
                     if existingIds.contains(info.languageCode) {
                         continue
                     }
                     existingIds.insert(info.languageCode)
-                    entries.append(.localization(index: entries.count, info: info, type: .official, selected: info.languageCode == activeLanguageCode, activity: applyingCode == info.languageCode, revealed: revealedCode == info.languageCode, editing: false))
+                    entries.append(.localization(index: entries.count, info: info, type: .official, selected: isCodeSelected(info.languageCode), activity: applyingCode == info.languageCode, revealed: revealedCode == info.languageCode, editing: false))
                 }
             } else {
                 for _ in 0 ..< 15 {

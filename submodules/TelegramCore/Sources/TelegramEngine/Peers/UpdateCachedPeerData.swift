@@ -290,6 +290,7 @@ func _internal_fetchAndUpdateCachedPeerData(accountPeerId: PeerId, peerId rawPee
                             case let .userFull(userFullData):
                                 let userFullNotifySettings = userFullData.notifySettings
                                 updatePeers(transaction: transaction, accountPeerId: accountPeerId, peers: parsedPeers)
+                                updateContacts(transaction: transaction, apiUsers: users)
                                 transaction.updateCurrentPeerNotificationSettings([peerId: TelegramPeerNotificationSettings(apiSettings: userFullNotifySettings)])
                             }
                             transaction.updatePeerCachedData(peerIds: [peerId], update: { peerId, current in
