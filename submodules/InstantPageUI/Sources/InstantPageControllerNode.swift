@@ -1422,7 +1422,20 @@ final class InstantPageControllerNode: ASDisplayNode, ASScrollViewDelegate {
         return (updatedAttributes, didUpdate)
     }
     
+    /// FDB (Nekogram 96fb1aef / 9dd68bc5 parity): protected source message/peer (noforwards), global
+    /// copy-protection or admin-disabled media download all forbid copying, saving and sharing.
+    private var isContentProtected: Bool {
+        if self.sourceLocation.captureProtected {
+            return true
+        }
+        let flags = FdbFeatureFlags.shared.snapshot(for: self.context.account.id)
+        return flags.globalProtectContent || !flags.allowMediaDownload
+    }
+    
     private func longPressMedia(_ media: InstantPageMedia) {
+        if self.isContentProtected {
+            return
+        }
         let controller = makeContextMenuController(actions: [ContextMenuAction(content: .text(title: self.strings.Conversation_ContextMenuCopy, accessibilityLabel: self.strings.Conversation_ContextMenuCopy), action: { [weak self] in
             if let strongSelf = self, case let .image(image) = media.media {
                 let media = TelegramMediaImage(imageId: EngineMedia.Id(namespace: 0, id: 0), representations: image.representations, immediateThumbnailData: image.immediateThumbnailData, reference: nil, partialReference: nil, flags: [])
@@ -1854,6 +1867,7 @@ final class InstantPageControllerNode: ASDisplayNode, ASScrollViewDelegate {
             webPage: webPage,
             context: self.context,
             userLocation: self.sourceLocation.userLocation,
+            captureProtected: self.isContentProtected,
             present: { [weak self] controller, args in
                 self?.present(controller, args)
             },

@@ -1813,6 +1813,8 @@ private func mapFdbAuthRpcError(_ error: MTRpcError, context: FdbAuthErrorContex
         return .message("手机号格式无效，请输入 11 位中国大陆手机号")
     } else if desc == "PHONE_NUMBER_BANNED" {
         return .message("该账号已被管理员封禁")
+    } else if desc == "USER_DEACTIVATED_BAN" || desc == "ACCOUNT_FROZEN" || desc == "USER_DEACTIVATED" {
+        return .message(fdbAccountFrozenErrorText)
     } else if desc == "PHONE_NUMBER_OCCUPIED" {
         switch context {
         case .sendSmsCode:

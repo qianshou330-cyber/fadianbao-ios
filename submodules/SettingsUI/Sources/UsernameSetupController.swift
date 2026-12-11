@@ -194,7 +194,7 @@ private enum UsernameSetupEntry: ItemListNodeEntry {
             case let .publicLinkHeader(_, text):
                 return ItemListSectionHeaderItem(presentationData: presentationData, text: text, sectionId: self.section)
             case let .editablePublicLink(theme, _, prefix, currentText, text, enabled):
-                return ItemListSingleLineInputItem(presentationData: presentationData, systemStyle: .glass, title: NSAttributedString(string: enabled ? prefix : "", textColor: theme.list.itemPrimaryTextColor), text: text, placeholder: "", type: .username, spacing: 10.0, clearType: enabled ? .always : .none, enabled: enabled, tag: UsernameEntryTag.username, sectionId: self.section, textUpdated: { updatedText in
+                return ItemListSingleLineInputItem(presentationData: presentationData, systemStyle: .glass, title: NSAttributedString(string: prefix, textColor: enabled ? theme.list.itemPrimaryTextColor : theme.list.itemSecondaryTextColor), text: text, placeholder: "", type: .username, spacing: 10.0, clearType: enabled ? .always : .none, enabled: enabled, tag: UsernameEntryTag.username, sectionId: self.section, textUpdated: { updatedText in
                     arguments.updatePublicLinkText(currentText, updatedText)
                 }, action: {
                 })
@@ -288,7 +288,11 @@ private struct UsernameSetupControllerState: Equatable {
     }
 }
 
-private func usernameSetupControllerEntries(presentationData: PresentationData, peer: EnginePeer?, state: UsernameSetupControllerState, temporaryOrder: [String]?, mode: UsernameSetupMode) -> [UsernameSetupEntry] {
+/// FDB Round 5: user-facing copy for the one-time username rule (Simplified Chinese, no jargon).
+let fdbUsernameLockedText = "用户名仅支持设置一次，已锁定不可修改；如需变更请联系管理员"
+let fdbUsernameOneTimeHintText = "用户名只能设置一次，设置后不可修改"
+
+private func usernameSetupControllerEntries(presentationData: PresentationData, peer: EnginePeer?, state: UsernameSetupControllerState, temporaryOrder: [String]?, mode: UsernameSetupMode, usernameLocked: Bool = false, usernameOneTimeOnly: Bool = false) -> [UsernameSetupEntry] {
     var entries: [UsernameSetupEntry] = []
 
     if case let .user(peer) = peer {
@@ -304,8 +308,9 @@ private func usernameSetupControllerEntries(presentationData: PresentationData, 
         }
         
         entries.append(.publicLinkHeader(presentationData.theme, presentationData.strings.Username_Username))
-        entries.append(.editablePublicLink(presentationData.theme, presentationData.strings, presentationData.strings.Username_Title, peer.editableUsername, currentUsername, mode == .account))
-        if let status = state.addressNameValidationStatus {
+        let isAccountLocked = mode == .account && usernameLocked
+        entries.append(.editablePublicLink(presentationData.theme, presentationData.strings, presentationData.strings.Username_Title, peer.editableUsername, currentUsername, mode == .account && !isAccountLocked))
+        if !isAccountLocked, let status = state.addressNameValidationStatus {
             let statusText: String
             switch status {
                 case let .invalidFormat(error):
@@ -355,8 +360,13 @@ private func usernameSetupControllerEntries(presentationData: PresentationData, 
                 infoText = presentationData.strings.Username_BotLinkHintExtended
             }
             entries.append(.publicLinkInfo(presentationData.theme, infoText))
+        } else if isAccountLocked {
+            entries.append(.publicLinkInfo(presentationData.theme, fdbUsernameLockedText))
         } else {
             var infoText = presentationData.strings.Username_Help
+            if usernameOneTimeOnly && mode == .account {
+                infoText = "**" + fdbUsernameOneTimeHintText + "**\n\n" + infoText
+            }
             if otherUsernames.isEmpty {
                 infoText += "\n\n"
                 let hintText = presentationData.strings.Username_LinkHint(currentUsername.replacingOccurrences(of: "[", with: "").replacingOccurrences(of: "]", with: "")).string.replacingOccurrences(of: "]", with: "]()")
@@ -538,6 +548,19 @@ public func usernameSetupController(context: AccountContext, mode: UsernameSetup
     })
     
     let temporaryOrder = Promise<[String]?>(nil)
+    
+    // FDB Round 5: one-time username lock. Seeded from appConfig (`fdb_username_locked`),
+    // kept live via `FdbFeatureFlags.didUpdateNotification` (so server sync or admin unlock
+    // updates immediately), and flipped locally on `USERNAME_CHANGE_LOCKED` or first change.
+    let initialFdbFlags = FdbFeatureFlags.shared.snapshot(for: context.account.id)
+    let usernameOneTimeOnly = mode == .account && initialFdbFlags.usernameOneTimeOnly
+    let usernameLockedPromise = ValuePromise<Bool>(mode == .account && initialFdbFlags.usernameLocked, ignoreRepeated: true)
+    let fdbFlagsObserver = NotificationCenter.default.addObserver(forName: FdbFeatureFlags.didUpdateNotification, object: nil, queue: .main) { _ in
+        if mode == .account {
+            let latest = FdbFeatureFlags.shared.snapshot(for: context.account.id)
+            usernameLockedPromise.set(latest.usernameLocked)
+        }
+    }
         
     let peerSignal = context.engine.data.subscribe(TelegramEngine.EngineData.Item.Peer.Peer(id: peerId))
     |> deliverOnMainQueue
@@ -546,11 +569,14 @@ public func usernameSetupController(context: AccountContext, mode: UsernameSetup
         context.sharedContext.presentationData,
         statePromise.get() |> deliverOnMainQueue,
         peerSignal,
-        temporaryOrder.get()
+        temporaryOrder.get(),
+        usernameLockedPromise.get()
     )
-    |> map { presentationData, state, peer, temporaryOrder -> (ItemListControllerState, (ItemListNodeState, Any)) in
+    |> map { presentationData, state, peer, temporaryOrder, usernameLocked -> (ItemListControllerState, (ItemListNodeState, Any)) in
         var rightNavigationButton: ItemListNavigationButton?
-        if case let .user(peer) = peer {
+        if usernameLocked {
+            // Locked: read-only screen, no "done" button.
+        } else if case let .user(peer) = peer {
             var doneEnabled = true
             
             if let addressNameValidationStatus = state.addressNameValidationStatus {
@@ -577,18 +603,53 @@ public func usernameSetupController(context: AccountContext, mode: UsernameSetup
                 }
                 
                 if let updatedAddressNameValue = updatedAddressNameValue {
-                    updateAddressNameDisposable.set((context.engine.peers.updateAddressName(domain: domain, name: updatedAddressNameValue.isEmpty ? nil : updatedAddressNameValue)
-                    |> deliverOnMainQueue).start(error: { _ in
-                        updateState { state in
-                            return state.withUpdatedUpdatingAddressName(false)
-                        }
-                    }, completed: {
-                        updateState { state in
-                            return state.withUpdatedUpdatingAddressName(false)
-                        }
-                        
-                        dismissImpl?()
-                    }))
+                    let performUpdate: () -> Void = {
+                        updateAddressNameDisposable.set((context.engine.peers.updateAddressName(domain: domain, name: updatedAddressNameValue.isEmpty ? nil : updatedAddressNameValue)
+                        |> deliverOnMainQueue).start(error: { error in
+                            updateState { state in
+                                return state.withUpdatedUpdatingAddressName(false)
+                            }
+                            let presentationData = context.sharedContext.currentPresentationData.with { $0 }
+                            let errorText: String
+                            switch error {
+                            case .locked:
+                                FdbFeatureFlags.shared.setUsernameLocked(true, for: context.account.id)
+                                usernameLockedPromise.set(true)
+                                errorText = fdbUsernameLockedText
+                            case .occupied:
+                                errorText = presentationData.strings.Username_InvalidTaken
+                            case .invalid:
+                                errorText = presentationData.strings.Username_InvalidValue
+                            case .generic:
+                                errorText = presentationData.strings.Login_UnknownError
+                            }
+                            dismissInputImpl?()
+                            presentControllerImpl?(textAlertController(context: context, title: nil, text: errorText, actions: [TextAlertAction(type: .defaultAction, title: presentationData.strings.Common_OK, action: {})]), nil)
+                        }, completed: {
+                            updateState { state in
+                                return state.withUpdatedUpdatingAddressName(false)
+                            }
+                            if usernameOneTimeOnly {
+                                FdbFeatureFlags.shared.setUsernameLocked(true, for: context.account.id)
+                                usernameLockedPromise.set(true)
+                            }
+                            
+                            dismissImpl?()
+                        }))
+                    }
+                    if usernameOneTimeOnly && !updatedAddressNameValue.isEmpty {
+                        dismissInputImpl?()
+                        let presentationData = context.sharedContext.currentPresentationData.with { $0 }
+                        presentControllerImpl?(textAlertController(context: context, title: "确认设置用户名", text: fdbUsernameOneTimeHintText + "。\n\n确定将用户名设置为 @\(updatedAddressNameValue) 吗？", actions: [TextAlertAction(type: .genericAction, title: presentationData.strings.Common_Cancel, action: {
+                            updateState { state in
+                                return state.withUpdatedUpdatingAddressName(false)
+                            }
+                        }), TextAlertAction(type: .defaultAction, title: "确认设置", action: {
+                            performUpdate()
+                        })]), nil)
+                    } else {
+                        performUpdate()
+                    }
                 } else {
                     dismissImpl?()
                 }
@@ -606,10 +667,11 @@ public func usernameSetupController(context: AccountContext, mode: UsernameSetup
             title = presentationData.strings.Username_Title
         }
         let controllerState = ItemListControllerState(presentationData: ItemListPresentationData(presentationData), title: .text(title), leftNavigationButton: leftNavigationButton, rightNavigationButton: rightNavigationButton, backNavigationButton: ItemListBackButton(title: presentationData.strings.Common_Back), animateChanges: false)
-        let listState = ItemListNodeState(presentationData: ItemListPresentationData(presentationData), entries: usernameSetupControllerEntries(presentationData: presentationData, peer: peer, state: state, temporaryOrder: temporaryOrder, mode: mode), style: .blocks, focusItemTag: mode == .account ? UsernameEntryTag.username : nil, animateChanges: true)
+        let listState = ItemListNodeState(presentationData: ItemListPresentationData(presentationData), entries: usernameSetupControllerEntries(presentationData: presentationData, peer: peer, state: state, temporaryOrder: temporaryOrder, mode: mode, usernameLocked: usernameLocked, usernameOneTimeOnly: usernameOneTimeOnly), style: .blocks, focusItemTag: (mode == .account && !usernameLocked) ? UsernameEntryTag.username : nil, animateChanges: true)
             
         return (controllerState, (listState, arguments))
     } |> afterDisposed {
+        NotificationCenter.default.removeObserver(fdbFlagsObserver)
         actionsDisposable.dispose()
     }
     

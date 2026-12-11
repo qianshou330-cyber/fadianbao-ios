@@ -90,7 +90,7 @@ final class PeerInfoScreenNoteListItemNode: PeerInfoScreenItemNode {
             self.item?.requestLayout(!transition.animation.isImmediate)
         }
         
-        var characterLimit: Int = 128
+        var characterLimit: Int = FdbFeatureFlags.shared.snapshot(for: context.account.id).contactNoteLengthLimit
         if let data = context.currentAppConfiguration.with({ $0 }).data, let value = data["contact_note_length_limit"] as? Double {
             characterLimit = Int(value)
         }

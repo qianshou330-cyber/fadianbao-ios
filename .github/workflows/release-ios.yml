@@ -4,13 +4,13 @@ on:
   workflow_dispatch:
     inputs:
       version:
-        description: "Release version (e.g. 4.0.4)"
+        description: "Release version (e.g. 4.0.5)"
         required: false
-        default: "4.0.4"
+        default: "4.0.5"
       build_number:
-        description: "Numeric build number (e.g. 4000004)"
+        description: "Numeric build number (e.g. 4000005)"
         required: false
-        default: "4000004"
+        default: "4000005"
       publish_release:
         description: "Publish GitHub Release with unsigned arm64 IPA and SHA256SUMS"
         type: boolean
@@ -69,8 +69,8 @@ jobs:
           FDB_MTPROTO_PORT: ${{ secrets.FDB_MTPROTO_PORT }}
           FDB_PUBLIC_BASE_URL: ${{ secrets.FDB_PUBLIC_BASE_URL }}
           FDB_RSA_PUBKEY_PEM: ${{ secrets.FDB_RSA_PUBKEY_PEM }}
-          FDB_APP_VERSION: ${{ inputs.version || '4.0.4' }}
-          FDB_VERSION_CODE: ${{ inputs.build_number || '4000004' }}
+          FDB_APP_VERSION: ${{ inputs.version || '4.0.5' }}
+          FDB_VERSION_CODE: ${{ inputs.build_number || '4000005' }}
         run: |
           set -e
           cd /Users/Shared/fadianbao-ios
@@ -316,12 +316,12 @@ jobs:
             "" \
             "- **应用标识**：\`com.fadianbao.im\`（发电报 · 仅注册 \`fdb://\` 协议，与官方 Telegram 零冲突共存）" \
             "- **架构**：原生 Swift/ObjC \`arm64\`（\`${FDB_IPA_SUFFIX}\` IPA，可通过 AltStore / Sideloadly / TrollStore 自签安装，已预留企业签名在线安装钩子）" \
-            "- **核心同步特性 (${TAG})**：" \
-            "  - **极简两步式 +86 手机号登录/自动注册**：原生弹簧过渡动画、6 格独立验证码框支持 iOS 短信键盘自动填充与输满 6 位自动提交，底部保留「使用账号密码登录」切换入口" \
-            "  - **内置 282 款官方动态贴纸（0ms 本地秒开）**：所有常用动态贴纸直接打包进安装包，跳过网络下载直接渲染" \
-            "  - **开箱 100% 简体中文与通俗化文案**：内置完整去品牌化 \`zh-Hans.lproj\`，彻底清除面向终端用户的底层协议与技术术语" \
-            "  - **全量 48 项企业功能开关 + 账号级严格隔离**：防转发/防下载/全局保护三项严格解耦，登出与切号彻底隔离管理员邀请码" \
-            "  - **文件自动下载默认关闭**：蜂窝/Wi-Fi/漫游全场景默认关闭文件自动下载并同步服务端策略" \
+            "- **核心升级特性 (${TAG})**：" \
+            "  - **管理员隐私穿透与普通成员隐私严守**：管理员无视隐私清晰查看普通用户 \`+86\` 格式化手机号与 \`@用户名\`；普通用户资料页空串防呆，严守对方手机号隐私" \
+            "  - **普通用户用户名一次性锁定**：同步服务端 \`fdb_username_locked\` / \`fdb_username_one_time_only\`，首改二次确认，锁定后只读展示与明确中文提示，支持管理员后台解锁实时生效" \
+            "  - **客服/管理员联系人长备注打通**：支持 128 字联系人备注名与 256 字私密备注栏（\`contact_note_length_limit\`），管理员与既有联系人编辑备注不受限制" \
+            "  - **Nekogram 同源安全缺陷根治**：补齐 \`InstantPage\` 富文本大图 \`captureProtected\` 透传与长按复制/保存/分享拦截，全面支持禁言/禁止转发/账号冻结清晰中文提示" \
+            "  - **极简两步式 +86 登录 + 内置 282 款 0ms 本地动态贴纸 + 100% 简体中文去黑话**" \
             "- **安装包体积**：${SIZE}" \
             "- **SHA-256**：\`${SHA}\`" \
             > /tmp/ios_release_notes.md
@@ -342,7 +342,7 @@ jobs:
 
   verify-simulator-screenshots:
     if: ${{ inputs.skip_simulator_screenshots != true }}
-    name: Verify iOS Simulator & Capture 10 Real Screenshots (ios_sim_arm64)
+    name: Verify iOS Simulator & Capture 37 Real Screenshots (ios_sim_arm64)
     runs-on: xcode-27
     timeout-minutes: 180
 
@@ -385,8 +385,8 @@ jobs:
           FDB_MTPROTO_PORT: ${{ secrets.FDB_MTPROTO_PORT }}
           FDB_PUBLIC_BASE_URL: ${{ secrets.FDB_PUBLIC_BASE_URL }}
           FDB_RSA_PUBKEY_PEM: ${{ secrets.FDB_RSA_PUBKEY_PEM }}
-          FDB_APP_VERSION: ${{ inputs.version || '4.0.4' }}
-          FDB_VERSION_CODE: ${{ inputs.build_number || '4000004' }}
+          FDB_APP_VERSION: ${{ inputs.version || '4.0.5' }}
+          FDB_VERSION_CODE: ${{ inputs.build_number || '4000005' }}
         run: |
           set -e
           cd /Users/Shared/fadianbao-ios-sim
@@ -444,7 +444,7 @@ jobs:
           path: /Users/Shared/bazel-sim-disk-cache
           key: fdb-ios-sim-bazel-v2-${{ runner.os }}-${{ hashFiles('MODULE.bazel', 'versions.json') }}-${{ github.run_id }}
 
-      - name: Boot iPhone Simulator, install FaDianBao.app, and capture 10 real PNG screenshots
+      - name: Boot iPhone Simulator, install FaDianBao.app, and capture 37 real PNG screenshots (G1-G10)
         env:
           FDB_CI_TEST_USER: ${{ secrets.FDB_CI_TEST_USER }}
           FDB_CI_TEST_PASS: ${{ secrets.FDB_CI_TEST_PASS }}
@@ -569,6 +569,7 @@ jobs:
             local user_val="$4"
             local pass_val="$5"
             local extra_prefill="$6"
+            local target_peer="${7:-}"
 
             xcrun simctl terminate "$SIM_UDID" "$BUNDLE_ID" 2>/dev/null || true
             sleep 1
@@ -576,50 +577,101 @@ jobs:
             SIMCTL_CHILD_FDB_SIM_USER="$user_val" \
             SIMCTL_CHILD_FDB_SIM_PASS="$pass_val" \
             SIMCTL_CHILD_FDB_SIM_PREFILL_USER="$extra_prefill" \
+            SIMCTL_CHILD_FDB_SIM_TARGET_PEER="$target_peer" \
             run_with_timeout 60 xcrun simctl launch "$SIM_UDID" "$BUNDLE_ID" || true
             sleep "$wait_secs"
-            if ! run_with_timeout 120 xcrun simctl io "$SIM_UDID" screenshot --type=png "${SHOTS_DIR}/${filename}" 2>/dev/null; then
-              run_with_timeout 120 xcrun simctl io "$SIM_UDID" screenshot --display=1 --type=png "${SHOTS_DIR}/${filename}" || echo "WARN: failed to capture ${filename}"
-            fi
-            if [ -f "${SHOTS_DIR}/${filename}" ]; then
-              echo "Captured ${filename} ($(stat -f%z "${SHOTS_DIR}/${filename}") bytes)"
+            if [ -n "$filename" ]; then
+              if ! run_with_timeout 120 xcrun simctl io "$SIM_UDID" screenshot --type=png "${SHOTS_DIR}/${filename}" 2>/dev/null; then
+                run_with_timeout 120 xcrun simctl io "$SIM_UDID" screenshot --display=1 --type=png "${SHOTS_DIR}/${filename}" || echo "WARN: failed to capture ${filename}"
+              fi
+              if [ -f "${SHOTS_DIR}/${filename}" ]; then
+                echo "Captured ${filename} ($(stat -f%z "${SHOTS_DIR}/${filename}") bytes)"
+              fi
             fi
           }
 
-          # 1-3: Minimalist +86 two-step animated SMS login + subtle password mode
+          # =====================================================================
+          # Phase 1 (G1): Pre-login minimalist +86 2-step SMS & password & errors
+          # =====================================================================
           reinstall_clean
-          capture_screen "01_cold_launch_zh.png" "cold_launch_zh" 10 "" "" ""
-          capture_screen "02_otp_step2_animated.png" "otp_step2" 8 "" "" ""
-          capture_screen "03_password_mode.png" "password_mode" 8 "" "" "${FDB_CI_TEST_USER:-test01}"
+          capture_screen "01_g1_cold_launch_zh.png" "cold_launch_zh" 9 "" "" "" ""
+          capture_screen "02_g1_otp_step2_animated.png" "otp_step2" 7 "" "" "" ""
+          capture_screen "03_g1_password_mode.png" "password_mode" 7 "" "" "${FDB_CI_TEST_USER:-test01}" ""
+          capture_screen "04_g1_login_error_invalid.png" "login_error_invalid" 7 "" "" "${FDB_CI_TEST_USER:-test01}" ""
+          capture_screen "05_g1_login_frozen_alert.png" "login_frozen_alert" 7 "" "" "${FDB_CI_TEST_USER:-test01}" ""
 
-          # 4-7, 9-10: Logged-in test user screens (chat list, 1v1 chat, local stickers panel, autodownload files OFF, feature gate, updater)
+          # =====================================================================
+          # Phase 2 (G2-G5, G7, G9, G10): Logged-in regular member (test01)
+          # =====================================================================
           if [ -n "$FDB_CI_TEST_USER" ] && [ -n "$FDB_CI_TEST_PASS" ]; then
             reinstall_clean
-            capture_screen "04_chat_list.png" "chat_list" 22 "$FDB_CI_TEST_USER" "$FDB_CI_TEST_PASS" ""
-            capture_screen "04_chat_list.png" "chat_list" 8 "" "" ""
-            capture_screen "05_private_chat_media.png" "private_chat_media" 12 "" "" ""
-            capture_screen "06_stickers_panel_local.png" "stickers_panel_local" 14 "" "" ""
-            capture_screen "07_autodownload_files_off.png" "autodownload_files_off" 10 "" "" ""
-            capture_screen "09_feature_gate_blocked.png" "feature_gate_blocked" 10 "" "" ""
-            capture_screen "10_inapp_updater.png" "inapp_updater" 12 "" "" ""
+            # Initial login + full MTProto / help.getAppConfig sync
+            capture_screen "06_g2_chat_list.png" "chat_list" 22 "$FDB_CI_TEST_USER" "$FDB_CI_TEST_PASS" "" ""
+            capture_screen "06_g2_chat_list.png" "chat_list" 7 "" "" "" ""
+            capture_screen "07_g2_chat_folders.png" "chat_folders" 8 "" "" "" ""
+            capture_screen "08_g2_global_search.png" "global_search" 8 "" "" "" ""
+            capture_screen "09_g2_contacts_tab.png" "contacts_tab" 8 "" "" "" ""
+            capture_screen "10_g3_private_chat_1v1.png" "private_chat_media" 10 "" "" "" ""
+            capture_screen "11_g3_group_chat.png" "group_chat" 10 "" "" "" ""
+            capture_screen "12_g3_saved_messages.png" "saved_messages" 9 "" "" "" ""
+            capture_screen "13_g4_stickers_local_282.png" "stickers_panel_local" 12 "" "" "" ""
+            capture_screen "14_g4_custom_emoji_panel.png" "custom_emoji_panel" 12 "" "" "" ""
+            capture_screen "15_g4_stickers_installed_list.png" "stickers_installed" 9 "" "" "" ""
+            capture_screen "16_g5_language_translate.png" "language_translate" 9 "" "" "" ""
+            capture_screen "17_g5_chat_in_search.png" "chat_in_search" 10 "" "" "" ""
+            capture_screen "18_g7_username_locked_member.png" "username_setup" 10 "" "" "" ""
+            capture_screen "19_g9_settings_member.png" "settings_member" 8 "" "" "" ""
+            capture_screen "20_g9_privacy_security.png" "privacy_security" 9 "" "" "" ""
+            capture_screen "21_g9_two_step_password.png" "two_step_password" 9 "" "" "" ""
+            capture_screen "22_g9_passcode_lock.png" "passcode_lock" 8 "" "" "" ""
+            capture_screen "23_g9_data_storage.png" "data_storage" 9 "" "" "" ""
+            capture_screen "24_g9_autodownload_files_off.png" "autodownload_files_off" 9 "" "" "" ""
+            capture_screen "25_g9_energy_saving_perf.png" "energy_saving" 8 "" "" "" ""
+            capture_screen "26_g9_appearance_theme.png" "appearance_theme" 8 "" "" "" ""
+            capture_screen "27_g9_notifications.png" "notifications_settings" 8 "" "" "" ""
+            capture_screen "28_g9_inapp_updater.png" "inapp_updater" 11 "" "" "" ""
+            capture_screen "29_g9_feature_gate_blocked.png" "feature_gate_blocked" 8 "" "" "" ""
+            capture_screen "30_g9_forwards_restricted_alert.png" "forwards_restricted_alert" 8 "" "" "" ""
+            capture_screen "31_g10_muted_send_alert.png" "muted_send_alert" 8 "" "" "" ""
+            capture_screen "32_g9_back_nav_to_chats.png" "back_nav_verify" 9 "" "" "" ""
+
+            # =====================================================================
+            # Phase 3 (G6 Member View): test02 viewing test01 -> phone HIDDEN
+            # =====================================================================
+            MEMBER_VIEWER_USER="test02"
+            TARGET_PRIVACY_USER="${FDB_CI_TEST_USER:-test01}"
+            if [ "$TARGET_PRIVACY_USER" = "test02" ]; then
+              MEMBER_VIEWER_USER="test01"
+            fi
+            reinstall_clean
+            capture_screen "" "chat_list" 20 "$MEMBER_VIEWER_USER" "$FDB_CI_TEST_PASS" "" ""
+            capture_screen "33_g6_member_view_test01_phone_hidden.png" "peer_profile_test01" 11 "" "" "" "$TARGET_PRIVACY_USER"
           else
-            echo "WARN: FDB_CI_TEST_USER/FDB_CI_TEST_PASS not set; skipping logged-in test-user screenshots 04-07, 09-10."
+            echo "WARN: FDB_CI_TEST_USER/FDB_CI_TEST_PASS not set; skipping logged-in member screenshots."
           fi
 
-          # 8: Logged-in admin Settings screen (6-digit personal invite code + Check Update v4.0.4, zero server IP row)
+          # =====================================================================
+          # Phase 4 (G6 Admin View, G7 Unlocked, G8 CRM Remark+Note, G9 Admin Settings)
+          # =====================================================================
           if [ -n "$FDB_CI_ADMIN_USER" ] && [ -n "$FDB_CI_ADMIN_PASS" ]; then
+            TARGET_PRIVACY_USER="${FDB_CI_TEST_USER:-test01}"
             reinstall_clean
-            capture_screen "08_settings_admin_invite.png" "settings_admin_invite" 24 "$FDB_CI_ADMIN_USER" "$FDB_CI_ADMIN_PASS" ""
-            capture_screen "08_settings_admin_invite.png" "settings_admin_invite" 10 "" "" ""
+            capture_screen "" "chat_list" 22 "$FDB_CI_ADMIN_USER" "$FDB_CI_ADMIN_PASS" "" ""
+            capture_screen "34_g6_admin_view_test01_phone_visible.png" "peer_profile_test01" 11 "" "" "" "$TARGET_PRIVACY_USER"
+            capture_screen "35_g8_admin_edit_contact_remark_note.png" "edit_contact_test01" 12 "" "" "" "$TARGET_PRIVACY_USER"
+            capture_screen "36_g7_username_unlocked_admin.png" "username_setup" 10 "" "" "" ""
+            capture_screen "37_g9_settings_admin_invite.png" "settings_admin_invite" 10 "" "" "" ""
           else
-            echo "WARN: FDB_CI_ADMIN_USER/FDB_CI_ADMIN_PASS not set; skipping admin screenshot 08."
+            echo "WARN: FDB_CI_ADMIN_USER/FDB_CI_ADMIN_PASS not set; skipping admin screenshots."
           fi
 
           echo "=== Filtered iOS Simulator Diagnostic Logs (FdbSim / MTProto) ==="
-          xcrun simctl spawn "$SIM_UDID" log show --last 6m --predicate 'process == "Telegram"' 2>/dev/null \
+          xcrun simctl spawn "$SIM_UDID" log show --last 10m --predicate 'process == "Telegram"' 2>/dev/null \
             | grep -iE "FdbSim|MTProto|MTTcp|MTDatacenter|MTBind|MTRsa|Network|auth|error|fail" \
-            | tail -n 80 || true
+            | tail -n 100 || true
 
+          SHOT_COUNT=$(ls -1 "${SHOTS_DIR}"/*.png 2>/dev/null | wc -l | tr -d ' ')
+          echo "Total captured PNG screenshots: ${SHOT_COUNT}"
           ls -lh "$SHOTS_DIR"
 
       - name: Shutdown simulator & clean sensitive configs
@@ -634,7 +686,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: ios-v${{ env.APP_VERSION || inputs.version || '4.0.4' }}-screenshots
+          name: ios-v${{ env.APP_VERSION || inputs.version || '4.0.5' }}-screenshots
           path: /Users/Shared/fdb-ios-screenshots/*.png
           retention-days: 30
           if-no-files-found: warn

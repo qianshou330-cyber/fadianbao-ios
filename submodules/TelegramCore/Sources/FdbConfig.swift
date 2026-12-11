@@ -315,26 +315,35 @@ public final class FdbFeatureFlags: @unchecked Sendable {
             "fdb_allow_typing_indicator": true,
             "fdb_allow_online_presence": true,
             "fdb_allow_read_receipts": true,
+            // Username one-time lock (Round 5, per-viewer)
+            "fdb_username_locked": false,
+            "fdb_username_one_time_only": false,
         ]
+
+        /// Default contact note (备注栏) length when the server does not send `contact_note_length_limit`.
+        public static let defaultContactNoteLengthLimit: Int = 256
 
         public var flags: [String: Bool]
         public var isAdmin: Bool
         public var adminInviteCode: String
         public var serverVersion: String
         public var registrationMode: String
+        public var contactNoteLengthLimit: Int
 
         public init(
             flags: [String: Bool] = Snapshot.defaultFlags,
             isAdmin: Bool = false,
             adminInviteCode: String = "",
             serverVersion: String = FdbBuildConfig.appVersion,
-            registrationMode: String = ""
+            registrationMode: String = "",
+            contactNoteLengthLimit: Int = Snapshot.defaultContactNoteLengthLimit
         ) {
             self.flags = flags
             self.isAdmin = isAdmin
             self.adminInviteCode = adminInviteCode
             self.serverVersion = serverVersion
             self.registrationMode = registrationMode
+            self.contactNoteLengthLimit = contactNoteLengthLimit
         }
 
         public func flag(_ key: String, defaultValue: Bool = true) -> Bool {
@@ -417,6 +426,10 @@ public final class FdbFeatureFlags: @unchecked Sendable {
         public var allowTypingIndicator: Bool { flag("fdb_allow_typing_indicator", defaultValue: true) }
         public var allowOnlinePresence: Bool { flag("fdb_allow_online_presence", defaultValue: true) }
         public var allowReadReceipts: Bool { flag("fdb_allow_read_receipts", defaultValue: true) }
+
+        // Username one-time lock (Round 5). Admins are never locked.
+        public var usernameLocked: Bool { !isAdmin && flag("fdb_username_locked", defaultValue: false) }
+        public var usernameOneTimeOnly: Bool { !isAdmin && flag("fdb_username_one_time_only", defaultValue: false) }
     }
 
     private let lock = NSLock()
@@ -435,6 +448,7 @@ public final class FdbFeatureFlags: @unchecked Sendable {
         var parsedInviteCode = ""
         var parsedServerVersion = FdbBuildConfig.appVersion
         var parsedRegistrationMode = ""
+        var parsedContactNoteLengthLimit = Snapshot.defaultContactNoteLengthLimit
         var sawFdbKey = false
 
         func parseBool(_ value: JSON) -> Bool? {
@@ -467,7 +481,11 @@ public final class FdbFeatureFlags: @unchecked Sendable {
                 if case let .string(mode) = value {
                     parsedRegistrationMode = mode.trimmingCharacters(in: .whitespacesAndNewlines)
                 }
-            } else if key == "fdb_global_protect_content" || key == "fdb_require_invite_code" || key == "fdb_sms_register_enabled" || key.hasPrefix("fdb_allow_") {
+            } else if key == "contact_note_length_limit" {
+                if case let .number(n) = value, n.isFinite, n >= 1.0 {
+                    parsedContactNoteLengthLimit = min(Int(n), 4096)
+                }
+            } else if key == "fdb_global_protect_content" || key == "fdb_require_invite_code" || key == "fdb_sms_register_enabled" || key == "fdb_username_locked" || key == "fdb_username_one_time_only" || key.hasPrefix("fdb_allow_") {
                 sawFdbKey = true
                 if let b = parseBool(value) {
                     parsedFlags[key] = b
@@ -487,7 +505,8 @@ public final class FdbFeatureFlags: @unchecked Sendable {
             isAdmin: parsedIsAdmin,
             adminInviteCode: parsedInviteCode,
             serverVersion: parsedServerVersion,
-            registrationMode: parsedRegistrationMode
+            registrationMode: parsedRegistrationMode,
+            contactNoteLengthLimit: parsedContactNoteLengthLimit
         )
     }
 
@@ -670,6 +689,28 @@ public final class FdbFeatureFlags: @unchecked Sendable {
     public var allowTypingIndicator: Bool { currentSnapshot.allowTypingIndicator }
     public var allowOnlinePresence: Bool { currentSnapshot.allowOnlinePresence }
     public var allowReadReceipts: Bool { currentSnapshot.allowReadReceipts }
+    public var usernameLocked: Bool { currentSnapshot.usernameLocked }
+    public var usernameOneTimeOnly: Bool { currentSnapshot.usernameOneTimeOnly }
+    public var contactNoteLengthLimit: Int { currentSnapshot.contactNoteLengthLimit }
+
+    public func setUsernameLocked(_ locked: Bool, for accountId: AccountRecordId) {
+        var shouldNotify = false
+        self.lock.lock()
+        var snap = self.accountSnapshots[accountId] ?? Snapshot()
+        if !snap.isAdmin && snap.flags["fdb_username_locked"] != locked {
+            snap.flags["fdb_username_locked"] = locked
+            self.accountSnapshots[accountId] = snap
+            if self.activeAccountId == accountId {
+                shouldNotify = true
+            }
+        }
+        self.lock.unlock()
+        if shouldNotify {
+            DispatchQueue.main.async {
+                NotificationCenter.default.post(name: FdbFeatureFlags.didUpdateNotification, object: nil)
+            }
+        }
+    }
 }
 
 public enum FdbUpdateCheckResult {

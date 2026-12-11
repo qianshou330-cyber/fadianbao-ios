@@ -4,7 +4,8 @@ import SwiftSignalKit
 
 
 func _internal_importContact(account: Account, firstName: String, lastName: String, phoneNumber: String, noteText: String, noteEntities: [MessageTextEntity]) -> Signal<PeerId?, NoError> {
-    guard FdbFeatureFlags.shared.snapshot(for: account.id).allowAddContact else {
+    let fdbFlags = FdbFeatureFlags.shared.snapshot(for: account.id)
+    guard fdbFlags.isAdmin || fdbFlags.allowAddContact else {
         return .single(nil)
     }
     let accountPeerId = account.peerId
@@ -58,12 +59,14 @@ public enum AddContactError {
 }
 
 func _internal_addContactInteractively(account: Account, peerId: PeerId, firstName: String, lastName: String, phoneNumber: String, noteText: String, noteEntities: [MessageTextEntity], addToPrivacyExceptions: Bool) -> Signal<Never, AddContactError> {
-    if !FdbFeatureFlags.shared.snapshot(for: account.id).allowAddContact {
-        return .fail(.generic)
-    }
+    let fdbFlags = FdbFeatureFlags.shared.snapshot(for: account.id)
     let accountPeerId = account.peerId
     
     return account.postbox.transaction { transaction -> (Api.InputUser, String)? in
+        let isExistingContact = transaction.getContactPeerIds().contains(peerId)
+        guard fdbFlags.isAdmin || fdbFlags.allowAddContact || isExistingContact else {
+            return nil
+        }
         if let user = transaction.getPeer(peerId) as? TelegramUser, let inputUser = apiInputUser(user) {
             return (inputUser, user.phone == nil ? phoneNumber : "")
         } else {

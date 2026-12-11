@@ -4,6 +4,7 @@ import Display
 import ComponentFlow
 import TelegramPresentationData
 import AccountContext
+import TelegramCore
 import TextFieldComponent
 import ProfileModel
 
@@ -96,6 +97,7 @@ final class ProfileEditCardView: UIView {
                 resetText = note
                 self.onNoteAdopted?(note)
             }
+            characterLimit = FdbFeatureFlags.shared.snapshot(for: context.account.id).contactNoteLengthLimit
             if let data = context.currentAppConfiguration.with({ $0 }).data, let value = data["contact_note_length_limit"] as? Double {
                 characterLimit = Int(value)
             }

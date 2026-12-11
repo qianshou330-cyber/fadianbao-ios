@@ -327,6 +327,90 @@ public final class TelegramRootController: NavigationController, TelegramRootCon
         scrollView.setContentOffset(CGPoint(x: 0.0, y: targetY), animated: false)
     }
 
+    private func fdbSimResolvePeer(username: String, preferGroup: Bool = false, completion: @escaping (EnginePeer?) -> Void) {
+        if preferGroup {
+            let _ = (self.context.engine.messages.chatListPeers(group: .root, filterPredicate: nil, count: 40)
+            |> take(1)
+            |> deliverOnMainQueue).startStandalone(next: { [weak self] peers, _ in
+                guard let self else {
+                    completion(nil)
+                    return
+                }
+                if let groupPeer = peers.first(where: { $0.id.namespace == Namespaces.Peer.CloudGroup || $0.id.namespace == Namespaces.Peer.CloudChannel }) {
+                    completion(groupPeer)
+                    return
+                }
+                self.fdbSimResolvePeer(username: username, preferGroup: false, completion: completion)
+            })
+            return
+        }
+        let _ = (self.context.engine.peers.resolvePeerByName(name: username, referrer: nil)
+        |> filter { result in
+            if case .result = result { return true }
+            return false
+        }
+        |> take(1)
+        |> timeout(5.0, queue: Queue.mainQueue(), alternate: .single(.result(nil)))
+        |> deliverOnMainQueue).startStandalone(next: { [weak self] result in
+            guard let self else {
+                completion(nil)
+                return
+            }
+            if case let .result(maybePeer) = result, let peer = maybePeer {
+                completion(peer)
+            } else {
+                let _ = (self.context.engine.messages.chatListPeers(group: .root, filterPredicate: nil, count: 30)
+                |> take(1)
+                |> deliverOnMainQueue).startStandalone(next: { [weak self] peers, _ in
+                    guard let self else {
+                        completion(nil)
+                        return
+                    }
+                    let lowered = username.lowercased()
+                    if let matched = peers.first(where: { ($0.addressName ?? "").lowercased() == lowered }) {
+                        completion(matched)
+                    } else if let firstOther = peers.first(where: { $0.id != self.context.account.peerId }) {
+                        completion(firstOther)
+                    } else {
+                        let _ = (self.context.engine.data.get(
+                            TelegramEngine.EngineData.Item.Peer.Peer(id: self.context.account.peerId)
+                        )
+                        |> deliverOnMainQueue).startStandalone(next: { selfPeer in
+                            completion(selfPeer)
+                        })
+                    }
+                })
+            }
+        })
+    }
+
+    private func fdbSimOpenChat(peer: EnginePeer, forceOpen: Bool, afterOpen: ((ChatController?) -> Void)? = nil) {
+        self.context.sharedContext.navigateToChatController(
+            NavigateToChatControllerParams(
+                navigationController: self,
+                context: self.context,
+                chatLocation: .peer(peer),
+                animated: false,
+                completion: { chatController in
+                    afterOpen?(chatController)
+                },
+                forceOpenChat: forceOpen
+            )
+        )
+    }
+
+    private func fdbSimPushFromSettings(_ makeController: @escaping () -> ViewController, delay: TimeInterval = 2.0) {
+        DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [weak self] in
+            guard let self else { return }
+            self.openSettings(edit: false)
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.8) { [weak self] in
+                guard let self else { return }
+                let controller = makeController()
+                self.pushViewController(controller, animated: false)
+            }
+        }
+    }
+
     private func scheduleSimulatorDemoScreenIfNeeded() {
         let env = ProcessInfo.processInfo.environment
         guard let screen = env["FDB_SIM_DEMO_SCREEN"], !screen.isEmpty else {
@@ -335,74 +419,83 @@ public final class TelegramRootController: NavigationController, TelegramRootCon
         self.context.account.shouldBeServiceTaskMaster.set(.single(.always))
         NSLog("[FdbSim] root screen=%@ peerId=%lld", screen, self.context.account.peerId.toInt64())
         switch screen {
-        case "private_chat_media", "stickers_panel_local":
-            let openStickersPanel = (screen == "stickers_panel_local")
-            let targetUsername = env["FDB_SIM_CHAT_PEER"] ?? "test02"
+        case "chat_list":
+            break
+        case "chat_folders":
+            self.fdbSimPushFromSettings({ [context = self.context] in
+                chatListFilterPresetListController(context: context, mode: .default)
+            })
+        case "global_search":
+            let query = env["FDB_SIM_SEARCH_QUERY"].flatMap { $0.isEmpty ? nil : $0 } ?? "test"
+            DispatchQueue.main.asyncAfter(deadline: .now() + 2.5) { [weak self] in
+                self?.openChatsController(activateSearch: true, filter: .chats, query: query)
+            }
+        case "contacts_tab":
+            DispatchQueue.main.asyncAfter(deadline: .now() + 2.0) { [weak self] in
+                self?.openContacts()
+            }
+        case "private_chat_media", "stickers_panel_local", "custom_emoji_panel", "chat_in_search":
+            let targetUsername = env["FDB_SIM_CHAT_PEER"].flatMap { $0.isEmpty ? nil : $0 } ?? "test02"
             DispatchQueue.main.asyncAfter(deadline: .now() + 3.0) { [weak self] in
                 guard let self else { return }
-                let openChat: (EnginePeer, Bool) -> Void = { [weak self] peer, forceOpen in
-                    guard let self else { return }
-                    self.context.sharedContext.navigateToChatController(
-                        NavigateToChatControllerParams(
-                            navigationController: self,
-                            context: self.context,
-                            chatLocation: .peer(peer),
-                            animated: false,
-                            completion: { chatController in
-                                guard openStickersPanel else { return }
-                                DispatchQueue.main.asyncAfter(deadline: .now() + 2.0) { [weak chatController] in
-                                    if let chatImpl = chatController as? ChatControllerImpl {
-                                        chatImpl.chatDisplayNode.openStickers(beginWithEmoji: false)
-                                    } else {
-                                        chatController?.activateInput(type: .entityInput)
-                                    }
+                self.fdbSimResolvePeer(username: targetUsername) { [weak self] peer in
+                    guard let self, let peer else { return }
+                    let isSelf = (peer.id == self.context.account.peerId)
+                    self.fdbSimOpenChat(peer: peer, forceOpen: isSelf) { chatController in
+                        if screen == "stickers_panel_local" || screen == "custom_emoji_panel" {
+                            let beginWithEmoji = (screen == "custom_emoji_panel")
+                            DispatchQueue.main.asyncAfter(deadline: .now() + 2.0) { [weak chatController] in
+                                if let chatImpl = chatController as? ChatControllerImpl {
+                                    chatImpl.chatDisplayNode.openStickers(beginWithEmoji: beginWithEmoji)
+                                } else {
+                                    chatController?.activateInput(type: .entityInput)
                                 }
-                            },
-                            forceOpenChat: forceOpen
-                        )
-                    )
-                }
-                let _ = (self.context.engine.peers.resolvePeerByName(name: targetUsername, referrer: nil)
-                |> filter { result in
-                    if case .result = result { return true }
-                    return false
-                }
-                |> take(1)
-                |> timeout(5.0, queue: Queue.mainQueue(), alternate: .single(.result(nil)))
-                |> deliverOnMainQueue).startStandalone(next: { [weak self] result in
-                    guard let self else { return }
-                    if case let .result(maybePeer) = result, let peer = maybePeer {
-                        openChat(peer, false)
-                    } else {
-                        let _ = (self.context.engine.messages.chatListPeers(group: .root, filterPredicate: nil, count: 20)
-                        |> take(1)
-                        |> deliverOnMainQueue).startStandalone(next: { [weak self] peers, _ in
-                            guard let self else { return }
-                            if let firstOther = peers.first(where: { $0.id != self.context.account.peerId }) {
-                                openChat(firstOther, false)
-                            } else {
-                                let _ = (self.context.engine.data.get(
-                                    TelegramEngine.EngineData.Item.Peer.Peer(id: self.context.account.peerId)
-                                )
-                                |> deliverOnMainQueue).startStandalone(next: { selfPeer in
-                                    if let selfPeer {
-                                        openChat(selfPeer, true)
-                                    }
-                                })
                             }
-                        })
+                        } else if screen == "chat_in_search" {
+                            DispatchQueue.main.asyncAfter(deadline: .now() + 1.8) { [weak chatController] in
+                                if let chatImpl = chatController as? ChatControllerImpl {
+                                    chatImpl.activateSearch(domain: .everything, query: "test")
+                                }
+                            }
+                        }
                     }
+                }
+            }
+        case "group_chat":
+            let fallbackUser = env["FDB_SIM_CHAT_PEER"].flatMap { $0.isEmpty ? nil : $0 } ?? "admin"
+            DispatchQueue.main.asyncAfter(deadline: .now() + 3.0) { [weak self] in
+                guard let self else { return }
+                self.fdbSimResolvePeer(username: fallbackUser, preferGroup: true) { [weak self] peer in
+                    guard let self, let peer else { return }
+                    self.fdbSimOpenChat(peer: peer, forceOpen: peer.id == self.context.account.peerId)
+                }
+            }
+        case "saved_messages":
+            DispatchQueue.main.asyncAfter(deadline: .now() + 2.5) { [weak self] in
+                guard let self else { return }
+                let _ = (self.context.engine.data.get(
+                    TelegramEngine.EngineData.Item.Peer.Peer(id: self.context.account.peerId)
+                )
+                |> deliverOnMainQueue).startStandalone(next: { [weak self] selfPeer in
+                    guard let self, let selfPeer else { return }
+                    self.fdbSimOpenChat(peer: selfPeer, forceOpen: true)
                 })
             }
-        case "autodownload_files_off":
-            DispatchQueue.main.asyncAfter(deadline: .now() + 2.0) { [weak self] in
-                guard let self else { return }
-                self.openSettings(edit: false)
-                DispatchQueue.main.asyncAfter(deadline: .now() + 0.8) { [weak self] in
-                    guard let self else { return }
-                    let controller = fdbWifiAutodownloadController(context: self.context)
-                    self.pushViewController(controller, animated: false)
-                }
+        case "stickers_installed":
+            self.fdbSimPushFromSettings({ [context = self.context] in
+                installedStickerPacksController(context: context, mode: .general)
+            })
+        case "language_translate":
+            self.fdbSimPushFromSettings({ [context = self.context] in
+                context.sharedContext.makeLocalizationListController(context: context)
+            })
+        case "username_setup":
+            self.fdbSimPushFromSettings({ [context = self.context] in
+                usernameSetupController(context: context, mode: .account)
+            }, delay: 3.0)
+        case "settings_member":
+            DispatchQueue.main.asyncAfter(deadline: .now() + 2.5) { [weak self] in
+                self?.openSettings(edit: false)
             }
         case "settings_admin_invite":
             DispatchQueue.main.asyncAfter(deadline: .now() + 2.5) { [weak self] in
@@ -412,12 +505,108 @@ public final class TelegramRootController: NavigationController, TelegramRootCon
                     self?.fdbSimScrollSettingsDown()
                 }
             }
+        case "privacy_security":
+            self.fdbSimPushFromSettings({ [context = self.context] in
+                privacyAndSecurityController(context: context)
+            })
+        case "two_step_password":
+            self.fdbSimPushFromSettings({ [context = self.context] in
+                twoStepVerificationUnlockSettingsController(context: context, mode: .access(intro: true, data: nil))
+            })
+        case "passcode_lock":
+            self.fdbSimPushFromSettings({ [context = self.context] in
+                passcodeOptionsController(context: context)
+            })
+        case "data_storage":
+            self.fdbSimPushFromSettings({ [context = self.context] in
+                dataAndStorageController(context: context)
+            })
+        case "autodownload_files_off":
+            self.fdbSimPushFromSettings({ [context = self.context] in
+                fdbWifiAutodownloadController(context: context)
+            })
+        case "energy_saving":
+            self.fdbSimPushFromSettings({ [context = self.context] in
+                energySavingSettingsScreen(context: context)
+            })
+        case "appearance_theme":
+            self.fdbSimPushFromSettings({ [context = self.context] in
+                themeSettingsController(context: context)
+            })
+        case "notifications_settings":
+            self.fdbSimPushFromSettings({ [context = self.context] in
+                notificationsAndSoundsController(context: context, exceptionsList: nil)
+            })
+        case "peer_profile_test01", "edit_contact_test01":
+            let targetUsername = env["FDB_SIM_TARGET_PEER"].flatMap { $0.isEmpty ? nil : $0 } ?? "test01"
+            let shouldActivateEdit = (screen == "edit_contact_test01")
+            DispatchQueue.main.asyncAfter(deadline: .now() + 3.0) { [weak self] in
+                guard let self else { return }
+                self.fdbSimResolvePeer(username: targetUsername) { [weak self] peer in
+                    guard let self, let peer else { return }
+                    NSLog("[FdbSim] opening profile screen=%@ target=%@ peerId=%lld", screen, targetUsername, peer.id.toInt64())
+                    Task { @MainActor [weak self] in
+                        guard let self else { return }
+                        self.context.sharedContext.pushPeerInfoController(
+                            context: self.context,
+                            peer: peer,
+                            push: { [weak self] controller in
+                                guard let self else { return }
+                                self.pushViewController(controller, animated: false)
+                                if shouldActivateEdit {
+                                    DispatchQueue.main.asyncAfter(deadline: .now() + 2.0) { [weak controller] in
+                                        (controller as? PeerInfoScreen)?.activateEdit()
+                                    }
+                                }
+                            }
+                        )
+                    }
+                }
+            }
+        case "back_nav_verify":
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { [weak self] in
+                guard let self else { return }
+                self.openSettings(edit: false)
+                DispatchQueue.main.asyncAfter(deadline: .now() + 1.0) { [weak self] in
+                    guard let self else { return }
+                    let privacy = privacyAndSecurityController(context: self.context)
+                    self.pushViewController(privacy, animated: true)
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { [weak self] in
+                        self?.popToRoot(animated: true)
+                        DispatchQueue.main.asyncAfter(deadline: .now() + 0.8) { [weak self] in
+                            self?.openChats()
+                        }
+                    }
+                }
+            }
         case "feature_gate_blocked":
             DispatchQueue.main.asyncAfter(deadline: .now() + 3.0) { [weak self] in
                 guard let self else { return }
                 let alert = UIAlertController(
                     title: "功能暂未开放",
                     message: "管理员暂未开启此项功能，如有需要请联系管理员。",
+                    preferredStyle: .alert
+                )
+                alert.addAction(UIAlertAction(title: "确定", style: .default, handler: nil))
+                self.fdbSimPresentAlert(alert)
+            }
+        case "forwards_restricted_alert":
+            DispatchQueue.main.asyncAfter(deadline: .now() + 3.0) { [weak self] in
+                guard let self else { return }
+                let alert = UIAlertController(
+                    title: "禁止转发",
+                    message: fdbForwardsRestrictedErrorText,
+                    preferredStyle: .alert
+                )
+                alert.addAction(UIAlertAction(title: "确定", style: .default, handler: nil))
+                self.fdbSimPresentAlert(alert)
+            }
+        case "muted_send_alert":
+            DispatchQueue.main.asyncAfter(deadline: .now() + 3.0) { [weak self] in
+                guard let self else { return }
+                let alert = UIAlertController(
+                    title: "发送受限",
+                    message: fdbMutedErrorText,
                     preferredStyle: .alert
                 )
                 alert.addAction(UIAlertAction(title: "确定", style: .default, handler: nil))

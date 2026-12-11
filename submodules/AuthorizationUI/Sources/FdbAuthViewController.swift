@@ -1086,6 +1086,8 @@ public final class FdbAuthViewController: ViewController, UITextFieldDelegate {
                         self.showPhoneError(msg)
                         if msg.contains("超时") {
                             self.presentSimpleAlert(title: "连接超时", message: msg)
+                        } else if msg == fdbAccountFrozenErrorText {
+                            self.presentSimpleAlert(title: "账号已冻结", message: msg)
                         }
                     }
                 },
@@ -1188,6 +1190,8 @@ public final class FdbAuthViewController: ViewController, UITextFieldDelegate {
                         self.showOtpStatus(msg, isError: true)
                         if msg.contains("超时") {
                             self.presentSimpleAlert(title: "连接超时", message: msg)
+                        } else if msg == fdbAccountFrozenErrorText {
+                            self.presentSimpleAlert(title: "账号已冻结", message: msg)
                         }
                     }
                 },
@@ -1261,6 +1265,8 @@ public final class FdbAuthViewController: ViewController, UITextFieldDelegate {
                         self.passwordErrorLabel.isHidden = false
                         if msg.contains("超时") {
                             self.presentSimpleAlert(title: "连接超时", message: msg)
+                        } else if msg == fdbAccountFrozenErrorText {
+                            self.presentSimpleAlert(title: "账号已冻结", message: msg)
                         }
                     }
                 },
@@ -1516,7 +1522,28 @@ public final class FdbAuthViewController: ViewController, UITextFieldDelegate {
                 self.usernameField.text = prefillUser
             }
             self.transition(to: .passwordLogin, forward: true, animated: true, focusAfter: false)
-        case "auto_login", "chat_list", "private_chat_media", "stickers_panel_local", "autodownload_files_off", "settings_admin_invite", "feature_gate_blocked", "inapp_updater":
+        case "login_error_invalid":
+            let prefillUser = env["FDB_SIM_PREFILL_USER"].flatMap { $0.isEmpty ? nil : $0 } ?? "test01"
+            self.usernameField.text = prefillUser
+            self.passwordField.text = "WrongPass"
+            self.transition(to: .passwordLogin, forward: true, animated: false, focusAfter: false)
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { [weak self] in
+                guard let self else { return }
+                self.passwordErrorLabel.text = "账号或密码错误"
+                self.passwordErrorLabel.isHidden = false
+            }
+        case "login_frozen_alert":
+            let prefillUser = env["FDB_SIM_PREFILL_USER"].flatMap { $0.isEmpty ? nil : $0 } ?? "test01"
+            self.usernameField.text = prefillUser
+            self.passwordField.text = "********"
+            self.transition(to: .passwordLogin, forward: true, animated: false, focusAfter: false)
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.8) { [weak self] in
+                guard let self else { return }
+                self.passwordErrorLabel.text = fdbAccountFrozenErrorText
+                self.passwordErrorLabel.isHidden = false
+                self.presentSimpleAlert(title: "账号已冻结", message: fdbAccountFrozenErrorText)
+            }
+        default:
             if let user = env["FDB_SIM_USER"], !user.isEmpty,
                let pass = env["FDB_SIM_PASS"], !pass.isEmpty {
                 self.account.shouldBeServiceTaskMaster.set(.single(.always))
@@ -1528,8 +1555,6 @@ public final class FdbAuthViewController: ViewController, UITextFieldDelegate {
                     self?.performPasswordLogin(username: user, password: pass)
                 }
             }
-        default:
-            break
         }
     }
     #endif

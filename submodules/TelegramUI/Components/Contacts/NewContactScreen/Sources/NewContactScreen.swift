@@ -724,7 +724,7 @@ final class NewContactScreenComponent: Component {
                     })
                 }
                 
-                var characterLimit: Int = 128
+                var characterLimit: Int = FdbFeatureFlags.shared.snapshot(for: component.context.account.id).contactNoteLengthLimit
                 if let data = component.context.currentAppConfiguration.with({ $0 }).data, let value = data["contact_note_length_limit"] as? Double {
                     characterLimit = Int(value)
                 }

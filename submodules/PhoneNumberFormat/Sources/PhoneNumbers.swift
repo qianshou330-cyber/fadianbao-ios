@@ -19,9 +19,22 @@ public func cleanPhoneNumber(_ text: String, removePlus: Bool = false) -> String
     return result
 }
 
+private func normalizeFdbChinesePhone(_ raw: String) -> String {
+    let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+    if trimmed.hasPrefix("+") {
+        return trimmed
+    }
+    let digits = trimmed.filter { $0 >= "0" && $0 <= "9" }
+    if digits.count == 11, digits.first == "1", let second = digits.dropFirst().first, second >= "3" && second <= "9" {
+        return "86" + digits
+    }
+    return trimmed
+}
+
 public func formatPhoneNumber(_ string: String) -> String {
+    let normalized = normalizeFdbChinesePhone(string)
     do {
-        let number = try phoneNumberUtil.parse("+" + string, defaultRegion: nil)
+        let number = try phoneNumberUtil.parse(normalized.hasPrefix("+") ? normalized : ("+" + normalized), defaultRegion: nil)
         return try phoneNumberUtil.format(number, numberFormat: .INTERNATIONAL)
     } catch _ {
         return string
@@ -29,12 +42,13 @@ public func formatPhoneNumber(_ string: String) -> String {
 }
 
 public func formatPhoneNumber(context: AccountContext, number: String) -> String {
-    if let pattern = lookupPatternByNumber(number, configuration: context.currentCountriesConfiguration.with { $0 }) {
-        return "+\(formatPhoneNumberToMask(number, mask: pattern))"
+    let normalized = normalizeFdbChinesePhone(number)
+    if let pattern = lookupPatternByNumber(normalized, configuration: context.currentCountriesConfiguration.with { $0 }) {
+        return "+\(formatPhoneNumberToMask(normalized, mask: pattern))"
     } else {
         do {
-            let number = try phoneNumberUtil.parse("+" + number, defaultRegion: nil)
-            return try phoneNumberUtil.format(number, numberFormat: .INTERNATIONAL)
+            let parsed = try phoneNumberUtil.parse(normalized.hasPrefix("+") ? normalized : ("+" + normalized), defaultRegion: nil)
+            return try phoneNumberUtil.format(parsed, numberFormat: .INTERNATIONAL)
         } catch _ {
             return number
         }

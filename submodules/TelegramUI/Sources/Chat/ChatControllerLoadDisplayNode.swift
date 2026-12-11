@@ -5347,6 +5347,12 @@ extension ChatControllerImpl {
                     case .starsBalanceTooLow:
                         strongSelf.presentStarsTopUpForFailedPaidMessage()
                         return
+                    case .fdbMuted:
+                        text = fdbMutedErrorText
+                        moreInfo = false
+                    case .fdbForwardsRestricted:
+                        text = fdbForwardsRestrictedErrorText
+                        moreInfo = false
                     case .nonPremiumMessagesForbidden:
                         if let peer = strongSelf.presentationInterfaceState.renderedPeer?.chatMainPeer {
                             text = strongSelf.presentationData.strings.Conversation_SendMessageErrorNonPremiumForbidden(EnginePeer(peer).compactDisplayTitle).string

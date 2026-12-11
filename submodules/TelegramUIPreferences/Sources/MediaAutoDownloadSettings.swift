@@ -512,10 +512,14 @@ public enum MediaAutoDownloadPeerType {
 public struct InstantPageSourceLocation {
     public var userLocation: MediaResourceUserLocation
     public var peerType: MediaAutoDownloadPeerType
+    /// FDB (Nekogram 96fb1aef parity): true when the Instant View was opened from a copy-protected
+    /// message/peer (noforwards). Disables long-press copy/save/share and opens a secure gallery.
+    public var captureProtected: Bool
     
-    public init(userLocation: MediaResourceUserLocation, peerType: MediaAutoDownloadPeerType) {
+    public init(userLocation: MediaResourceUserLocation, peerType: MediaAutoDownloadPeerType, captureProtected: Bool = false) {
         self.userLocation = userLocation
         self.peerType = peerType
+        self.captureProtected = captureProtected
     }
 }
 

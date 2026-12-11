@@ -1651,7 +1651,7 @@ final class BrowserInstantPageContent: UIView, BrowserContent, UIScrollViewDeleg
         }
         
         if let centralIndex = centralIndex {
-            let controller = InstantPageGalleryController(context: self.context, userLocation: self.sourceLocation.userLocation, webPage: webPage, entries: entries, centralIndex: centralIndex, fromPlayingVideo: fromPlayingVideo, replaceRootController: { _, _ in
+            let controller = InstantPageGalleryController(context: self.context, userLocation: self.sourceLocation.userLocation, webPage: webPage, entries: entries, centralIndex: centralIndex, fromPlayingVideo: fromPlayingVideo, captureProtected: self.isContentProtected, replaceRootController: { _, _ in
             }, baseNavigationController: self.getNavigationController(), getPreloadedResource: { [weak self] url in
                 return self?.getPreloadedResource(url)
             })
@@ -1682,7 +1682,20 @@ final class BrowserInstantPageContent: UIView, BrowserContent, UIScrollViewDeleg
         }
     }
     
+    /// FDB (Nekogram 96fb1aef / 9dd68bc5 parity): protected source message/peer (noforwards), global
+    /// copy-protection or admin-disabled media download all forbid copying, saving and sharing.
+    private var isContentProtected: Bool {
+        if self.sourceLocation.captureProtected {
+            return true
+        }
+        let flags = FdbFeatureFlags.shared.snapshot(for: self.context.account.id)
+        return flags.globalProtectContent || !flags.allowMediaDownload
+    }
+    
     private func longPressMedia(_ media: InstantPageMedia) {
+        if self.isContentProtected {
+            return
+        }
         let controller = makeContextMenuController(actions: [ContextMenuAction(content: .text(title: self.presentationData.strings.Conversation_ContextMenuCopy, accessibilityLabel: self.presentationData.strings.Conversation_ContextMenuCopy), action: { [weak self] in
             if let self, let image = media.media._asMedia() as? TelegramMediaImage {
                 let media = TelegramMediaImage(imageId: EngineMedia.Id(namespace: 0, id: 0), representations: image.representations, immediateThumbnailData: image.immediateThumbnailData, reference: nil, partialReference: nil, flags: [])

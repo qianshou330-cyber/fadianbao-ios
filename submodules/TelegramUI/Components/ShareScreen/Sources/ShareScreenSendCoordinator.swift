@@ -380,6 +380,10 @@ final class ShareScreenSendCoordinator {
                 text = data.strings.Chat_SlowmodeSendError
             case .flood:
                 text = data.strings.Conversation_SendMessageErrorFlood
+            case .fdbMuted:
+                text = fdbMutedErrorText
+            case .fdbForwardsRestricted:
+                text = fdbForwardsRestrictedErrorText
             default:
                 text = data.strings.Chat_SendNotAllowedPeerText(peer.compactDisplayTitle).string
             }
