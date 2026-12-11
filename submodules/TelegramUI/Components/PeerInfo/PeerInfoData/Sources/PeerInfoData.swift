@@ -2726,20 +2726,21 @@ public func peerInfoHeaderButtons(peer: EnginePeer?, cachedData: EngineCachedPee
         }
         var callsAvailable = false
         var videoCallsAvailable = false
+        let fdbFlags = FdbFeatureFlags.shared
         if !user.isDeleted, user.botInfo == nil, !user.flags.contains(.isSupport) {
             if let cachedUserData = cachedData as? CachedUserData {
-                callsAvailable = cachedUserData.voiceCallsAvailable
-                videoCallsAvailable = cachedUserData.videoCallsAvailable
+                callsAvailable = fdbFlags.allowVoiceCall && cachedUserData.voiceCallsAvailable
+                videoCallsAvailable = fdbFlags.allowVideoCall && cachedUserData.videoCallsAvailable
             } else {
-                callsAvailable = true
-                videoCallsAvailable = true
+                callsAvailable = false
+                videoCallsAvailable = false
             }
         }
         if callsAvailable {
             result.append(.call)
-            if videoCallsEnabled && videoCallsAvailable {
-                result.append(.videoCall)
-            }
+        }
+        if videoCallsEnabled && videoCallsAvailable {
+            result.append(.videoCall)
         }
         result.append(.mute)
         if isOpenedFromChat {
@@ -2785,7 +2786,7 @@ public func peerInfoHeaderButtons(peer: EnginePeer?, cachedData: EngineCachedPee
                 canViewStats = false
             }
             
-            if hasVoiceChat || canStartVoiceChat {
+            if FdbFeatureFlags.shared.allowGroupCall && (hasVoiceChat || canStartVoiceChat) {
                 result.append(.voiceChat)
             }
             if case let .broadcast(info) = channel.info, info.flags.contains(.hasMonoforum), !channel.hasPermission(.manageDirect) {
@@ -2844,7 +2845,7 @@ public func peerInfoHeaderButtons(peer: EnginePeer?, cachedData: EngineCachedPee
             canStartVoiceChat = false
         }
 
-        if hasVoiceChat || canStartVoiceChat {
+        if FdbFeatureFlags.shared.allowGroupCall && (hasVoiceChat || canStartVoiceChat) {
             result.append(.voiceChat)
         }
         result.append(.mute)

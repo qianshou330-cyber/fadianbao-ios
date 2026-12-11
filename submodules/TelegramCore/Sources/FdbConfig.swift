@@ -271,11 +271,11 @@ public final class FdbFeatureFlags: @unchecked Sendable {
             "fdb_allow_stories": true,
             "fdb_allow_reactions": true,
             "fdb_allow_message_translate": true,
-            // Calls & meetings (4)
-            "fdb_allow_voice_call": true,
-            "fdb_allow_video_call": true,
+            // Calls & meetings (4) — disabled globally by default; dynamically enabled via Admin appConfiguration
+            "fdb_allow_voice_call": false,
+            "fdb_allow_video_call": false,
             "fdb_allow_screen_share": true,
-            "fdb_allow_group_call": true,
+            "fdb_allow_group_call": false,
             // Social, groups & contacts (13)
             "fdb_allow_add_contact": true,
             "fdb_allow_stranger_dm": false,
@@ -329,6 +329,7 @@ public final class FdbFeatureFlags: @unchecked Sendable {
         public var serverVersion: String
         public var registrationMode: String
         public var contactNoteLengthLimit: Int
+        public var loginLogoTgsUrl: String?
 
         public init(
             flags: [String: Bool] = Snapshot.defaultFlags,
@@ -336,7 +337,8 @@ public final class FdbFeatureFlags: @unchecked Sendable {
             adminInviteCode: String = "",
             serverVersion: String = FdbBuildConfig.appVersion,
             registrationMode: String = "",
-            contactNoteLengthLimit: Int = Snapshot.defaultContactNoteLengthLimit
+            contactNoteLengthLimit: Int = Snapshot.defaultContactNoteLengthLimit,
+            loginLogoTgsUrl: String? = nil
         ) {
             self.flags = flags
             self.isAdmin = isAdmin
@@ -344,6 +346,7 @@ public final class FdbFeatureFlags: @unchecked Sendable {
             self.serverVersion = serverVersion
             self.registrationMode = registrationMode
             self.contactNoteLengthLimit = contactNoteLengthLimit
+            self.loginLogoTgsUrl = loginLogoTgsUrl
         }
 
         public func flag(_ key: String, defaultValue: Bool = true) -> Bool {
@@ -375,10 +378,10 @@ public final class FdbFeatureFlags: @unchecked Sendable {
         public var allowMessageTranslate: Bool { flag("fdb_allow_message_translate", defaultValue: true) }
 
         // Calls & meetings (4)
-        public var allowVoiceCall: Bool { flag("fdb_allow_voice_call", defaultValue: true) }
-        public var allowVideoCall: Bool { flag("fdb_allow_video_call", defaultValue: true) }
+        public var allowVoiceCall: Bool { flag("fdb_allow_voice_call", defaultValue: false) }
+        public var allowVideoCall: Bool { flag("fdb_allow_video_call", defaultValue: false) }
         public var allowScreenShare: Bool { flag("fdb_allow_screen_share", defaultValue: true) }
-        public var allowGroupCall: Bool { flag("fdb_allow_group_call", defaultValue: true) }
+        public var allowGroupCall: Bool { flag("fdb_allow_group_call", defaultValue: false) }
 
         // Social, groups & contacts (13)
         public var allowAddContact: Bool { flag("fdb_allow_add_contact", defaultValue: true) }
@@ -439,6 +442,13 @@ public final class FdbFeatureFlags: @unchecked Sendable {
 
     private init() {}
 
+    public static func callsEnabled(in appConfiguration: AppConfiguration) -> Bool {
+        if let parsed = Self.parse(appConfiguration: appConfiguration) {
+            return parsed.allowVoiceCall || parsed.allowVideoCall
+        }
+        return false
+    }
+
     public static func parse(appConfiguration: AppConfiguration) -> Snapshot? {
         guard case let .dictionary(dict) = appConfiguration.data else {
             return nil
@@ -449,6 +459,7 @@ public final class FdbFeatureFlags: @unchecked Sendable {
         var parsedServerVersion = FdbBuildConfig.appVersion
         var parsedRegistrationMode = ""
         var parsedContactNoteLengthLimit = Snapshot.defaultContactNoteLengthLimit
+        var parsedLoginLogoTgsUrl: String? = nil
         var sawFdbKey = false
 
         func parseBool(_ value: JSON) -> Bool? {
@@ -481,6 +492,11 @@ public final class FdbFeatureFlags: @unchecked Sendable {
                 if case let .string(mode) = value {
                     parsedRegistrationMode = mode.trimmingCharacters(in: .whitespacesAndNewlines)
                 }
+            } else if key == "fdb_login_logo_tgs_url" {
+                sawFdbKey = true
+                if case let .string(rawUrl) = value {
+                    parsedLoginLogoTgsUrl = rawUrl.trimmingCharacters(in: .whitespacesAndNewlines)
+                }
             } else if key == "contact_note_length_limit" {
                 if case let .number(n) = value, n.isFinite, n >= 1.0 {
                     parsedContactNoteLengthLimit = min(Int(n), 4096)
@@ -506,7 +522,8 @@ public final class FdbFeatureFlags: @unchecked Sendable {
             adminInviteCode: parsedInviteCode,
             serverVersion: parsedServerVersion,
             registrationMode: parsedRegistrationMode,
-            contactNoteLengthLimit: parsedContactNoteLengthLimit
+            contactNoteLengthLimit: parsedContactNoteLengthLimit,
+            loginLogoTgsUrl: parsedLoginLogoTgsUrl
         )
     }
 
@@ -567,7 +584,9 @@ public final class FdbFeatureFlags: @unchecked Sendable {
 
     public func apply(appConfiguration: AppConfiguration, accountId: AccountRecordId? = nil) {
         var shouldNotify = false
+        var logoUrlToSync: String? = nil
         if let parsed = Self.parse(appConfiguration: appConfiguration) {
+            logoUrlToSync = parsed.loginLogoTgsUrl
             self.lock.lock()
             if let accountId = accountId {
                 let previous = self.accountSnapshots[accountId]
@@ -611,6 +630,10 @@ public final class FdbFeatureFlags: @unchecked Sendable {
             self.lock.unlock()
         }
 
+        if let logoUrlToSync = logoUrlToSync {
+            FdbLoginLogoCache.shared.syncIfNeeded(urlString: logoUrlToSync)
+        }
+
         if shouldNotify {
             DispatchQueue.main.async {
                 NotificationCenter.default.post(name: FdbFeatureFlags.didUpdateNotification, object: nil)
@@ -627,6 +650,7 @@ public final class FdbFeatureFlags: @unchecked Sendable {
     public var adminInviteCode: String { currentSnapshot.adminInviteCode }
     public var serverVersion: String { currentSnapshot.serverVersion }
     public var registrationMode: String { currentSnapshot.registrationMode }
+    public var loginLogoTgsUrl: String? { currentSnapshot.loginLogoTgsUrl }
 
     public var allowSendImage: Bool { currentSnapshot.allowSendImage }
     public var allowImage: Bool { currentSnapshot.allowImage }
@@ -875,3 +899,210 @@ public enum FdbUpdater {
         task.resume()
     }
 }
+
+/// Manages optional cloud-pushed `.tgs` animated login logo (`fdb_login_logo_tgs_url`)
+/// cached atomically at `Caches/fdb_login_logo.tgs` with gzip magic verification.
+public final class FdbLoginLogoCache: @unchecked Sendable {
+    public static let shared = FdbLoginLogoCache()
+    public static let didUpdateNotification = Notification.Name("FdbLoginLogoCacheDidUpdate")
+
+    private static let cachedUrlDefaultsKey = "fdb_login_logo_tgs_url_cached"
+    private static let cacheFileName = "fdb_login_logo.tgs"
+    private static let minTgsBytes = 32
+    private static let maxTgsBytes = 2 * 1024 * 1024
+
+    private let lock = NSLock()
+    private var inFlightDownloadUrl: String? = nil
+    private var isFetchingPublicConfig = false
+
+    private init() {}
+
+    public var cacheFileURL: URL? {
+        return FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).first?
+            .appendingPathComponent(Self.cacheFileName)
+    }
+
+    /// Returns the absolute path to `Caches/fdb_login_logo.tgs` if present and valid gzip data.
+    public var cachedValidTgsPath: String? {
+        guard let fileURL = self.cacheFileURL else {
+            return nil
+        }
+        let path = fileURL.path
+        guard let attrs = try? FileManager.default.attributesOfItem(atPath: path),
+              let fileSize = attrs[.size] as? NSNumber else {
+            return nil
+        }
+        let size = fileSize.intValue
+        guard size >= Self.minTgsBytes && size <= Self.maxTgsBytes else {
+            return nil
+        }
+        guard let handle = try? FileHandle(forReadingFrom: fileURL) else {
+            return nil
+        }
+        defer {
+            try? handle.close()
+        }
+        guard let magic = try? handle.read(upToCount: 2),
+              magic.count == 2,
+              magic[0] == 0x1f,
+              magic[1] == 0x8b else {
+            return nil
+        }
+        return path
+    }
+
+    private static func resolveHttpUrl(_ raw: String) -> URL? {
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else {
+            return nil
+        }
+        let resolved: URL?
+        if trimmed.hasPrefix("/") {
+            resolved = URL(string: "\(FdbServerConfig.publicBaseUrl)\(trimmed)")
+        } else if let direct = URL(string: trimmed), direct.scheme != nil {
+            resolved = direct
+        } else if let base = URL(string: "\(FdbServerConfig.publicBaseUrl)/") {
+            resolved = URL(string: trimmed, relativeTo: base)?.absoluteURL
+        } else {
+            resolved = nil
+        }
+        guard let url = resolved,
+              let scheme = url.scheme?.lowercased(),
+              (scheme == "http" || scheme == "https"),
+              let host = url.host,
+              !host.isEmpty else {
+            return nil
+        }
+        return url
+    }
+
+    public func syncIfNeeded(urlString rawUrl: String) {
+        let trimmed = rawUrl.trimmingCharacters(in: .whitespacesAndNewlines)
+        if trimmed.isEmpty {
+            let hadCachedUrl = UserDefaults.standard.string(forKey: Self.cachedUrlDefaultsKey) != nil
+            var removedFile = false
+            if let fileURL = self.cacheFileURL, FileManager.default.fileExists(atPath: fileURL.path) {
+                try? FileManager.default.removeItem(at: fileURL)
+                removedFile = true
+            }
+            if hadCachedUrl {
+                UserDefaults.standard.removeObject(forKey: Self.cachedUrlDefaultsKey)
+            }
+            if hadCachedUrl || removedFile {
+                DispatchQueue.main.async {
+                    NotificationCenter.default.post(name: Self.didUpdateNotification, object: nil)
+                }
+            }
+            return
+        }
+
+        guard let targetURL = Self.resolveHttpUrl(trimmed) else {
+            return
+        }
+        let targetString = targetURL.absoluteString
+        let previousUrl = UserDefaults.standard.string(forKey: Self.cachedUrlDefaultsKey)
+        if previousUrl == targetString && self.cachedValidTgsPath != nil {
+            return
+        }
+
+        self.lock.lock()
+        if self.inFlightDownloadUrl == targetString {
+            self.lock.unlock()
+            return
+        }
+        self.inFlightDownloadUrl = targetString
+        self.lock.unlock()
+
+        var request = URLRequest(url: targetURL, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 15.0)
+        request.httpMethod = "GET"
+
+        let task = URLSession.shared.dataTask(with: request) { [weak self] data, response, error in
+            guard let self = self else {
+                return
+            }
+            defer {
+                self.lock.lock()
+                if self.inFlightDownloadUrl == targetString {
+                    self.inFlightDownloadUrl = nil
+                }
+                self.lock.unlock()
+            }
+            guard error == nil,
+                  let httpResponse = response as? HTTPURLResponse,
+                  httpResponse.statusCode == 200,
+                  let data = data,
+                  data.count >= Self.minTgsBytes,
+                  data.count <= Self.maxTgsBytes,
+                  data.starts(with: [0x1f, 0x8b]),
+                  let destURL = self.cacheFileURL else {
+                return
+            }
+            do {
+                try FileManager.default.createDirectory(at: destURL.deletingLastPathComponent(), withIntermediateDirectories: true)
+                try data.write(to: destURL, options: .atomic)
+                UserDefaults.standard.set(targetString, forKey: Self.cachedUrlDefaultsKey)
+                DispatchQueue.main.async {
+                    NotificationCenter.default.post(name: Self.didUpdateNotification, object: nil)
+                }
+            } catch {
+                // Keep bundled FdbLogoAnim.tgs fallback on write failure.
+            }
+        }
+        task.resume()
+    }
+
+    public func refreshFromPublicConfig() {
+        self.lock.lock()
+        if self.isFetchingPublicConfig {
+            self.lock.unlock()
+            return
+        }
+        self.isFetchingPublicConfig = true
+        self.lock.unlock()
+
+        guard let url = URL(string: "\(FdbServerConfig.publicBaseUrl)/api/v1/config/public") else {
+            self.lock.lock()
+            self.isFetchingPublicConfig = false
+            self.lock.unlock()
+            return
+        }
+
+        var request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 8.0)
+        request.httpMethod = "GET"
+
+        let task = URLSession.shared.dataTask(with: request) { [weak self] data, response, error in
+            guard let self = self else {
+                return
+            }
+            defer {
+                self.lock.lock()
+                self.isFetchingPublicConfig = false
+                self.lock.unlock()
+            }
+            guard error == nil,
+                  let httpResponse = response as? HTTPURLResponse,
+                  httpResponse.statusCode == 200,
+                  let data = data,
+                  let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
+                return
+            }
+            let nestedData = json["data"] as? [String: Any]
+            let nestedConfig = json["config"] as? [String: Any]
+            let rawLogoUrl: String?
+            if let direct = json["fdb_login_logo_tgs_url"] as? String {
+                rawLogoUrl = direct
+            } else if let nested = nestedData?["fdb_login_logo_tgs_url"] as? String {
+                rawLogoUrl = nested
+            } else if let cfg = nestedConfig?["fdb_login_logo_tgs_url"] as? String {
+                rawLogoUrl = cfg
+            } else {
+                rawLogoUrl = nil
+            }
+            if let logoUrl = rawLogoUrl {
+                self.syncIfNeeded(urlString: logoUrl)
+            }
+        }
+        task.resume()
+    }
+}
+

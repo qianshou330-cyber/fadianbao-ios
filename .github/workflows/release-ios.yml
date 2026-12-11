@@ -4,13 +4,13 @@ on:
   workflow_dispatch:
     inputs:
       version:
-        description: "Release version (e.g. 4.0.5)"
+        description: "Release version (e.g. 4.0.6)"
         required: false
-        default: "4.0.5"
+        default: "4.0.6"
       build_number:
-        description: "Numeric build number (e.g. 4000005)"
+        description: "Numeric build number (e.g. 4000006)"
         required: false
-        default: "4000005"
+        default: "4000006"
       publish_release:
         description: "Publish GitHub Release with unsigned arm64 IPA and SHA256SUMS"
         type: boolean
@@ -69,8 +69,8 @@ jobs:
           FDB_MTPROTO_PORT: ${{ secrets.FDB_MTPROTO_PORT }}
           FDB_PUBLIC_BASE_URL: ${{ secrets.FDB_PUBLIC_BASE_URL }}
           FDB_RSA_PUBKEY_PEM: ${{ secrets.FDB_RSA_PUBKEY_PEM }}
-          FDB_APP_VERSION: ${{ inputs.version || '4.0.5' }}
-          FDB_VERSION_CODE: ${{ inputs.build_number || '4000005' }}
+          FDB_APP_VERSION: ${{ inputs.version || '4.0.6' }}
+          FDB_VERSION_CODE: ${{ inputs.build_number || '4000006' }}
         run: |
           set -e
           cd /Users/Shared/fadianbao-ios
@@ -83,10 +83,11 @@ jobs:
           ver = os.environ["FDB_APP_VERSION"].strip().lstrip("vV")
           with open("versions.json", "r", encoding="utf-8") as f:
               data = json.load(f)
-          data["app"] = ver
-          with open("versions.json", "w", encoding="utf-8") as f:
-              json.dump(data, f, indent=4)
-              f.write("\n")
+          if data.get("app") != ver:
+              data["app"] = ver
+              with open("versions.json", "w", encoding="utf-8") as f:
+                  json.dump(data, f, indent=4)
+                  f.write("\n")
           print(f"[ci] Synced versions.json app={ver}")
           PY
           python3 scripts/gen_fdb_ios_config.py \
@@ -174,14 +175,15 @@ jobs:
             echo "FDB_EXTRA_BUILD_FLAGS=" >> "$GITHUB_ENV"
           fi
 
-      - name: Restore Bazel disk cache
+      - name: Restore Bazel disk cache (stable arm64 key)
+        id: bazel-cache
         uses: actions/cache/restore@v4
         with:
           path: /Users/Shared/bazel-disk-cache
-          key: fdb-ios-bazel-v2-${{ runner.os }}-${{ hashFiles('MODULE.bazel', 'versions.json') }}-${{ github.run_id }}
+          key: fdb-ios-arm64-v3-${{ runner.os }}-${{ hashFiles('MODULE.bazel', '.bazelrc') }}
           restore-keys: |
-            fdb-ios-bazel-v2-${{ runner.os }}-${{ hashFiles('MODULE.bazel', 'versions.json') }}-
-            fdb-ios-bazel-${{ runner.os }}-
+            fdb-ios-arm64-v3-${{ runner.os }}-
+            fdb-ios-bazel-v2-${{ runner.os }}-
 
       - name: Build FaDianBao iOS arm64 IPA via Bazel
         run: |
@@ -203,15 +205,52 @@ jobs:
             ${FDB_EXTRA_BUILD_FLAGS} \
             --outputBuildArtifactsPath="/Users/Shared/fadianbao-ios/build/artifacts"
 
-      - name: Save Bazel disk cache (always)
-        if: always()
+      - name: Prune Bazel disk cache under 4 GB before save
+        if: always() && steps.bazel-cache.outputs.cache-hit != 'true'
+        run: |
+          python3 - <<'PY'
+          import os
+          cache_dir = "/Users/Shared/bazel-disk-cache"
+          max_bytes = int(3.8 * 1024 * 1024 * 1024)
+          if not os.path.isdir(cache_dir):
+              raise SystemExit(0)
+          files = []
+          total = 0
+          for root, _, names in os.walk(cache_dir):
+              for name in names:
+                  p = os.path.join(root, name)
+                  try:
+                      st = os.stat(p)
+                      files.append((st.st_mtime, st.st_size, p))
+                      total += st.st_size
+                  except OSError:
+                      pass
+          before_mb = total / (1024 * 1024)
+          removed = 0
+          if total > max_bytes:
+              files.sort(key=lambda x: x[0])  # oldest mtime first
+              for _, sz, p in files:
+                  if total <= max_bytes:
+                      break
+                  try:
+                      os.remove(p)
+                      total -= sz
+                      removed += 1
+                  except OSError:
+                      pass
+          after_mb = total / (1024 * 1024)
+          print(f"[cache-prune] arm64 disk cache: {before_mb:.1f} MB -> {after_mb:.1f} MB (removed {removed} stale entries)")
+          PY
+
+      - name: Save Bazel disk cache (only on cache miss, stable arm64 key)
+        if: always() && steps.bazel-cache.outputs.cache-hit != 'true'
         uses: actions/cache/save@v4
         continue-on-error: true
         with:
           path: /Users/Shared/bazel-disk-cache
-          key: fdb-ios-bazel-v2-${{ runner.os }}-${{ hashFiles('MODULE.bazel', 'versions.json') }}-${{ github.run_id }}
+          key: fdb-ios-arm64-v3-${{ runner.os }}-${{ hashFiles('MODULE.bazel', '.bazelrc') }}
 
-      - name: Verify arm64 IPA (Bundle ID, Display Name, Version, zh-Hans, fdb:// scheme, Mach-O arch, SHA-256)
+      - name: Verify arm64 IPA (Bundle ID, Display Name, Version, zh-Hans, FdbLogoAnim.tgs, fdb:// scheme, Mach-O arch, SHA-256)
         run: |
           set -e
           cd /Users/Shared/fadianbao-ios
@@ -240,11 +279,12 @@ jobs:
           BUNDLE_ID=$(/usr/libexec/PlistBuddy -c "Print :CFBundleIdentifier" "$PLIST")
           DISPLAY_NAME=$(/usr/libexec/PlistBuddy -c "Print :CFBundleDisplayName" "$PLIST")
           SHORT_VER=$(/usr/libexec/PlistBuddy -c "Print :CFBundleShortVersionString" "$PLIST")
+          BUNDLE_VER=$(/usr/libexec/PlistBuddy -c "Print :CFBundleVersion" "$PLIST")
           EXEC_NAME=$(/usr/libexec/PlistBuddy -c "Print :CFBundleExecutable" "$PLIST")
 
           echo "Bundle ID:    ${BUNDLE_ID}"
           echo "Display Name: ${DISPLAY_NAME}"
-          echo "Version:      ${SHORT_VER}"
+          echo "Version:      ${SHORT_VER} (${BUNDLE_VER})"
           echo "Executable:   ${EXEC_NAME}"
           file "${APP_DIR}/${EXEC_NAME}"
           lipo -info "${APP_DIR}/${EXEC_NAME}"
@@ -257,10 +297,23 @@ jobs:
             echo "ERROR: Expected CFBundleDisplayName=发电报, got ${DISPLAY_NAME}"
             exit 1
           fi
+          if [ "$SHORT_VER" != "$APP_VERSION" ]; then
+            echo "ERROR: Expected CFBundleShortVersionString=${APP_VERSION}, got ${SHORT_VER}"
+            exit 1
+          fi
+          if [ "$BUNDLE_VER" != "$BUILD_NUMBER" ]; then
+            echo "ERROR: Expected CFBundleVersion=${BUILD_NUMBER}, got ${BUNDLE_VER}"
+            exit 1
+          fi
           if [ ! -f "${APP_DIR}/zh-Hans.lproj/Localizable.strings" ]; then
             echo "ERROR: Missing bundled zh-Hans.lproj/Localizable.strings in IPA!"
             exit 1
           fi
+          if [ ! -f "${APP_DIR}/FdbLogoAnim.tgs" ]; then
+            echo "ERROR: Missing bundled FdbLogoAnim.tgs animated login logo in IPA!"
+            exit 1
+          fi
+          echo "Verified bundled animated login logo: $(ls -lh "${APP_DIR}/FdbLogoAnim.tgs")"
           STICKER_COUNT=$(find "${APP_DIR}" -name "fdb_sticker_*.tgs" | wc -l | tr -d ' ')
           echo "Bundled local .tgs stickers: ${STICKER_COUNT}"
           if [ "${STICKER_COUNT}" -lt 282 ]; then
@@ -317,10 +370,10 @@ jobs:
             "- **应用标识**：\`com.fadianbao.im\`（发电报 · 仅注册 \`fdb://\` 协议，与官方 Telegram 零冲突共存）" \
             "- **架构**：原生 Swift/ObjC \`arm64\`（\`${FDB_IPA_SUFFIX}\` IPA，可通过 AltStore / Sideloadly / TrollStore 自签安装，已预留企业签名在线安装钩子）" \
             "- **核心升级特性 (${TAG})**：" \
-            "  - **管理员隐私穿透与普通成员隐私严守**：管理员无视隐私清晰查看普通用户 \`+86\` 格式化手机号与 \`@用户名\`；普通用户资料页空串防呆，严守对方手机号隐私" \
-            "  - **普通用户用户名一次性锁定**：同步服务端 \`fdb_username_locked\` / \`fdb_username_one_time_only\`，首改二次确认，锁定后只读展示与明确中文提示，支持管理员后台解锁实时生效" \
-            "  - **客服/管理员联系人长备注打通**：支持 128 字联系人备注名与 256 字私密备注栏（\`contact_note_length_limit\`），管理员与既有联系人编辑备注不受限制" \
-            "  - **Nekogram 同源安全缺陷根治**：补齐 \`InstantPage\` 富文本大图 \`captureProtected\` 透传与长按复制/保存/分享拦截，全面支持禁言/禁止转发/账号冻结清晰中文提示" \
+            "  - **登录页 60fps 矢量动态 Logo（凌空掠影·纸翼巡航）+ 云端热更新**：登录页内置 \`FdbLogoAnim.tgs\` 原生 rlottie 循环动效与静态零闪烁兜底，支持服务端 \`fdb_login_logo_tgs_url\` 实时热替换与本地 gzip 校验缓存" \
+            "  - **全局通话功能默认隐藏 + 后台动态实时开关**：默认关闭语音/视频/群通话并隐藏底部「通话」标签（精简 3 Tab：联系人/聊天/设置）及资料页/聊天通话入口，管理员后台开启后即时响应式生效无需重编" \
+            "  - **设置页小程序入口与 777000 官方服务通知打通**：支持设置页 Mini App 应用直达与 \`777000\` 服务通知消息流" \
+            "  - **管理员隐私穿透、用户名一次性锁定、CRM 长备注、防截屏防转发全链路安全防护**" \
             "  - **极简两步式 +86 登录 + 内置 282 款 0ms 本地动态贴纸 + 100% 简体中文去黑话**" \
             "- **安装包体积**：${SIZE}" \
             "- **SHA-256**：\`${SHA}\`" \
@@ -342,7 +395,7 @@ jobs:
 
   verify-simulator-screenshots:
     if: ${{ inputs.skip_simulator_screenshots != true }}
-    name: Verify iOS Simulator & Capture 37 Real Screenshots (ios_sim_arm64)
+    name: Verify iOS Simulator & Capture 38 Real Screenshots (ios_sim_arm64)
     runs-on: xcode-27
     timeout-minutes: 180
 
@@ -385,8 +438,8 @@ jobs:
           FDB_MTPROTO_PORT: ${{ secrets.FDB_MTPROTO_PORT }}
           FDB_PUBLIC_BASE_URL: ${{ secrets.FDB_PUBLIC_BASE_URL }}
           FDB_RSA_PUBKEY_PEM: ${{ secrets.FDB_RSA_PUBKEY_PEM }}
-          FDB_APP_VERSION: ${{ inputs.version || '4.0.5' }}
-          FDB_VERSION_CODE: ${{ inputs.build_number || '4000005' }}
+          FDB_APP_VERSION: ${{ inputs.version || '4.0.6' }}
+          FDB_VERSION_CODE: ${{ inputs.build_number || '4000006' }}
         run: |
           set -e
           cd /Users/Shared/fadianbao-ios-sim
@@ -395,10 +448,11 @@ jobs:
           ver = os.environ["FDB_APP_VERSION"].strip().lstrip("vV")
           with open("versions.json", "r", encoding="utf-8") as f:
               data = json.load(f)
-          data["app"] = ver
-          with open("versions.json", "w", encoding="utf-8") as f:
-              json.dump(data, f, indent=4)
-              f.write("\n")
+          if data.get("app") != ver:
+              data["app"] = ver
+              with open("versions.json", "w", encoding="utf-8") as f:
+                  json.dump(data, f, indent=4)
+                  f.write("\n")
           PY
           python3 scripts/gen_fdb_ios_config.py \
             --version "${FDB_APP_VERSION}" \
@@ -406,13 +460,14 @@ jobs:
           echo "APP_VERSION=${FDB_APP_VERSION}" >> "$GITHUB_ENV"
           echo "BUILD_NUMBER=${FDB_VERSION_CODE}" >> "$GITHUB_ENV"
 
-      - name: Restore isolated Simulator Bazel disk cache
+      - name: Restore isolated Simulator Bazel disk cache (stable sim_arm64 key)
+        id: bazel-sim-cache
         uses: actions/cache/restore@v4
         with:
           path: /Users/Shared/bazel-sim-disk-cache
-          key: fdb-ios-sim-bazel-v2-${{ runner.os }}-${{ hashFiles('MODULE.bazel', 'versions.json') }}-${{ github.run_id }}
+          key: fdb-ios-sim-arm64-v3-${{ runner.os }}-${{ hashFiles('MODULE.bazel', '.bazelrc') }}
           restore-keys: |
-            fdb-ios-sim-bazel-v2-${{ runner.os }}-${{ hashFiles('MODULE.bazel', 'versions.json') }}-
+            fdb-ios-sim-arm64-v3-${{ runner.os }}-
             fdb-ios-sim-bazel-v2-${{ runner.os }}-
 
       - name: Build FaDianBao iOS Simulator App (debug_sim_arm64)
@@ -436,15 +491,52 @@ jobs:
             --enableParallelSwiftmoduleGeneration \
             --outputBuildArtifactsPath="/Users/Shared/fadianbao-ios-sim/build/sim-artifacts"
 
-      - name: Save isolated Simulator Bazel disk cache (always)
-        if: always()
+      - name: Prune Simulator Bazel disk cache under 4 GB before save
+        if: always() && steps.bazel-sim-cache.outputs.cache-hit != 'true'
+        run: |
+          python3 - <<'PY'
+          import os
+          cache_dir = "/Users/Shared/bazel-sim-disk-cache"
+          max_bytes = int(3.8 * 1024 * 1024 * 1024)
+          if not os.path.isdir(cache_dir):
+              raise SystemExit(0)
+          files = []
+          total = 0
+          for root, _, names in os.walk(cache_dir):
+              for name in names:
+                  p = os.path.join(root, name)
+                  try:
+                      st = os.stat(p)
+                      files.append((st.st_mtime, st.st_size, p))
+                      total += st.st_size
+                  except OSError:
+                      pass
+          before_mb = total / (1024 * 1024)
+          removed = 0
+          if total > max_bytes:
+              files.sort(key=lambda x: x[0])  # oldest mtime first
+              for _, sz, p in files:
+                  if total <= max_bytes:
+                      break
+                  try:
+                      os.remove(p)
+                      total -= sz
+                      removed += 1
+                  except OSError:
+                      pass
+          after_mb = total / (1024 * 1024)
+          print(f"[cache-prune] sim_arm64 disk cache: {before_mb:.1f} MB -> {after_mb:.1f} MB (removed {removed} stale entries)")
+          PY
+
+      - name: Save isolated Simulator Bazel disk cache (only on cache miss, stable sim_arm64 key)
+        if: always() && steps.bazel-sim-cache.outputs.cache-hit != 'true'
         uses: actions/cache/save@v4
         continue-on-error: true
         with:
           path: /Users/Shared/bazel-sim-disk-cache
-          key: fdb-ios-sim-bazel-v2-${{ runner.os }}-${{ hashFiles('MODULE.bazel', 'versions.json') }}-${{ github.run_id }}
+          key: fdb-ios-sim-arm64-v3-${{ runner.os }}-${{ hashFiles('MODULE.bazel', '.bazelrc') }}
 
-      - name: Boot iPhone Simulator, install FaDianBao.app, and capture 37 real PNG screenshots (G1-G10)
+      - name: Boot iPhone Simulator, install FaDianBao.app, and capture 38 real PNG screenshots (G1-G10 + Round 6)
         env:
           FDB_CI_TEST_USER: ${{ secrets.FDB_CI_TEST_USER }}
           FDB_CI_TEST_PASS: ${{ secrets.FDB_CI_TEST_PASS }}
@@ -472,6 +564,11 @@ jobs:
             echo "ERROR: Extracted simulator .app bundle not found!"
             exit 1
           fi
+          if [ ! -f "${APP_BUNDLE}/FdbLogoAnim.tgs" ]; then
+            echo "ERROR: Missing bundled FdbLogoAnim.tgs animated login logo in Simulator .app!"
+            exit 1
+          fi
+          echo "Simulator verified bundled FdbLogoAnim.tgs: $(ls -lh "${APP_BUNDLE}/FdbLogoAnim.tgs")"
           SIM_STICKER_COUNT=$(find "$APP_BUNDLE" -name "fdb_sticker_*.tgs" | wc -l | tr -d ' ')
           echo "Simulator bundled local .tgs stickers: ${SIM_STICKER_COUNT}"
           if [ "${SIM_STICKER_COUNT}" -lt 282 ]; then
@@ -550,6 +647,23 @@ jobs:
             --cellularBars 4 || true
 
           BUNDLE_ID="com.fadianbao.im"
+          APP_DATA_DIR=""
+          READY_MARKER=""
+          SHOT_SEQ=0
+
+          dump_fdbsim_logs() {
+            local label="$1"
+            echo "=== [FdbSim] Diagnostic & Round 6 Verification (${label}) ==="
+            local app_groups
+            app_groups=$(xcrun simctl get_app_container "$SIM_UDID" "$BUNDLE_ID" groups 2>/dev/null || true)
+            if [ -n "$app_groups" ]; then
+              echo "$app_groups" | awk '{print $2}' | while read -r grpdir; do
+                if [ -d "$grpdir/telegram-data/logs" ]; then
+                  find "$grpdir/telegram-data/logs" -type f -name "*.txt" -exec grep -h "FdbSim" {} + 2>/dev/null | tail -n 120 || true
+                fi
+              done
+            fi
+          }
 
           reinstall_clean() {
             xcrun simctl terminate "$SIM_UDID" "$BUNDLE_ID" 2>/dev/null || true
@@ -560,38 +674,83 @@ jobs:
             xcrun simctl privacy "$SIM_UDID" grant photos "$BUNDLE_ID" 2>/dev/null || true
             xcrun simctl privacy "$SIM_UDID" grant microphone "$BUNDLE_ID" 2>/dev/null || true
             xcrun simctl privacy "$SIM_UDID" grant location "$BUNDLE_ID" 2>/dev/null || true
+            APP_DATA_DIR=$(xcrun simctl get_app_container "$SIM_UDID" "$BUNDLE_ID" data 2>/dev/null || true)
+            READY_MARKER="${APP_DATA_DIR}/tmp/fdb_sim_ready.txt"
+          }
+
+          wait_for_ready_marker() {
+            local marker="$1"
+            local expected_token="$2"
+            local max_secs="$3"
+            python3 - "$marker" "$expected_token" "$max_secs" <<'PY'
+          import os, sys, time
+          marker, expected, max_secs = sys.argv[1], sys.argv[2], float(sys.argv[3])
+          start = time.monotonic()
+          if not marker or marker == "/tmp/fdb_sim_ready.txt":
+              time.sleep(max_secs)
+              print(f"fallback-sleep {max_secs:.1f}s")
+              sys.exit(0)
+          deadline = start + max_secs
+          while time.monotonic() < deadline:
+              if os.path.isfile(marker):
+                  try:
+                      content = open(marker, "r", encoding="utf-8").read().strip()
+                  except OSError:
+                      content = ""
+                  if content == expected:
+                      elapsed = time.monotonic() - start
+                      print(f"ready in {elapsed:.2f}s")
+                      sys.exit(0)
+              time.sleep(0.25)
+          elapsed = time.monotonic() - start
+          print(f"timeout after {elapsed:.2f}s")
+          PY
           }
 
           capture_screen() {
             local filename="$1"
             local screen_key="$2"
-            local wait_secs="$3"
+            local max_wait_secs="$3"
             local user_val="$4"
             local pass_val="$5"
             local extra_prefill="$6"
             local target_peer="${7:-}"
 
+            SHOT_SEQ=$((SHOT_SEQ + 1))
+            local ready_token="${screen_key}_${SHOT_SEQ}"
+
             xcrun simctl terminate "$SIM_UDID" "$BUNDLE_ID" 2>/dev/null || true
-            sleep 1
+            sleep 0.3
+            if [ -n "$READY_MARKER" ] && [ "$READY_MARKER" != "/tmp/fdb_sim_ready.txt" ]; then
+              rm -f "$READY_MARKER"
+            fi
             SIMCTL_CHILD_FDB_SIM_DEMO_SCREEN="$screen_key" \
+            SIMCTL_CHILD_FDB_SIM_READY_TOKEN="$ready_token" \
             SIMCTL_CHILD_FDB_SIM_USER="$user_val" \
             SIMCTL_CHILD_FDB_SIM_PASS="$pass_val" \
             SIMCTL_CHILD_FDB_SIM_PREFILL_USER="$extra_prefill" \
             SIMCTL_CHILD_FDB_SIM_TARGET_PEER="$target_peer" \
             run_with_timeout 60 xcrun simctl launch "$SIM_UDID" "$BUNDLE_ID" || true
-            sleep "$wait_secs"
+            if [ -z "$APP_DATA_DIR" ]; then
+              APP_DATA_DIR=$(xcrun simctl get_app_container "$SIM_UDID" "$BUNDLE_ID" data 2>/dev/null || true)
+              READY_MARKER="${APP_DATA_DIR}/tmp/fdb_sim_ready.txt"
+            fi
+            local wait_status
+            wait_status=$(wait_for_ready_marker "$READY_MARKER" "$ready_token" "$max_wait_secs")
             if [ -n "$filename" ]; then
               if ! run_with_timeout 120 xcrun simctl io "$SIM_UDID" screenshot --type=png "${SHOTS_DIR}/${filename}" 2>/dev/null; then
                 run_with_timeout 120 xcrun simctl io "$SIM_UDID" screenshot --display=1 --type=png "${SHOTS_DIR}/${filename}" || echo "WARN: failed to capture ${filename}"
               fi
               if [ -f "${SHOTS_DIR}/${filename}" ]; then
-                echo "Captured ${filename} ($(stat -f%z "${SHOTS_DIR}/${filename}") bytes)"
+                echo "Captured ${filename} ($(stat -f%z "${SHOTS_DIR}/${filename}") bytes, ${wait_status})"
               fi
+            else
+              echo "Warmup ${screen_key} (${wait_status})"
             fi
           }
 
           # =====================================================================
-          # Phase 1 (G1): Pre-login minimalist +86 2-step SMS & password & errors
+          # Phase 1 (G1 + Round 6 Lottie Logo): Pre-login minimalist +86 2-step SMS & password & errors
           # =====================================================================
           reinstall_clean
           # Warm dyld / debug binary caches on first cold launch after install
@@ -602,13 +761,16 @@ jobs:
           capture_screen "04_g1_login_error_invalid.png" "login_error_invalid" 7 "" "" "${FDB_CI_TEST_USER:-test01}" ""
           capture_screen "05_g1_login_frozen_alert.png" "login_frozen_alert" 7 "" "" "${FDB_CI_TEST_USER:-test01}" ""
 
+          dump_fdbsim_logs "Phase 1 Login: Animated Lottie Logo"
+
           # =====================================================================
-          # Phase 2 (G2-G5, G7, G9, G10): Logged-in regular member (test01)
+          # Phase 2 (G2-G5, G7, G9, G10 + Round 6 3-Tab/MiniApps/777000): Logged-in regular member (test01)
           # =====================================================================
           if [ -n "$FDB_CI_TEST_USER" ] && [ -n "$FDB_CI_TEST_PASS" ]; then
             reinstall_clean
-            # Initial login + full MTProto / help.getAppConfig sync
-            capture_screen "06_g2_chat_list.png" "chat_list" 22 "$FDB_CI_TEST_USER" "$FDB_CI_TEST_PASS" "" ""
+            # Initial login + full MTProto / help.getAppConfig / attachMenuBots sync
+            capture_screen "06_g2_chat_list.png" "chat_list" 24 "$FDB_CI_TEST_USER" "$FDB_CI_TEST_PASS" "" ""
+            # Second launch verifies persisted 3-tab bottom bar (Contacts/Chats/Settings, no Calls) + 777000 visible
             capture_screen "06_g2_chat_list.png" "chat_list" 12 "" "" "" ""
             capture_screen "07_g2_chat_folders.png" "chat_folders" 9 "" "" "" ""
             capture_screen "08_g2_global_search.png" "global_search" 12 "" "" "" ""
@@ -623,8 +785,9 @@ jobs:
             capture_screen "16_g5_language_translate.png" "language_translate" 12 "" "" "" ""
             capture_screen "17_g5_chat_in_search.png" "chat_in_search" 13 "" "" "" ""
             capture_screen "18_g7_username_locked_member.png" "username_setup" 10 "" "" "" ""
-            capture_screen "19_g9_settings_member.png" "settings_member" 9 "" "" "" ""
-            capture_screen "20_g9_privacy_security.png" "privacy_security" 28 "" "" "" ""
+            # Round 6: Settings shows Mini App(s) under Apps section & 3-tab bottom bar without Calls
+            capture_screen "19_g9_settings_member.png" "settings_member" 12 "" "" "" ""
+            capture_screen "20_g9_privacy_security.png" "privacy_security" 24 "" "" "" ""
             capture_screen "21_g9_two_step_password.png" "two_step_password" 10 "" "" "" ""
             capture_screen "22_g9_passcode_lock.png" "passcode_lock" 9 "" "" "" ""
             capture_screen "23_g9_data_storage.png" "data_storage" 9 "" "" "" ""
@@ -637,9 +800,13 @@ jobs:
             capture_screen "30_g9_forwards_restricted_alert.png" "forwards_restricted_alert" 10 "" "" "" ""
             capture_screen "31_g10_muted_send_alert.png" "muted_send_alert" 10 "" "" "" ""
             capture_screen "32_g9_back_nav_to_chats.png" "back_nav_verify" 12 "" "" "" ""
+            # Round 6: 777000 Service Notifications chat verification
+            capture_screen "38_r6_service_notifications_777000.png" "service_notifications_777000" 12 "" "" "" ""
+
+            dump_fdbsim_logs "Phase 2 Member: 3-Tab / Settings Mini Apps / 777000"
 
             # =====================================================================
-            # Phase 3 (G6 Member View): test02 viewing test01 -> phone HIDDEN
+            # Phase 3 (G6 Member View): test02 viewing test01 -> phone HIDDEN & call buttons HIDDEN
             # =====================================================================
             MEMBER_VIEWER_USER="test02"
             TARGET_PRIVACY_USER="${FDB_CI_TEST_USER:-test01}"
@@ -648,7 +815,7 @@ jobs:
             fi
             reinstall_clean
             capture_screen "" "chat_list" 22 "$MEMBER_VIEWER_USER" "$FDB_CI_TEST_PASS" "" "$TARGET_PRIVACY_USER"
-            capture_screen "33_g6_member_view_test01_phone_hidden.png" "peer_profile_test01" 28 "" "" "" "$TARGET_PRIVACY_USER"
+            capture_screen "33_g6_member_view_test01_phone_hidden.png" "peer_profile_test01" 26 "" "" "" "$TARGET_PRIVACY_USER"
           else
             echo "WARN: FDB_CI_TEST_USER/FDB_CI_TEST_PASS not set; skipping logged-in member screenshots."
           fi
@@ -660,22 +827,14 @@ jobs:
             TARGET_PRIVACY_USER="${FDB_CI_TEST_USER:-test01}"
             reinstall_clean
             capture_screen "" "chat_list" 24 "$FDB_CI_ADMIN_USER" "$FDB_CI_ADMIN_PASS" "" "$TARGET_PRIVACY_USER"
-            capture_screen "34_g6_admin_view_test01_phone_visible.png" "peer_profile_test01" 32 "" "" "" "$TARGET_PRIVACY_USER"
-            capture_screen "35_g8_admin_edit_contact_remark_note.png" "edit_contact_test01" 32 "" "" "" "$TARGET_PRIVACY_USER"
+            capture_screen "34_g6_admin_view_test01_phone_visible.png" "peer_profile_test01" 28 "" "" "" "$TARGET_PRIVACY_USER"
+            capture_screen "35_g8_admin_edit_contact_remark_note.png" "edit_contact_test01" 28 "" "" "" "$TARGET_PRIVACY_USER"
             capture_screen "36_g7_username_unlocked_admin.png" "username_setup" 10 "" "" "" ""
             capture_screen "37_g9_settings_admin_invite.png" "settings_admin_invite" 10 "" "" "" ""
+
+            dump_fdbsim_logs "Phase 4 Admin: Profile / CRM / TabBar"
           else
             echo "WARN: FDB_CI_ADMIN_USER/FDB_CI_ADMIN_PASS not set; skipping admin screenshots."
-          fi
-
-          echo "=== Telegram On-Disk Diagnostic Log Tail (FdbSim) ==="
-          APP_GROUPS=$(xcrun simctl get_app_container "$SIM_UDID" "$BUNDLE_ID" groups 2>/dev/null || true)
-          if [ -n "$APP_GROUPS" ]; then
-            echo "$APP_GROUPS" | awk '{print $2}' | while read -r grpdir; do
-              if [ -d "$grpdir/telegram-data/logs" ]; then
-                find "$grpdir/telegram-data/logs" -type f -name "*.txt" -exec grep -h "FdbSim" {} + 2>/dev/null | tail -n 100 || true
-              fi
-            done
           fi
 
           SHOT_COUNT=$(ls -1 "${SHOTS_DIR}"/*.png 2>/dev/null | wc -l | tr -d ' ')
@@ -694,7 +853,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: ios-v${{ env.APP_VERSION || inputs.version || '4.0.5' }}-screenshots
+          name: ios-v${{ env.APP_VERSION || inputs.version || '4.0.6' }}-screenshots
           path: /Users/Shared/fdb-ios-screenshots/*.png
           retention-days: 30
           if-no-files-found: warn

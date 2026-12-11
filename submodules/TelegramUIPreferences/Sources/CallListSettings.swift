@@ -14,7 +14,7 @@ public struct CallListSettings: Codable, Equatable {
             if let value = self._showTab {
                 return value
             } else {
-                return true
+                return false
             }
         } set {
             self._showTab = newValue

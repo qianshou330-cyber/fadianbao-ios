@@ -5,6 +5,21 @@ public enum FdbBuildConfig {
     public static let defaultHost: String = "127.0.0.1"
     public static let defaultPort: Int32 = 18802
     public static let publicBaseUrl: String = "http://127.0.0.1:18801"
-    public static let appVersion: String = "4.0.5"
-    public static let versionCode: Int32 = 4000005
+    public static var appVersion: String {
+        if let ver = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String {
+            let trimmed = ver.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !trimmed.isEmpty {
+                return trimmed
+            }
+        }
+        return "4.0.0"
+    }
+    public static var versionCode: Int32 {
+        if let raw = Bundle.main.infoDictionary?["CFBundleVersion"] as? String,
+           let code = Int32(raw.trimmingCharacters(in: .whitespacesAndNewlines)),
+           code > 0 {
+            return code
+        }
+        return 4000000
+    }
 }

@@ -816,14 +816,18 @@ final class AuthorizedApplicationContext {
             }
         })
         
-        let showCallsTabSignal = context.sharedContext.accountManager.sharedData(keys: [ApplicationSpecificSharedDataKeys.callListSettings])
-        |> map { sharedData -> Bool in
-            var value = CallListSettings.defaultSettings.showTab
-            if let settings = sharedData.entries[ApplicationSpecificSharedDataKeys.callListSettings]?.get(CallListSettings.self) {
-                value = settings.showTab
-            }
-            return value
+        let callListSettingsSignal = context.sharedContext.accountManager.sharedData(keys: [ApplicationSpecificSharedDataKeys.callListSettings])
+        |> map { sharedData -> CallListSettings in
+            return sharedData.entries[ApplicationSpecificSharedDataKeys.callListSettings]?.get(CallListSettings.self) ?? .defaultSettings
         }
+        let showCallsTabSignal = combineLatest(callListSettingsSignal, context.appConfiguration)
+        |> map { settings, appConfiguration -> Bool in
+            guard FdbFeatureFlags.callsEnabled(in: appConfiguration) else {
+                return false
+            }
+            return settings._showTab ?? true
+        }
+        |> distinctUntilChanged
         self.showCallsTabDisposable = (showCallsTabSignal |> deliverOnMainQueue).start(next: { [weak self] value in
             if let strongSelf = self {
                 if strongSelf.showCallsTab != value {
@@ -863,6 +867,7 @@ final class AuthorizedApplicationContext {
     
     deinit {
         self.context.account.postbox.clearCaches()
+        self.showCallsTabDisposable?.dispose()
         self.showNewsTabDisposable?.dispose()
         self.context.account.shouldKeepOnlinePresence.set(.single(false))
         self.context.account.shouldBeServiceTaskMaster.set(.single(.never))

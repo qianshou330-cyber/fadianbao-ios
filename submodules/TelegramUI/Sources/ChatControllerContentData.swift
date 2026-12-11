@@ -132,7 +132,7 @@ extension ChatControllerImpl {
             var pinnedMessage: ChatPinnedMessage?
             var pinnedMessageSkeletonId: EngineMessage.Id?
             var peerIsBlocked: Bool = false
-            var callsAvailable: Bool = true
+            var callsAvailable: Bool = false
             var callsPrivate: Bool = false
             var activeGroupCallInfo: ChatActiveGroupCallInfo?
             var slowmodeState: ChatSlowmodeState?
@@ -1946,10 +1946,12 @@ extension ChatControllerImpl {
 
                     var pinnedMessageId: MessageId?
                     var peerIsBlocked: Bool = false
-                    var callsAvailable: Bool = true
+                    var callsAvailable: Bool = false
                     var callsPrivate: Bool = false
                     var activeGroupCallInfo: ChatActiveGroupCallInfo?
                     var slowmodeState: ChatSlowmodeState?
+                    let fdbFlags = FdbFeatureFlags.shared
+                    let fdbCallsAllowed = fdbFlags.allowVoiceCall || fdbFlags.allowVideoCall
                     if let cachedData = combinedInitialData.cachedData as? CachedChannelData {
                         pinnedMessageId = cachedData.pinnedMessageId
                         
@@ -1962,17 +1964,17 @@ extension ChatControllerImpl {
                                 slowmodeState = ChatSlowmodeState(timeout: timeout, variant: .timestamp(slowmodeUntilTimestamp))
                             }
                         }
-                        if let activeCall = cachedData.activeCall {
+                        if fdbFlags.allowGroupCall, let activeCall = cachedData.activeCall {
                             activeGroupCallInfo = ChatActiveGroupCallInfo(activeCall: activeCall)
                         }
                     } else if let cachedData = combinedInitialData.cachedData as? CachedUserData {
                         peerIsBlocked = cachedData.isBlocked
-                        callsAvailable = cachedData.voiceCallsAvailable
+                        callsAvailable = fdbCallsAllowed && cachedData.voiceCallsAvailable
                         callsPrivate = cachedData.callsPrivate
                         pinnedMessageId = cachedData.pinnedMessageId
                     } else if let cachedData = combinedInitialData.cachedData as? CachedGroupData {
                         pinnedMessageId = cachedData.pinnedMessageId
-                        if let activeCall = cachedData.activeCall {
+                        if fdbFlags.allowGroupCall, let activeCall = cachedData.activeCall {
                             activeGroupCallInfo = ChatActiveGroupCallInfo(activeCall: activeCall)
                         }
                     } else if let _ = combinedInitialData.cachedData as? CachedSecretChatData {
@@ -2376,6 +2378,8 @@ extension ChatControllerImpl {
                     var slowmodeState: ChatSlowmodeState?
                     var activeGroupCallInfo: ChatActiveGroupCallInfo?
                     var inviteRequestsPending: Int32?
+                    let fdbFlags = FdbFeatureFlags.shared
+                    let fdbCallsAllowed = fdbFlags.allowVoiceCall || fdbFlags.allowVideoCall
                     if let cachedData = cachedData as? CachedChannelData {
                         pinnedMessageId = cachedData.pinnedMessageId
                         if !canBypassRestrictions(boostsToUnrestrict: strongSelf.state.boostsToUnrestrict, appliedBoosts: strongSelf.state.appliedBoosts) {
@@ -2387,13 +2391,13 @@ extension ChatControllerImpl {
                                 }
                             }
                         }
-                        if let activeCall = cachedData.activeCall {
+                        if fdbFlags.allowGroupCall, let activeCall = cachedData.activeCall {
                             activeGroupCallInfo = ChatActiveGroupCallInfo(activeCall: activeCall)
                         }
                         inviteRequestsPending = cachedData.inviteRequestsPending
                     } else if let cachedData = cachedData as? CachedUserData {
                         peerIsBlocked = cachedData.isBlocked
-                        callsAvailable = cachedData.voiceCallsAvailable
+                        callsAvailable = fdbCallsAllowed && cachedData.voiceCallsAvailable
                         callsPrivate = cachedData.callsPrivate
                         pinnedMessageId = cachedData.pinnedMessageId
                         voiceMessagesAvailable = cachedData.voiceMessagesAvailable
@@ -2406,7 +2410,7 @@ extension ChatControllerImpl {
                         #endif
                     } else if let cachedData = cachedData as? CachedGroupData {
                         pinnedMessageId = cachedData.pinnedMessageId
-                        if let activeCall = cachedData.activeCall {
+                        if fdbFlags.allowGroupCall, let activeCall = cachedData.activeCall {
                             activeGroupCallInfo = ChatActiveGroupCallInfo(activeCall: activeCall)
                         }
                         inviteRequestsPending = cachedData.inviteRequestsPending

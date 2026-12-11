@@ -5,12 +5,27 @@ import AsyncDisplayKit
 import TelegramCore
 import SwiftSignalKit
 import TelegramPresentationData
+import AnimatedStickerNode
+import TelegramAnimatedStickerNode
 
 public final class FdbAuthViewController: ViewController, UITextFieldDelegate {
     private enum AuthStep: Equatable {
         case phoneStep1
         case otpStep2
         case passwordLogin
+    }
+
+    private final class LogoAnimationSlot {
+        let container: UIView
+        let fallbackImageView: UIImageView
+        let size: CGFloat
+        var animationNode: DefaultAnimatedStickerNodeImpl?
+
+        init(container: UIView, fallbackImageView: UIImageView, size: CGFloat) {
+            self.container = container
+            self.fallbackImageView = fallbackImageView
+            self.size = size
+        }
     }
 
     private let accountManager: AccountManager<TelegramAccountManagerTypes>
@@ -30,6 +45,7 @@ public final class FdbAuthViewController: ViewController, UITextFieldDelegate {
     private var didRunSimulatorAutomation = false
     #endif
     private var opsTapTimestamps: [CFAbsoluteTime] = []
+    private var logoAnimationSlots: [LogoAnimationSlot] = []
 
     private var currentStep: AuthStep = .phoneStep1
     private var currentPhone: String = ""
@@ -119,6 +135,11 @@ public final class FdbAuthViewController: ViewController, UITextFieldDelegate {
         self.smsDisposable.dispose()
         self.preLoginConfigDisposable.dispose()
         self.actionDisposable.dispose()
+        for slot in self.logoAnimationSlots {
+            slot.animationNode?.visibility = false
+            slot.animationNode?.reset()
+        }
+        self.logoAnimationSlots.removeAll()
         NotificationCenter.default.removeObserver(self)
     }
 
@@ -195,6 +216,7 @@ public final class FdbAuthViewController: ViewController, UITextFieldDelegate {
         self.updateOtpBoxAppearance(focused: false)
         self.updateResendButtonState()
         self.fetchPreLoginAppConfig()
+        FdbLoginLogoCache.shared.refreshFromPublicConfig()
 
         NotificationCenter.default.addObserver(
             self,
@@ -208,13 +230,29 @@ public final class FdbAuthViewController: ViewController, UITextFieldDelegate {
             name: FdbFeatureFlags.didUpdateNotification,
             object: nil
         )
+        NotificationCenter.default.addObserver(
+            self,
+            selector: #selector(self.loginLogoCacheUpdated),
+            name: FdbLoginLogoCache.didUpdateNotification,
+            object: nil
+        )
     }
 
     override public func viewDidAppear(_ animated: Bool) {
         super.viewDidAppear(animated)
+        for slot in self.logoAnimationSlots {
+            slot.animationNode?.visibility = true
+        }
         #if targetEnvironment(simulator)
         self.runSimulatorDemoHookIfNeeded()
         #endif
+    }
+
+    override public func viewWillDisappear(_ animated: Bool) {
+        super.viewWillDisappear(animated)
+        for slot in self.logoAnimationSlots {
+            slot.animationNode?.visibility = false
+        }
     }
 
     // MARK: - View Construction
@@ -251,6 +289,64 @@ public final class FdbAuthViewController: ViewController, UITextFieldDelegate {
         }
 
         NSLayoutConstraint.activate(constraints)
+    }
+
+    private func resolvedLogoSourceName() -> String {
+        if let cachedPath = FdbLoginLogoCache.shared.cachedValidTgsPath {
+            return cachedPath
+        }
+        return "FdbLogoAnim"
+    }
+
+    private func mountAnimatedLogo(into slot: LogoAnimationSlot, sourceName: String) {
+        if let previous = slot.animationNode {
+            previous.visibility = false
+            previous.reset()
+            previous.view.removeFromSuperview()
+            slot.animationNode = nil
+        }
+
+        slot.fallbackImageView.alpha = 1.0
+
+        let animNode = DefaultAnimatedStickerNodeImpl()
+        animNode.isUserInteractionEnabled = false
+        animNode.overrideVisibility = true
+        animNode.frame = CGRect(origin: .zero, size: CGSize(width: slot.size, height: slot.size))
+        animNode.updateLayout(size: CGSize(width: slot.size, height: slot.size))
+
+        let animView = animNode.view
+        animView.translatesAutoresizingMaskIntoConstraints = false
+        animView.isUserInteractionEnabled = false
+        animView.backgroundColor = .clear
+        slot.container.addSubview(animView)
+        NSLayoutConstraint.activate([
+            animView.topAnchor.constraint(equalTo: slot.container.topAnchor),
+            animView.bottomAnchor.constraint(equalTo: slot.container.bottomAnchor),
+            animView.leadingAnchor.constraint(equalTo: slot.container.leadingAnchor),
+            animView.trailingAnchor.constraint(equalTo: slot.container.trailingAnchor),
+        ])
+
+        animNode.started = { [weak fallbackView = slot.fallbackImageView] in
+            #if targetEnvironment(simulator)
+            Logger.shared.log("FdbSim", "login logo anim started source=\(sourceName)")
+            #endif
+            guard let fallbackView = fallbackView else {
+                return
+            }
+            UIView.animate(withDuration: 0.16) {
+                fallbackView.alpha = 0.0
+            }
+        }
+
+        animNode.setup(
+            source: AnimatedStickerNodeLocalFileSource(name: sourceName),
+            width: 256,
+            height: 256,
+            playbackMode: .loop,
+            mode: .direct(cachePathPrefix: nil)
+        )
+        animNode.visibility = true
+        slot.animationNode = animNode
     }
 
     private func makeBrandLogoHeader(size: CGFloat) -> UIView {
@@ -316,6 +412,11 @@ public final class FdbAuthViewController: ViewController, UITextFieldDelegate {
         shadowHolder.addSubview(container)
         wrapper.addSubview(shadowHolder)
         NSLayoutConstraint.activate(constraints)
+
+        let slot = LogoAnimationSlot(container: container, fallbackImageView: logoImageView, size: size)
+        self.logoAnimationSlots.append(slot)
+        self.mountAnimatedLogo(into: slot, sourceName: self.resolvedLogoSourceName())
+
         return wrapper
     }
 
@@ -1313,10 +1414,18 @@ public final class FdbAuthViewController: ViewController, UITextFieldDelegate {
     @objc private func serverConfigChanged() {
         self.preLoginConfigLoaded = false
         self.fetchPreLoginAppConfig()
+        FdbLoginLogoCache.shared.refreshFromPublicConfig()
     }
 
     @objc private func featureFlagsChanged() {
         self.updateInvitePlaceholder()
+    }
+
+    @objc private func loginLogoCacheUpdated() {
+        let sourceName = self.resolvedLogoSourceName()
+        for slot in self.logoAnimationSlots {
+            self.mountAnimatedLogo(into: slot, sourceName: sourceName)
+        }
     }
 
     @objc private func handleVersionOpsTap() {
@@ -1493,6 +1602,14 @@ public final class FdbAuthViewController: ViewController, UITextFieldDelegate {
     // MARK: - Simulator Demo Hooks
 
     #if targetEnvironment(simulator)
+    private func fdbSimSignalReady(screen: String, settle: TimeInterval) {
+        let token = ProcessInfo.processInfo.environment["FDB_SIM_READY_TOKEN"] ?? screen
+        DispatchQueue.main.asyncAfter(deadline: .now() + settle) {
+            let path = (NSTemporaryDirectory() as NSString).appendingPathComponent("fdb_sim_ready.txt")
+            try? token.write(toFile: path, atomically: true, encoding: .utf8)
+        }
+    }
+
     private func runSimulatorDemoHookIfNeeded() {
         guard !self.didRunSimulatorAutomation else {
             return
@@ -1504,7 +1621,7 @@ public final class FdbAuthViewController: ViewController, UITextFieldDelegate {
         self.didRunSimulatorAutomation = true
         switch screen {
         case "cold_launch_zh":
-            break
+            self.fdbSimSignalReady(screen: screen, settle: 1.8)
         case "otp_step2", "otp_step2_animated":
             let previewPhone = env["FDB_SIM_PREFILL_PHONE"].flatMap { $0.isEmpty ? nil : $0 } ?? "13800138000"
             let normalized = self.normalizeChinaMobile(previewPhone)
@@ -1517,31 +1634,35 @@ public final class FdbAuthViewController: ViewController, UITextFieldDelegate {
             self.updateOtpBoxAppearance(focused: true, highlightSlotIndex: 3)
             self.startSmsCountdown(seconds: 59)
             self.transition(to: .otpStep2, forward: true, animated: true, focusAfter: false)
+            self.fdbSimSignalReady(screen: screen, settle: 1.1)
         case "password_mode", "login_screen":
             if let prefillUser = env["FDB_SIM_PREFILL_USER"], !prefillUser.isEmpty {
                 self.usernameField.text = prefillUser
             }
             self.transition(to: .passwordLogin, forward: true, animated: true, focusAfter: false)
+            self.fdbSimSignalReady(screen: screen, settle: 1.1)
         case "login_error_invalid":
             let prefillUser = env["FDB_SIM_PREFILL_USER"].flatMap { $0.isEmpty ? nil : $0 } ?? "test01"
             self.usernameField.text = prefillUser
             self.passwordField.text = "WrongPass"
             self.transition(to: .passwordLogin, forward: true, animated: false, focusAfter: false)
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { [weak self] in
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) { [weak self] in
                 guard let self else { return }
                 self.passwordErrorLabel.text = "账号或密码错误"
                 self.passwordErrorLabel.isHidden = false
+                self.fdbSimSignalReady(screen: screen, settle: 0.6)
             }
         case "login_frozen_alert":
             let prefillUser = env["FDB_SIM_PREFILL_USER"].flatMap { $0.isEmpty ? nil : $0 } ?? "test01"
             self.usernameField.text = prefillUser
             self.passwordField.text = "********"
             self.transition(to: .passwordLogin, forward: true, animated: false, focusAfter: false)
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.8) { [weak self] in
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { [weak self] in
                 guard let self else { return }
                 self.passwordErrorLabel.text = fdbAccountFrozenErrorText
                 self.passwordErrorLabel.isHidden = false
                 self.presentSimpleAlert(title: "账号已冻结", message: fdbAccountFrozenErrorText)
+                self.fdbSimSignalReady(screen: screen, settle: 0.9)
             }
         default:
             if let user = env["FDB_SIM_USER"], !user.isEmpty,
@@ -1551,7 +1672,7 @@ public final class FdbAuthViewController: ViewController, UITextFieldDelegate {
                 self.usernameField.text = user
                 self.passwordField.text = pass
                 NSLog("[FdbSim] auth screen=%@ user=%@", screen, user)
-                DispatchQueue.main.asyncAfter(deadline: .now() + 1.0) { [weak self] in
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.8) { [weak self] in
                     self?.performPasswordLogin(username: user, password: pass)
                 }
             }
