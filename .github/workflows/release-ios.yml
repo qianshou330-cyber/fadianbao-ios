@@ -61,7 +61,8 @@ jobs:
           df -h
           sudo mkdir -p /Users/Shared
           sudo rm -rf /Users/Shared/fadianbao-ios
-          cp -R "$GITHUB_WORKSPACE" /Users/Shared/fadianbao-ios
+          mkdir -p /Users/Shared/fadianbao-ios
+          rsync -a --exclude='.git' "$GITHUB_WORKSPACE/" /Users/Shared/fadianbao-ios/
 
       - name: Sync dynamic release version & materialize private MTProto config (never logged)
         env:
@@ -175,15 +176,14 @@ jobs:
             echo "FDB_EXTRA_BUILD_FLAGS=" >> "$GITHUB_ENV"
           fi
 
-      - name: Restore Bazel disk cache (stable arm64 key)
+      - name: Restore Bazel disk cache (stable arm64 v4 key)
         id: bazel-cache
         uses: actions/cache/restore@v4
         with:
           path: /Users/Shared/bazel-disk-cache
-          key: fdb-ios-arm64-v3-${{ runner.os }}-${{ hashFiles('MODULE.bazel', '.bazelrc') }}
+          key: fdb-ios-arm64-v4-${{ runner.os }}-${{ hashFiles('MODULE.bazel', '.bazelrc') }}
           restore-keys: |
-            fdb-ios-arm64-v3-${{ runner.os }}-
-            fdb-ios-bazel-v2-${{ runner.os }}-
+            fdb-ios-arm64-v4-${{ runner.os }}-
 
       - name: Build FaDianBao iOS arm64 IPA via Bazel
         run: |
@@ -205,50 +205,15 @@ jobs:
             ${FDB_EXTRA_BUILD_FLAGS} \
             --outputBuildArtifactsPath="/Users/Shared/fadianbao-ios/build/artifacts"
 
-      - name: Prune Bazel disk cache under 4 GB before save
-        if: always() && steps.bazel-cache.outputs.cache-hit != 'true'
-        run: |
-          python3 - <<'PY'
-          import os
-          cache_dir = "/Users/Shared/bazel-disk-cache"
-          max_bytes = int(3.8 * 1024 * 1024 * 1024)
-          if not os.path.isdir(cache_dir):
-              raise SystemExit(0)
-          files = []
-          total = 0
-          for root, _, names in os.walk(cache_dir):
-              for name in names:
-                  p = os.path.join(root, name)
-                  try:
-                      st = os.stat(p)
-                      files.append((st.st_mtime, st.st_size, p))
-                      total += st.st_size
-                  except OSError:
-                      pass
-          before_mb = total / (1024 * 1024)
-          removed = 0
-          if total > max_bytes:
-              files.sort(key=lambda x: x[0])  # oldest mtime first
-              for _, sz, p in files:
-                  if total <= max_bytes:
-                      break
-                  try:
-                      os.remove(p)
-                      total -= sz
-                      removed += 1
-                  except OSError:
-                      pass
-          after_mb = total / (1024 * 1024)
-          print(f"[cache-prune] arm64 disk cache: {before_mb:.1f} MB -> {after_mb:.1f} MB (removed {removed} stale entries)")
-          PY
+          du -sh /Users/Shared/bazel-disk-cache || true
 
-      - name: Save Bazel disk cache (only on cache miss, stable arm64 key)
-        if: always() && steps.bazel-cache.outputs.cache-hit != 'true'
+      - name: Save Bazel disk cache (only on cache miss, intact arm64 v4 key)
+        if: success() && steps.bazel-cache.outputs.cache-hit != 'true'
         uses: actions/cache/save@v4
         continue-on-error: true
         with:
           path: /Users/Shared/bazel-disk-cache
-          key: fdb-ios-arm64-v3-${{ runner.os }}-${{ hashFiles('MODULE.bazel', '.bazelrc') }}
+          key: fdb-ios-arm64-v4-${{ runner.os }}-${{ hashFiles('MODULE.bazel', '.bazelrc') }}
 
       - name: Verify arm64 IPA (Bundle ID, Display Name, Version, zh-Hans, FdbLogoAnim.tgs, fdb:// scheme, Mach-O arch, SHA-256)
         run: |
@@ -397,7 +362,7 @@ jobs:
     if: ${{ inputs.skip_simulator_screenshots != true }}
     name: Verify iOS Simulator & Capture 38 Real Screenshots (ios_sim_arm64)
     runs-on: xcode-27
-    timeout-minutes: 180
+    timeout-minutes: 240
 
     steps:
       - name: Checkout repository
@@ -430,7 +395,8 @@ jobs:
           df -h
           sudo mkdir -p /Users/Shared
           sudo rm -rf /Users/Shared/fadianbao-ios-sim
-          cp -R "$GITHUB_WORKSPACE" /Users/Shared/fadianbao-ios-sim
+          mkdir -p /Users/Shared/fadianbao-ios-sim
+          rsync -a --exclude='.git' "$GITHUB_WORKSPACE/" /Users/Shared/fadianbao-ios-sim/
 
       - name: Materialize MTProto build config for simulator build
         env:
@@ -460,15 +426,14 @@ jobs:
           echo "APP_VERSION=${FDB_APP_VERSION}" >> "$GITHUB_ENV"
           echo "BUILD_NUMBER=${FDB_VERSION_CODE}" >> "$GITHUB_ENV"
 
-      - name: Restore isolated Simulator Bazel disk cache (stable sim_arm64 key)
+      - name: Restore isolated Simulator Bazel disk cache (stable sim_arm64 v4 key)
         id: bazel-sim-cache
         uses: actions/cache/restore@v4
         with:
           path: /Users/Shared/bazel-sim-disk-cache
-          key: fdb-ios-sim-arm64-v3-${{ runner.os }}-${{ hashFiles('MODULE.bazel', '.bazelrc') }}
+          key: fdb-ios-sim-arm64-v4-${{ runner.os }}-${{ hashFiles('MODULE.bazel', '.bazelrc') }}
           restore-keys: |
-            fdb-ios-sim-arm64-v3-${{ runner.os }}-
-            fdb-ios-sim-bazel-v2-${{ runner.os }}-
+            fdb-ios-sim-arm64-v4-${{ runner.os }}-
 
       - name: Build FaDianBao iOS Simulator App (debug_sim_arm64)
         run: |
@@ -491,50 +456,15 @@ jobs:
             --enableParallelSwiftmoduleGeneration \
             --outputBuildArtifactsPath="/Users/Shared/fadianbao-ios-sim/build/sim-artifacts"
 
-      - name: Prune Simulator Bazel disk cache under 4 GB before save
-        if: always() && steps.bazel-sim-cache.outputs.cache-hit != 'true'
-        run: |
-          python3 - <<'PY'
-          import os
-          cache_dir = "/Users/Shared/bazel-sim-disk-cache"
-          max_bytes = int(3.8 * 1024 * 1024 * 1024)
-          if not os.path.isdir(cache_dir):
-              raise SystemExit(0)
-          files = []
-          total = 0
-          for root, _, names in os.walk(cache_dir):
-              for name in names:
-                  p = os.path.join(root, name)
-                  try:
-                      st = os.stat(p)
-                      files.append((st.st_mtime, st.st_size, p))
-                      total += st.st_size
-                  except OSError:
-                      pass
-          before_mb = total / (1024 * 1024)
-          removed = 0
-          if total > max_bytes:
-              files.sort(key=lambda x: x[0])  # oldest mtime first
-              for _, sz, p in files:
-                  if total <= max_bytes:
-                      break
-                  try:
-                      os.remove(p)
-                      total -= sz
-                      removed += 1
-                  except OSError:
-                      pass
-          after_mb = total / (1024 * 1024)
-          print(f"[cache-prune] sim_arm64 disk cache: {before_mb:.1f} MB -> {after_mb:.1f} MB (removed {removed} stale entries)")
-          PY
+          du -sh /Users/Shared/bazel-sim-disk-cache || true
 
-      - name: Save isolated Simulator Bazel disk cache (only on cache miss, stable sim_arm64 key)
-        if: always() && steps.bazel-sim-cache.outputs.cache-hit != 'true'
+      - name: Save isolated Simulator Bazel disk cache (only on cache miss, intact sim_arm64 v4 key)
+        if: success() && steps.bazel-sim-cache.outputs.cache-hit != 'true'
         uses: actions/cache/save@v4
         continue-on-error: true
         with:
           path: /Users/Shared/bazel-sim-disk-cache
-          key: fdb-ios-sim-arm64-v3-${{ runner.os }}-${{ hashFiles('MODULE.bazel', '.bazelrc') }}
+          key: fdb-ios-sim-arm64-v4-${{ runner.os }}-${{ hashFiles('MODULE.bazel', '.bazelrc') }}
 
       - name: Boot iPhone Simulator, install FaDianBao.app, and capture 38 real PNG screenshots (G1-G10 + Round 6)
         env:
@@ -666,14 +596,10 @@ jobs:
           }
 
           reinstall_clean() {
-            xcrun simctl terminate "$SIM_UDID" "$BUNDLE_ID" 2>/dev/null || true
-            xcrun simctl uninstall "$SIM_UDID" "$BUNDLE_ID" 2>/dev/null || true
+            run_with_timeout 15 xcrun simctl terminate "$SIM_UDID" "$BUNDLE_ID" 2>/dev/null || true
+            run_with_timeout 30 xcrun simctl uninstall "$SIM_UDID" "$BUNDLE_ID" 2>/dev/null || true
             run_with_timeout 120 xcrun simctl install "$SIM_UDID" "$APP_BUNDLE"
-            xcrun simctl privacy "$SIM_UDID" grant all "$BUNDLE_ID" 2>/dev/null || true
-            xcrun simctl privacy "$SIM_UDID" grant contacts "$BUNDLE_ID" 2>/dev/null || true
-            xcrun simctl privacy "$SIM_UDID" grant photos "$BUNDLE_ID" 2>/dev/null || true
-            xcrun simctl privacy "$SIM_UDID" grant microphone "$BUNDLE_ID" 2>/dev/null || true
-            xcrun simctl privacy "$SIM_UDID" grant location "$BUNDLE_ID" 2>/dev/null || true
+            run_with_timeout 30 xcrun simctl privacy "$SIM_UDID" grant all "$BUNDLE_ID" 2>/dev/null || true
             APP_DATA_DIR=$(xcrun simctl get_app_container "$SIM_UDID" "$BUNDLE_ID" data 2>/dev/null || true)
             READY_MARKER="${APP_DATA_DIR}/tmp/fdb_sim_ready.txt"
           }
@@ -719,7 +645,7 @@ jobs:
             SHOT_SEQ=$((SHOT_SEQ + 1))
             local ready_token="${screen_key}_${SHOT_SEQ}"
 
-            xcrun simctl terminate "$SIM_UDID" "$BUNDLE_ID" 2>/dev/null || true
+            run_with_timeout 15 xcrun simctl terminate "$SIM_UDID" "$BUNDLE_ID" 2>/dev/null || true
             sleep 0.3
             if [ -n "$READY_MARKER" ] && [ "$READY_MARKER" != "/tmp/fdb_sim_ready.txt" ]; then
               rm -f "$READY_MARKER"
