@@ -176,14 +176,49 @@ jobs:
             echo "FDB_EXTRA_BUILD_FLAGS=" >> "$GITHUB_ENV"
           fi
 
-      - name: Restore Bazel disk cache (stable arm64 v4 key)
+      - name: Restore arm64 Bazel disk cache from private HK OSS (unlimited, zero eviction)
         id: bazel-cache
-        uses: actions/cache/restore@v4
-        with:
-          path: /Users/Shared/bazel-disk-cache
-          key: fdb-ios-arm64-v4-${{ runner.os }}-${{ hashFiles('MODULE.bazel', '.bazelrc') }}
-          restore-keys: |
-            fdb-ios-arm64-v4-${{ runner.os }}-
+        env:
+          OSS_CACHE_BUCKET: ${{ secrets.OSS_CACHE_BUCKET }}
+          OSS_CACHE_ENDPOINT: ${{ secrets.OSS_CACHE_ENDPOINT }}
+          OSS_CACHE_AK: ${{ secrets.OSS_CACHE_AK }}
+          OSS_CACHE_SK: ${{ secrets.OSS_CACHE_SK }}
+        run: |
+          set -e
+          mkdir -p /Users/Shared/bazel-disk-cache
+          DEPS_HASH=$(shasum -a 256 MODULE.bazel .bazelrc | shasum -a 256 | awk '{print substr($1,1,16)}')
+          echo "BAZEL_DEPS_HASH=${DEPS_HASH}" >> "$GITHUB_ENV"
+          echo "OSS_ARM64_CACHE_HIT=false" >> "$GITHUB_ENV"
+          if [ -z "${OSS_CACHE_BUCKET}" ] || [ -z "${OSS_CACHE_AK}" ]; then
+            echo "[OSS-CACHE] OSS_CACHE_* secrets not configured; proceeding with cold Bazel cache"
+            exit 0
+          fi
+          command -v zstd >/dev/null 2>&1 || brew install zstd
+          curl -fsSL https://gosspublic.alicdn.com/ossutil/1.7.19/ossutil-v1.7.19-mac-arm64.zip -o /tmp/ossutil.zip
+          rm -rf /tmp/ossutil_dir && unzip -q -o /tmp/ossutil.zip -d /tmp/ossutil_dir
+          OSSBIN=$(find /tmp/ossutil_dir -type f -name 'ossutil*' | head -n 1)
+          chmod +x "$OSSBIN"
+          sudo install -m 0755 "$OSSBIN" /usr/local/bin/ossutil
+          rm -rf /tmp/ossutil.zip /tmp/ossutil_dir
+          EXACT="oss://${OSS_CACHE_BUCKET}/ios-bazel-arm64/cache-v1-${DEPS_HASH}.tar.zst"
+          LATEST="oss://${OSS_CACHE_BUCKET}/ios-bazel-arm64/cache-v1-latest.tar.zst"
+          if ossutil cp "$EXACT" /tmp/bazel-arm64-cache.tar.zst \
+              -e "${OSS_CACHE_ENDPOINT}" -i "${OSS_CACHE_AK}" -k "${OSS_CACHE_SK}" \
+              --region cn-hongkong --sign-version v4 --parallel 8 -f >/dev/null 2>&1; then
+            tar -I 'zstd -d -T0' -xf /tmp/bazel-arm64-cache.tar.zst -C /Users/Shared/bazel-disk-cache
+            rm -f /tmp/bazel-arm64-cache.tar.zst
+            echo "OSS_ARM64_CACHE_HIT=exact" >> "$GITHUB_ENV"
+            echo "[OSS-CACHE] Exact HIT restored for ios-bazel-arm64 (${DEPS_HASH}): $(du -sh /Users/Shared/bazel-disk-cache | awk '{print $1}')"
+          elif ossutil cp "$LATEST" /tmp/bazel-arm64-cache.tar.zst \
+              -e "${OSS_CACHE_ENDPOINT}" -i "${OSS_CACHE_AK}" -k "${OSS_CACHE_SK}" \
+              --region cn-hongkong --sign-version v4 --parallel 8 -f >/dev/null 2>&1; then
+            tar -I 'zstd -d -T0' -xf /tmp/bazel-arm64-cache.tar.zst -C /Users/Shared/bazel-disk-cache
+            rm -f /tmp/bazel-arm64-cache.tar.zst
+            echo "OSS_ARM64_CACHE_HIT=fallback" >> "$GITHUB_ENV"
+            echo "[OSS-CACHE] Fallback latest HIT restored for ios-bazel-arm64: $(du -sh /Users/Shared/bazel-disk-cache | awk '{print $1}')"
+          else
+            echo "[OSS-CACHE] MISS for ios-bazel-arm64 (${DEPS_HASH}); will warm private HK OSS cache after build"
+          fi
 
       - name: Build FaDianBao iOS arm64 IPA via Bazel
         run: |
@@ -207,13 +242,30 @@ jobs:
 
           du -sh /Users/Shared/bazel-disk-cache || true
 
-      - name: Save Bazel disk cache (only on cache miss, intact arm64 v4 key)
-        if: success() && steps.bazel-cache.outputs.cache-hit != 'true'
-        uses: actions/cache/save@v4
+      - name: Save arm64 Bazel disk cache to private HK OSS (only when missing or updated)
+        if: success() && env.OSS_ARM64_CACHE_HIT != 'exact'
         continue-on-error: true
-        with:
-          path: /Users/Shared/bazel-disk-cache
-          key: fdb-ios-arm64-v4-${{ runner.os }}-${{ hashFiles('MODULE.bazel', '.bazelrc') }}
+        env:
+          OSS_CACHE_BUCKET: ${{ secrets.OSS_CACHE_BUCKET }}
+          OSS_CACHE_ENDPOINT: ${{ secrets.OSS_CACHE_ENDPOINT }}
+          OSS_CACHE_AK: ${{ secrets.OSS_CACHE_AK }}
+          OSS_CACHE_SK: ${{ secrets.OSS_CACHE_SK }}
+        run: |
+          if [ -z "${OSS_CACHE_BUCKET}" ] || [ -z "${OSS_CACHE_AK}" ] || [ ! -d /Users/Shared/bazel-disk-cache ]; then
+            exit 0
+          fi
+          echo "[OSS-CACHE] Compressing /Users/Shared/bazel-disk-cache with zstd -T0 -3..."
+          tar -I 'zstd -T0 -3' -cf /tmp/bazel-arm64-cache.tar.zst -C /Users/Shared/bazel-disk-cache .
+          ls -lh /tmp/bazel-arm64-cache.tar.zst
+          for OBJ in \
+            "oss://${OSS_CACHE_BUCKET}/ios-bazel-arm64/cache-v1-${BAZEL_DEPS_HASH}.tar.zst" \
+            "oss://${OSS_CACHE_BUCKET}/ios-bazel-arm64/cache-v1-latest.tar.zst"; do
+            ossutil cp /tmp/bazel-arm64-cache.tar.zst "$OBJ" \
+              -e "${OSS_CACHE_ENDPOINT}" -i "${OSS_CACHE_AK}" -k "${OSS_CACHE_SK}" \
+              --region cn-hongkong --sign-version v4 --parallel 8 -f
+          done
+          rm -f /tmp/bazel-arm64-cache.tar.zst
+          echo "[OSS-CACHE] Saved arm64 Bazel cache to private HK OSS!"
 
       - name: Verify arm64 IPA (Bundle ID, Display Name, Version, zh-Hans, FdbLogoAnim.tgs, fdb:// scheme, Mach-O arch, SHA-256)
         run: |
@@ -426,14 +478,49 @@ jobs:
           echo "APP_VERSION=${FDB_APP_VERSION}" >> "$GITHUB_ENV"
           echo "BUILD_NUMBER=${FDB_VERSION_CODE}" >> "$GITHUB_ENV"
 
-      - name: Restore isolated Simulator Bazel disk cache (stable sim_arm64 v4 key)
+      - name: Restore isolated Simulator Bazel disk cache from private HK OSS
         id: bazel-sim-cache
-        uses: actions/cache/restore@v4
-        with:
-          path: /Users/Shared/bazel-sim-disk-cache
-          key: fdb-ios-sim-arm64-v4-${{ runner.os }}-${{ hashFiles('MODULE.bazel', '.bazelrc') }}
-          restore-keys: |
-            fdb-ios-sim-arm64-v4-${{ runner.os }}-
+        env:
+          OSS_CACHE_BUCKET: ${{ secrets.OSS_CACHE_BUCKET }}
+          OSS_CACHE_ENDPOINT: ${{ secrets.OSS_CACHE_ENDPOINT }}
+          OSS_CACHE_AK: ${{ secrets.OSS_CACHE_AK }}
+          OSS_CACHE_SK: ${{ secrets.OSS_CACHE_SK }}
+        run: |
+          set -e
+          mkdir -p /Users/Shared/bazel-sim-disk-cache
+          DEPS_HASH=$(shasum -a 256 MODULE.bazel .bazelrc | shasum -a 256 | awk '{print substr($1,1,16)}')
+          echo "BAZEL_SIM_DEPS_HASH=${DEPS_HASH}" >> "$GITHUB_ENV"
+          echo "OSS_SIM_CACHE_HIT=false" >> "$GITHUB_ENV"
+          if [ -z "${OSS_CACHE_BUCKET}" ] || [ -z "${OSS_CACHE_AK}" ]; then
+            echo "[OSS-CACHE] OSS_CACHE_* secrets not configured; proceeding with cold simulator Bazel cache"
+            exit 0
+          fi
+          command -v zstd >/dev/null 2>&1 || brew install zstd
+          curl -fsSL https://gosspublic.alicdn.com/ossutil/1.7.19/ossutil-v1.7.19-mac-arm64.zip -o /tmp/ossutil.zip
+          rm -rf /tmp/ossutil_dir && unzip -q -o /tmp/ossutil.zip -d /tmp/ossutil_dir
+          OSSBIN=$(find /tmp/ossutil_dir -type f -name 'ossutil*' | head -n 1)
+          chmod +x "$OSSBIN"
+          sudo install -m 0755 "$OSSBIN" /usr/local/bin/ossutil
+          rm -rf /tmp/ossutil.zip /tmp/ossutil_dir
+          EXACT="oss://${OSS_CACHE_BUCKET}/ios-bazel-sim/cache-v1-${DEPS_HASH}.tar.zst"
+          LATEST="oss://${OSS_CACHE_BUCKET}/ios-bazel-sim/cache-v1-latest.tar.zst"
+          if ossutil cp "$EXACT" /tmp/bazel-sim-cache.tar.zst \
+              -e "${OSS_CACHE_ENDPOINT}" -i "${OSS_CACHE_AK}" -k "${OSS_CACHE_SK}" \
+              --region cn-hongkong --sign-version v4 --parallel 8 -f >/dev/null 2>&1; then
+            tar -I 'zstd -d -T0' -xf /tmp/bazel-sim-cache.tar.zst -C /Users/Shared/bazel-sim-disk-cache
+            rm -f /tmp/bazel-sim-cache.tar.zst
+            echo "OSS_SIM_CACHE_HIT=exact" >> "$GITHUB_ENV"
+            echo "[OSS-CACHE] Exact HIT restored for ios-bazel-sim (${DEPS_HASH}): $(du -sh /Users/Shared/bazel-sim-disk-cache | awk '{print $1}')"
+          elif ossutil cp "$LATEST" /tmp/bazel-sim-cache.tar.zst \
+              -e "${OSS_CACHE_ENDPOINT}" -i "${OSS_CACHE_AK}" -k "${OSS_CACHE_SK}" \
+              --region cn-hongkong --sign-version v4 --parallel 8 -f >/dev/null 2>&1; then
+            tar -I 'zstd -d -T0' -xf /tmp/bazel-sim-cache.tar.zst -C /Users/Shared/bazel-sim-disk-cache
+            rm -f /tmp/bazel-sim-cache.tar.zst
+            echo "OSS_SIM_CACHE_HIT=fallback" >> "$GITHUB_ENV"
+            echo "[OSS-CACHE] Fallback latest HIT restored for ios-bazel-sim: $(du -sh /Users/Shared/bazel-sim-disk-cache | awk '{print $1}')"
+          else
+            echo "[OSS-CACHE] MISS for ios-bazel-sim (${DEPS_HASH}); will warm private HK OSS cache after build"
+          fi
 
       - name: Build FaDianBao iOS Simulator App (debug_sim_arm64)
         run: |
@@ -458,13 +545,30 @@ jobs:
 
           du -sh /Users/Shared/bazel-sim-disk-cache || true
 
-      - name: Save isolated Simulator Bazel disk cache (only on cache miss, intact sim_arm64 v4 key)
-        if: success() && steps.bazel-sim-cache.outputs.cache-hit != 'true'
-        uses: actions/cache/save@v4
+      - name: Save isolated Simulator Bazel disk cache to private HK OSS (only when missing or updated)
+        if: success() && env.OSS_SIM_CACHE_HIT != 'exact'
         continue-on-error: true
-        with:
-          path: /Users/Shared/bazel-sim-disk-cache
-          key: fdb-ios-sim-arm64-v4-${{ runner.os }}-${{ hashFiles('MODULE.bazel', '.bazelrc') }}
+        env:
+          OSS_CACHE_BUCKET: ${{ secrets.OSS_CACHE_BUCKET }}
+          OSS_CACHE_ENDPOINT: ${{ secrets.OSS_CACHE_ENDPOINT }}
+          OSS_CACHE_AK: ${{ secrets.OSS_CACHE_AK }}
+          OSS_CACHE_SK: ${{ secrets.OSS_CACHE_SK }}
+        run: |
+          if [ -z "${OSS_CACHE_BUCKET}" ] || [ -z "${OSS_CACHE_AK}" ] || [ ! -d /Users/Shared/bazel-sim-disk-cache ]; then
+            exit 0
+          fi
+          echo "[OSS-CACHE] Compressing /Users/Shared/bazel-sim-disk-cache with zstd -T0 -3..."
+          tar -I 'zstd -T0 -3' -cf /tmp/bazel-sim-cache.tar.zst -C /Users/Shared/bazel-sim-disk-cache .
+          ls -lh /tmp/bazel-sim-cache.tar.zst
+          for OBJ in \
+            "oss://${OSS_CACHE_BUCKET}/ios-bazel-sim/cache-v1-${BAZEL_SIM_DEPS_HASH}.tar.zst" \
+            "oss://${OSS_CACHE_BUCKET}/ios-bazel-sim/cache-v1-latest.tar.zst"; do
+            ossutil cp /tmp/bazel-sim-cache.tar.zst "$OBJ" \
+              -e "${OSS_CACHE_ENDPOINT}" -i "${OSS_CACHE_AK}" -k "${OSS_CACHE_SK}" \
+              --region cn-hongkong --sign-version v4 --parallel 8 -f
+          done
+          rm -f /tmp/bazel-sim-cache.tar.zst
+          echo "[OSS-CACHE] Saved sim_arm64 Bazel cache to private HK OSS!"
 
       - name: Boot iPhone Simulator, install FaDianBao.app, and capture 38 real PNG screenshots (G1-G10 + Round 6)
         env:
