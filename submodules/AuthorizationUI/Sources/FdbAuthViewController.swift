@@ -16,12 +16,14 @@ public final class FdbAuthViewController: ViewController, UITextFieldDelegate {
     }
 
     private final class LogoAnimationSlot {
+        let step: AuthStep
         let container: UIView
         let fallbackImageView: UIImageView
         let size: CGFloat
         var animationNode: DefaultAnimatedStickerNodeImpl?
 
-        init(container: UIView, fallbackImageView: UIImageView, size: CGFloat) {
+        init(step: AuthStep, container: UIView, fallbackImageView: UIImageView, size: CGFloat) {
+            self.step = step
             self.container = container
             self.fallbackImageView = fallbackImageView
             self.size = size
@@ -40,12 +42,15 @@ public final class FdbAuthViewController: ViewController, UITextFieldDelegate {
     private var smsCountdownRemaining: Int = 0
     private var isSendingSms = false
     private var isLoading = false
+    private var didAuthSucceed = false
+    private var isViewVisible = false
     private var preLoginConfigLoaded = false
     #if targetEnvironment(simulator)
     private var didRunSimulatorAutomation = false
     #endif
     private var opsTapTimestamps: [CFAbsoluteTime] = []
     private var logoAnimationSlots: [LogoAnimationSlot] = []
+    private var logoShadowHolders: [UIView] = []
     private var otpAnimationNode: DefaultAnimatedStickerNodeImpl?
 
     private var currentStep: AuthStep = .phoneStep1
@@ -53,12 +58,14 @@ public final class FdbAuthViewController: ViewController, UITextFieldDelegate {
     private var currentPhoneCodeHash: String = ""
     private var currentIsAppCode: Bool = false
     private var currentCanFallbackToSms: Bool = false
+    private var didFallbackToSms: Bool = false
     private var isRequestingSmsFallback: Bool = false
     private var lastAutoSubmittedOtp: String = ""
     private var isOtpErrorHighlighted = false
 
     // Theme palette
     private var isDarkAppearance = false
+    private var bgColor: UIColor = UIColor(red: 0.98, green: 0.985, blue: 0.992, alpha: 1.0)
     private var fieldBgColor: UIColor = .white
     private var fieldBorderColor: UIColor = UIColor(white: 0.0, alpha: 0.12)
     private var activeBorderColor: UIColor = UIColor(red: 0.08, green: 0.09, blue: 0.12, alpha: 1.0)
@@ -79,6 +86,8 @@ public final class FdbAuthViewController: ViewController, UITextFieldDelegate {
     // Step 1: Minimalist +86 Phone Screen
     private let phoneStepScrollView = UIScrollView()
     private let phoneStepStack = UIStackView()
+    private let phoneTitleLabel = UILabel()
+    private let phoneSubtitleLabel = UILabel()
     private let phoneInputCard = UIView()
     private let phonePrefixLabel = UILabel()
     private let phoneDividerView = UIView()
@@ -108,6 +117,8 @@ public final class FdbAuthViewController: ViewController, UITextFieldDelegate {
     // Screen 3: Minimal Username + Password Login (admins / legacy accounts)
     private let passwordStepScrollView = UIScrollView()
     private let passwordStepStack = UIStackView()
+    private let passwordTitleLabel = UILabel()
+    private let passwordSubtitleLabel = UILabel()
     private let usernameField = UITextField()
     private let passwordField = UITextField()
     private let passwordErrorLabel = UILabel()
@@ -156,14 +167,9 @@ public final class FdbAuthViewController: ViewController, UITextFieldDelegate {
         self.displayNodeDidLoad()
     }
 
-    override public func displayNodeDidLoad() {
-        super.displayNodeDidLoad()
-
-        let isDark = self.presentationData.theme.overallDarkAppearance
+    private func computePalette(isDark: Bool) {
         self.isDarkAppearance = isDark
-        self.displayNode.view.overrideUserInterfaceStyle = isDark ? .dark : .light
-
-        let bgColor = isDark
+        self.bgColor = isDark
             ? UIColor(red: 0.05, green: 0.06, blue: 0.08, alpha: 1.0)
             : UIColor(red: 0.98, green: 0.985, blue: 0.992, alpha: 1.0)
         self.fieldBgColor = isDark
@@ -193,8 +199,100 @@ public final class FdbAuthViewController: ViewController, UITextFieldDelegate {
         self.primaryButtonTextColor = isDark
             ? UIColor(red: 0.07, green: 0.08, blue: 0.10, alpha: 1.0)
             : UIColor.white
+    }
 
-        self.displayNode.backgroundColor = bgColor
+    private func applyAppearancePalette() {
+        self.displayNode.backgroundColor = self.bgColor
+        self.statusBar.statusBarStyle = self.isDarkAppearance ? .White : .Black
+
+        self.backButton.tintColor = self.primaryTextColor
+        self.backButton.setTitleColor(self.primaryTextColor, for: .normal)
+        self.cancelButton.setTitleColor(self.primaryTextColor, for: .normal)
+
+        for shadowHolder in self.logoShadowHolders {
+            shadowHolder.layer.shadowOpacity = self.isDarkAppearance ? 0.35 : 0.16
+        }
+
+        self.phoneTitleLabel.textColor = self.primaryTextColor
+        self.phoneSubtitleLabel.textColor = self.secondaryTextColor
+        self.phoneInputCard.backgroundColor = self.fieldBgColor
+        self.phoneInputCard.layer.borderColor = self.fieldBorderColor.cgColor
+        self.phonePrefixLabel.textColor = self.primaryTextColor
+        self.phoneDividerView.backgroundColor = self.fieldBorderColor
+        self.phoneField.textColor = self.primaryTextColor
+        self.phoneField.tintColor = self.primaryTextColor
+        self.phoneField.attributedPlaceholder = NSAttributedString(
+            string: "请输入手机号",
+            attributes: [.foregroundColor: self.placeholderColor]
+        )
+
+        self.inviteCodeField.backgroundColor = self.fieldBgColor
+        self.inviteCodeField.textColor = self.primaryTextColor
+        self.inviteCodeField.tintColor = self.primaryTextColor
+        self.inviteCodeField.layer.borderColor = self.fieldBorderColor.cgColor
+        self.updateInvitePlaceholder()
+
+        self.nextButton.backgroundColor = self.primaryButtonBgColor
+        self.nextButton.setTitleColor(self.primaryButtonTextColor, for: .normal)
+        self.nextButtonSpinner.color = self.primaryButtonTextColor
+        self.switchToPasswordButton.setTitleColor(self.secondaryTextColor, for: .normal)
+        self.versionFooterLabel.textColor = self.tertiaryTextColor
+
+        self.otpTitleLabel.textColor = self.primaryTextColor
+        self.otpSubtitleLabel.textColor = self.secondaryTextColor
+        for label in self.otpBoxLabels {
+            label.textColor = self.primaryTextColor
+            label.backgroundColor = self.fieldBgColor
+        }
+        self.otpSpinner.color = self.primaryTextColor
+        self.smsFallbackButton.setTitleColor(self.secondaryTextColor, for: .disabled)
+        self.resendOtpButton.setTitleColor(self.primaryTextColor, for: .normal)
+        self.resendOtpButton.setTitleColor(self.secondaryTextColor, for: .disabled)
+        self.otpAutoRegisterHintLabel.textColor = self.tertiaryTextColor
+        self.updateOtpBoxAppearance(focused: self.otpHiddenField.isFirstResponder)
+
+        self.passwordTitleLabel.textColor = self.primaryTextColor
+        self.passwordSubtitleLabel.textColor = self.secondaryTextColor
+        self.usernameField.backgroundColor = self.fieldBgColor
+        self.usernameField.textColor = self.primaryTextColor
+        self.usernameField.tintColor = self.primaryTextColor
+        self.usernameField.layer.borderColor = self.fieldBorderColor.cgColor
+        self.usernameField.attributedPlaceholder = NSAttributedString(
+            string: "账号 / 用户名 / 手机号",
+            attributes: [.foregroundColor: self.placeholderColor]
+        )
+        self.passwordField.backgroundColor = self.fieldBgColor
+        self.passwordField.textColor = self.primaryTextColor
+        self.passwordField.tintColor = self.primaryTextColor
+        self.passwordField.layer.borderColor = self.fieldBorderColor.cgColor
+        self.passwordField.attributedPlaceholder = NSAttributedString(
+            string: "密码",
+            attributes: [.foregroundColor: self.placeholderColor]
+        )
+        self.passwordSubmitButton.backgroundColor = self.primaryButtonBgColor
+        self.passwordSubmitButton.setTitleColor(self.primaryButtonTextColor, for: .normal)
+        self.passwordSubmitSpinner.color = self.primaryButtonTextColor
+        self.backToPhoneLinkButton.setTitleColor(self.secondaryTextColor, for: .normal)
+    }
+
+    private func updateActiveStepAnimations() {
+        for slot in self.logoAnimationSlots {
+            slot.animationNode?.visibility = self.isViewVisible && (slot.step == self.currentStep)
+        }
+        self.otpAnimationNode?.visibility = self.isViewVisible && (self.currentStep == .otpStep2)
+    }
+
+    override public func displayNodeDidLoad() {
+        super.displayNodeDidLoad()
+
+        let isDark: Bool
+        if #available(iOS 13.0, *) {
+            isDark = self.presentationData.theme.overallDarkAppearance || self.traitCollection.userInterfaceStyle == .dark
+        } else {
+            isDark = self.presentationData.theme.overallDarkAppearance
+        }
+        self.computePalette(isDark: isDark)
+        self.displayNode.backgroundColor = self.bgColor
 
         let tapGesture = UITapGestureRecognizer(target: self, action: #selector(self.dismissKeyboard(_:)))
         tapGesture.cancelsTouchesInView = false
@@ -216,6 +314,7 @@ public final class FdbAuthViewController: ViewController, UITextFieldDelegate {
         self.setupOtpStepView()
         self.setupPasswordStepView()
         self.setupTopNavigationButtons()
+        self.applyAppearancePalette()
 
         self.otpStepScrollView.isHidden = true
         self.passwordStepScrollView.isHidden = true
@@ -246,12 +345,23 @@ public final class FdbAuthViewController: ViewController, UITextFieldDelegate {
         )
     }
 
+    override public func traitCollectionDidChange(_ previousTraitCollection: UITraitCollection?) {
+        super.traitCollectionDidChange(previousTraitCollection)
+        if #available(iOS 13.0, *),
+           let previous = previousTraitCollection,
+           previous.userInterfaceStyle != self.traitCollection.userInterfaceStyle {
+            let isDark = self.traitCollection.userInterfaceStyle == .dark
+            if isDark != self.isDarkAppearance {
+                self.computePalette(isDark: isDark)
+                self.applyAppearancePalette()
+            }
+        }
+    }
+
     override public func viewDidAppear(_ animated: Bool) {
         super.viewDidAppear(animated)
-        for slot in self.logoAnimationSlots {
-            slot.animationNode?.visibility = true
-        }
-        self.otpAnimationNode?.visibility = (self.currentStep == .otpStep2)
+        self.isViewVisible = true
+        self.updateActiveStepAnimations()
         #if targetEnvironment(simulator)
         self.runSimulatorDemoHookIfNeeded()
         #endif
@@ -259,10 +369,8 @@ public final class FdbAuthViewController: ViewController, UITextFieldDelegate {
 
     override public func viewWillDisappear(_ animated: Bool) {
         super.viewWillDisappear(animated)
-        for slot in self.logoAnimationSlots {
-            slot.animationNode?.visibility = false
-        }
-        self.otpAnimationNode?.visibility = false
+        self.isViewVisible = false
+        self.updateActiveStepAnimations()
     }
 
     // MARK: - View Construction
@@ -355,11 +463,11 @@ public final class FdbAuthViewController: ViewController, UITextFieldDelegate {
             playbackMode: .loop,
             mode: .direct(cachePathPrefix: nil)
         )
-        animNode.visibility = true
+        animNode.visibility = self.isViewVisible && (slot.step == self.currentStep)
         slot.animationNode = animNode
     }
 
-    private func makeBrandLogoHeader(size: CGFloat) -> UIView {
+    private func makeBrandLogoHeader(step: AuthStep, size: CGFloat) -> UIView {
         let wrapper = UIView()
         wrapper.translatesAutoresizingMaskIntoConstraints = false
 
@@ -370,6 +478,7 @@ public final class FdbAuthViewController: ViewController, UITextFieldDelegate {
         shadowHolder.layer.shadowOpacity = self.isDarkAppearance ? 0.35 : 0.16
         shadowHolder.layer.shadowRadius = 16.0
         shadowHolder.layer.shadowOffset = CGSize(width: 0.0, height: 8.0)
+        self.logoShadowHolders.append(shadowHolder)
 
         let container = UIView()
         container.translatesAutoresizingMaskIntoConstraints = false
@@ -423,7 +532,7 @@ public final class FdbAuthViewController: ViewController, UITextFieldDelegate {
         wrapper.addSubview(shadowHolder)
         NSLayoutConstraint.activate(constraints)
 
-        let slot = LogoAnimationSlot(container: container, fallbackImageView: logoImageView, size: size)
+        let slot = LogoAnimationSlot(step: step, container: container, fallbackImageView: logoImageView, size: size)
         self.logoAnimationSlots.append(slot)
         self.mountAnimatedLogo(into: slot, sourceName: self.resolvedLogoSourceName())
 
@@ -467,25 +576,23 @@ public final class FdbAuthViewController: ViewController, UITextFieldDelegate {
         let topPadding: CGFloat = self.hasOtherAccounts ? 64.0 : 54.0
         self.configureStageScrollView(self.phoneStepScrollView, stack: self.phoneStepStack, topPadding: topPadding)
 
-        let logoHeader = self.makeBrandLogoHeader(size: 80.0)
+        let logoHeader = self.makeBrandLogoHeader(step: .phoneStep1, size: 80.0)
         self.phoneStepStack.addArrangedSubview(logoHeader)
         self.phoneStepStack.setCustomSpacing(14.0, after: logoHeader)
 
-        let titleLabel = UILabel()
-        titleLabel.text = "发电报"
-        titleLabel.font = UIFont.systemFont(ofSize: 28.0, weight: .bold)
-        titleLabel.textAlignment = .center
-        titleLabel.textColor = self.primaryTextColor
-        self.phoneStepStack.addArrangedSubview(titleLabel)
-        self.phoneStepStack.setCustomSpacing(6.0, after: titleLabel)
+        self.phoneTitleLabel.text = "发电报"
+        self.phoneTitleLabel.font = UIFont.systemFont(ofSize: 28.0, weight: .bold)
+        self.phoneTitleLabel.textAlignment = .center
+        self.phoneTitleLabel.textColor = self.primaryTextColor
+        self.phoneStepStack.addArrangedSubview(self.phoneTitleLabel)
+        self.phoneStepStack.setCustomSpacing(6.0, after: self.phoneTitleLabel)
 
-        let subtitleLabel = UILabel()
-        subtitleLabel.text = "安全加密即时通讯"
-        subtitleLabel.font = UIFont.systemFont(ofSize: 14.0, weight: .regular)
-        subtitleLabel.textAlignment = .center
-        subtitleLabel.textColor = self.secondaryTextColor
-        self.phoneStepStack.addArrangedSubview(subtitleLabel)
-        self.phoneStepStack.setCustomSpacing(34.0, after: subtitleLabel)
+        self.phoneSubtitleLabel.text = "安全加密即时通讯"
+        self.phoneSubtitleLabel.font = UIFont.systemFont(ofSize: 14.0, weight: .regular)
+        self.phoneSubtitleLabel.textAlignment = .center
+        self.phoneSubtitleLabel.textColor = self.secondaryTextColor
+        self.phoneStepStack.addArrangedSubview(self.phoneSubtitleLabel)
+        self.phoneStepStack.setCustomSpacing(34.0, after: self.phoneSubtitleLabel)
 
         // Unified +86 phone input card
         self.phoneInputCard.translatesAutoresizingMaskIntoConstraints = false
@@ -601,7 +708,7 @@ public final class FdbAuthViewController: ViewController, UITextFieldDelegate {
         animNode.frame = CGRect(origin: .zero, size: CGSize(width: size, height: size))
         animNode.updateLayout(size: CGSize(width: size, height: size))
         animNode.setup(
-            source: AnimatedStickerNodeLocalFileSource(name: "IntroMessage"),
+            source: AnimatedStickerNodeLocalFileSource(name: "PlaneLogo"),
             width: 256,
             height: 256,
             playbackMode: .loop,
@@ -751,25 +858,23 @@ public final class FdbAuthViewController: ViewController, UITextFieldDelegate {
     private func setupPasswordStepView() {
         self.configureStageScrollView(self.passwordStepScrollView, stack: self.passwordStepStack, topPadding: 64.0)
 
-        let logoHeader = self.makeBrandLogoHeader(size: 72.0)
+        let logoHeader = self.makeBrandLogoHeader(step: .passwordLogin, size: 72.0)
         self.passwordStepStack.addArrangedSubview(logoHeader)
         self.passwordStepStack.setCustomSpacing(14.0, after: logoHeader)
 
-        let titleLabel = UILabel()
-        titleLabel.text = "账号密码登录"
-        titleLabel.font = UIFont.systemFont(ofSize: 26.0, weight: .bold)
-        titleLabel.textAlignment = .center
-        titleLabel.textColor = self.primaryTextColor
-        self.passwordStepStack.addArrangedSubview(titleLabel)
-        self.passwordStepStack.setCustomSpacing(6.0, after: titleLabel)
+        self.passwordTitleLabel.text = "账号密码登录"
+        self.passwordTitleLabel.font = UIFont.systemFont(ofSize: 26.0, weight: .bold)
+        self.passwordTitleLabel.textAlignment = .center
+        self.passwordTitleLabel.textColor = self.primaryTextColor
+        self.passwordStepStack.addArrangedSubview(self.passwordTitleLabel)
+        self.passwordStepStack.setCustomSpacing(6.0, after: self.passwordTitleLabel)
 
-        let subtitleLabel = UILabel()
-        subtitleLabel.text = "使用已有账号与密码登录发电报"
-        subtitleLabel.font = UIFont.systemFont(ofSize: 14.0, weight: .regular)
-        subtitleLabel.textAlignment = .center
-        subtitleLabel.textColor = self.secondaryTextColor
-        self.passwordStepStack.addArrangedSubview(subtitleLabel)
-        self.passwordStepStack.setCustomSpacing(30.0, after: subtitleLabel)
+        self.passwordSubtitleLabel.text = "使用已有账号与密码登录发电报"
+        self.passwordSubtitleLabel.font = UIFont.systemFont(ofSize: 14.0, weight: .regular)
+        self.passwordSubtitleLabel.textAlignment = .center
+        self.passwordSubtitleLabel.textColor = self.secondaryTextColor
+        self.passwordStepStack.addArrangedSubview(self.passwordSubtitleLabel)
+        self.passwordStepStack.setCustomSpacing(30.0, after: self.passwordSubtitleLabel)
 
         self.configureStandardTextField(
             self.usernameField,
@@ -888,7 +993,7 @@ public final class FdbAuthViewController: ViewController, UITextFieldDelegate {
     private func transition(to targetStep: AuthStep, forward: Bool, animated: Bool, focusAfter: Bool = true) {
         let fromStep = self.currentStep
         guard fromStep != targetStep else {
-            self.otpAnimationNode?.visibility = (targetStep == .otpStep2)
+            self.updateActiveStepAnimations()
             self.updateTopNavigationVisibility()
             return
         }
@@ -896,10 +1001,7 @@ public final class FdbAuthViewController: ViewController, UITextFieldDelegate {
         let fromView = self.stepView(for: fromStep)
         let toView = self.stepView(for: targetStep)
         self.currentStep = targetStep
-
-        if targetStep == .otpStep2 {
-            self.otpAnimationNode?.visibility = true
-        }
+        self.updateActiveStepAnimations()
 
         if !animated {
             fromView.isHidden = true
@@ -908,7 +1010,7 @@ public final class FdbAuthViewController: ViewController, UITextFieldDelegate {
             toView.isHidden = false
             toView.alpha = 1.0
             toView.transform = .identity
-            self.otpAnimationNode?.visibility = (targetStep == .otpStep2)
+            self.updateActiveStepAnimations()
             self.updateTopNavigationVisibility()
             return
         }
@@ -961,7 +1063,7 @@ public final class FdbAuthViewController: ViewController, UITextFieldDelegate {
                 fromView.isHidden = (self.currentStep != fromStep)
                 fromView.transform = .identity
                 fromView.alpha = 1.0
-                self.otpAnimationNode?.visibility = (self.currentStep == .otpStep2)
+                self.updateActiveStepAnimations()
                 self.updateTopNavigationVisibility()
                 if focusAfter {
                     switch self.currentStep {
@@ -1263,6 +1365,7 @@ public final class FdbAuthViewController: ViewController, UITextFieldDelegate {
                         return
                     }
                     self.setPhoneLoading(false)
+                    self.didFallbackToSms = false
                     self.otpStatusLabel.isHidden = true
                     self.applyOtpSentCode(sentCode)
                     self.transition(to: .otpStep2, forward: true, animated: true, focusAfter: true)
@@ -1309,6 +1412,7 @@ public final class FdbAuthViewController: ViewController, UITextFieldDelegate {
                     }
                     self.isSendingSms = false
                     self.isRequestingSmsFallback = false
+                    self.didFallbackToSms = !sentCode.isAppCode
                     self.applyOtpSentCode(sentCode)
                     let statusText = sentCode.isAppCode
                         ? "验证码已重新发送至已登录设备的「发电报」服务通知"
@@ -1349,8 +1453,15 @@ public final class FdbAuthViewController: ViewController, UITextFieldDelegate {
         self.otpStatusLabel.isHidden = true
         self.updateResendButtonState()
 
+        let resendSignal: Signal<FdbAuthSentCode, FdbAuthError>
+        if self.didFallbackToSms {
+            resendSignal = fdbResendAuthCode(account: self.account, phone: self.currentPhone, phoneCodeHash: self.currentPhoneCodeHash)
+        } else {
+            resendSignal = fdbSendAuthSmsCode(account: self.account, phone: self.currentPhone, inviteCode: inviteCode)
+        }
+
         self.smsDisposable.set(
-            (fdbSendAuthSmsCode(account: self.account, phone: self.currentPhone, inviteCode: inviteCode)
+            (resendSignal
              |> deliverOnMainQueue).startStrict(
                 next: { [weak self] sentCode in
                     guard let self else {
@@ -1386,6 +1497,7 @@ public final class FdbAuthViewController: ViewController, UITextFieldDelegate {
         guard !self.isLoading else {
             return
         }
+        self.didAuthSucceed = false
         self.otpStatusLabel.isHidden = true
         self.isOtpErrorHighlighted = false
         self.setOtpLoading(true)
@@ -1404,13 +1516,15 @@ public final class FdbAuthViewController: ViewController, UITextFieldDelegate {
                     #if targetEnvironment(simulator)
                     NSLog("[FdbSim] otp auth succeeded")
                     #endif
+                    self?.didAuthSucceed = true
                     self?.stopSmsCountdown()
-                    self?.setOtpLoading(false)
                 },
                 error: { [weak self] error in
                     guard let self else {
                         return
                     }
+                    self.didAuthSucceed = false
+                    self.lastAutoSubmittedOtp = ""
                     self.setOtpLoading(false)
                     self.isOtpErrorHighlighted = true
                     self.updateOtpBoxAppearance(focused: true)
@@ -1430,7 +1544,9 @@ public final class FdbAuthViewController: ViewController, UITextFieldDelegate {
                     }
                 },
                 completed: { [weak self] in
-                    self?.setOtpLoading(false)
+                    if let self, !self.didAuthSucceed {
+                        self.setOtpLoading(false)
+                    }
                 }
             )
         )
@@ -1450,8 +1566,11 @@ public final class FdbAuthViewController: ViewController, UITextFieldDelegate {
         }
         self.actionDisposable.set(nil)
         self.stopSmsCountdown()
+        self.didAuthSucceed = false
+        self.didFallbackToSms = false
         self.currentIsAppCode = false
         self.currentCanFallbackToSms = false
+        self.lastAutoSubmittedOtp = ""
         self.otpStatusLabel.isHidden = true
         self.passwordErrorLabel.isHidden = true
         self.isOtpErrorHighlighted = false
@@ -1472,6 +1591,7 @@ public final class FdbAuthViewController: ViewController, UITextFieldDelegate {
     }
 
     private func performPasswordLogin(username: String, password: String) {
+        self.didAuthSucceed = false
         self.setPasswordLoading(true)
         self.actionDisposable.set(
             (fdbSignInWithPassword(
@@ -1486,13 +1606,14 @@ public final class FdbAuthViewController: ViewController, UITextFieldDelegate {
                     #if targetEnvironment(simulator)
                     NSLog("[FdbSim] password auth succeeded")
                     #endif
+                    self?.didAuthSucceed = true
                     self?.stopSmsCountdown()
-                    self?.setPasswordLoading(false)
                 },
                 error: { [weak self] error in
                     guard let self else {
                         return
                     }
+                    self.didAuthSucceed = false
                     self.setPasswordLoading(false)
                     switch error {
                     case let .message(msg):
@@ -1509,7 +1630,9 @@ public final class FdbAuthViewController: ViewController, UITextFieldDelegate {
                     }
                 },
                 completed: { [weak self] in
-                    self?.setPasswordLoading(false)
+                    if let self, !self.didAuthSucceed {
+                        self.setPasswordLoading(false)
+                    }
                 }
             )
         )

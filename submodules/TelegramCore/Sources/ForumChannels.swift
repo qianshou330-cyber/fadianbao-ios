@@ -546,6 +546,9 @@ func _internal_setForumChannelPinnedTopics(account: Account, id: EnginePeer.Id, 
 }
 
 func _internal_setChannelForumMode(postbox: Postbox, network: Network, stateManager: AccountStateManager, peerId: PeerId, isForum: Bool, displayForumAsTabs: Bool, displayForumAsSidebar: Bool) -> Signal<Never, NoError> {
+    if isForum && !FdbFeatureFlags.shared.snapshot(for: network.accountId).allowForumTopics {
+        return .complete()
+    }
     return postbox.transaction { transaction -> Api.InputChannel? in
         return transaction.getPeer(peerId).flatMap(apiInputChannel)
     }

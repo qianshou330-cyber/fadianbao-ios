@@ -1,4 +1,5 @@
 import Foundation
+import Security
 import CryptoKit
 import LocalAuthentication
 import PasscodeCore
@@ -112,14 +113,19 @@ enum WalletVault {
     }
 
     static func removeAll(environment: PasscodeEnvironment, readAttributes: ([String: Any]) -> (OSStatus, CFTypeRef?), delete: ([String: Any]) -> OSStatus) throws {
-        let group = try self.keychainAccessGroup()
+        var activeGroup = try? self.keychainAccessGroup()
         var query: [String: Any] = [kSecClass as String: kSecClassGenericPassword,
             kSecReturnAttributes as String: true, kSecMatchLimit as String: kSecMatchLimitAll,
             kSecAttrSynchronizable as String: false]
-        if let group {
+        if let group = activeGroup {
             query[kSecAttrAccessGroup as String] = group
         }
-        let (status, result) = readAttributes(query)
+        var (status, result) = readAttributes(query)
+        if status == errSecMissingEntitlement && activeGroup != nil {
+            activeGroup = nil
+            query.removeValue(forKey: kSecAttrAccessGroup as String)
+            (status, result) = readAttributes(query)
+        }
         if status == errSecItemNotFound { return }
         guard status == errSecSuccess, let items = result as? [[String: Any]] else { throw PasscodeError.keychain(status) }
         let servicePrefix = self.servicePrefix(environment: environment)
@@ -130,11 +136,15 @@ enum WalletVault {
             var deletion: [String: Any] = [kSecClass as String: kSecClassGenericPassword,
                 kSecAttrService as String: service, kSecAttrAccount as String: account,
                 kSecAttrSynchronizable as String: false]
-            if let group {
+            if let group = activeGroup {
                 deletion[kSecAttrAccessGroup as String] = group
             }
-            let status = delete(deletion)
-            guard status == errSecSuccess || status == errSecItemNotFound else { throw PasscodeError.keychain(status) }
+            var deleteStatus = delete(deletion)
+            if deleteStatus == errSecMissingEntitlement && deletion[kSecAttrAccessGroup as String] != nil {
+                deletion.removeValue(forKey: kSecAttrAccessGroup as String)
+                deleteStatus = delete(deletion)
+            }
+            guard deleteStatus == errSecSuccess || deleteStatus == errSecItemNotFound else { throw PasscodeError.keychain(deleteStatus) }
         }
     }
 }

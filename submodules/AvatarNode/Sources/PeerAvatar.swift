@@ -178,7 +178,7 @@ public func peerAvatarImage(account: Account, peerReference: PeerReference?, aut
         inset: inset,
         emptyColor: emptyColor,
         synchronousLoad: synchronousLoad,
-        provideUnrounded: synchronousLoad,
+        provideUnrounded: provideUnrounded,
         cutoutRect: cutoutRect
     )
 }
@@ -188,115 +188,99 @@ public func peerAvatarImage(postbox: Postbox, peerReference: PeerReference?, aut
         return imageData
         |> mapToSignal { data -> Signal<(UIImage, UIImage)?, NoError> in
             let generate = deferred { () -> Signal<(UIImage, UIImage)?, NoError> in
-                if emptyColor == nil && data == nil {
+                let decodedData: (CGImage, PeerAvatarImageDataType)?
+                if let (rawData, dataType) = data,
+                   let imageSource = CGImageSourceCreateWithData(rawData as CFData, nil),
+                   let cgImage = CGImageSourceCreateImageAtIndex(imageSource, 0, nil) {
+                    decodedData = (cgImage, dataType)
+                } else {
+                    decodedData = nil
+                }
+                if emptyColor == nil && decodedData == nil {
                     return .single(nil)
                 }
                 let roundedImage = generateImage(displayDimensions, contextGenerator: { size, context -> Void in
-                    if let (data, dataType) = data {
-                        if let imageSource = CGImageSourceCreateWithData(data as CFData, nil), var dataImage = CGImageSourceCreateImageAtIndex(imageSource, 0, nil) {
-                            context.clear(CGRect(origin: CGPoint(), size: displayDimensions))
-                            context.setBlendMode(.copy)
-                            
-                            switch clipStyle {
-                            case .none:
-                                break
-                            case .round:
-                                if displayDimensions.width != 60.0 {
-                                    context.addEllipse(in: CGRect(origin: CGPoint(), size: displayDimensions).insetBy(dx: inset, dy: inset))
-                                    context.clip()
-                                }
-                            case .roundedRect:
-                                context.addPath(UIBezierPath(roundedRect: CGRect(x: 0.0, y: 0.0, width: displayDimensions.width, height: displayDimensions.height).insetBy(dx: inset, dy: inset), cornerRadius: floor(displayDimensions.width * 0.25)).cgPath)
-                                context.clip()
-                            case .bubble:
-                                let rect = CGRect(origin: CGPoint(), size: displayDimensions).insetBy(dx: inset, dy: inset)
-                                context.translateBy(x: rect.midX, y: rect.midY)
-                                context.scaleBy(x: 1.0, y: -1.0)
-                                context.translateBy(x: -rect.midX, y: -rect.midY)
-                                AvatarNode.addAvatarBubblePath(context: context, rect: rect)
-                                context.translateBy(x: rect.midX, y: rect.midY)
-                                context.scaleBy(x: 1.0, y: -1.0)
-                                context.translateBy(x: -rect.midX, y: -rect.midY)
+                    if let (initialImage, dataType) = decodedData {
+                        var dataImage = initialImage
+                        context.clear(CGRect(origin: CGPoint(), size: displayDimensions))
+                        context.setBlendMode(.copy)
+                        
+                        switch clipStyle {
+                        case .none:
+                            break
+                        case .round:
+                            if displayDimensions.width != 60.0 {
+                                context.addEllipse(in: CGRect(origin: CGPoint(), size: displayDimensions).insetBy(dx: inset, dy: inset))
                                 context.clip()
                             }
+                        case .roundedRect:
+                            context.addPath(UIBezierPath(roundedRect: CGRect(x: 0.0, y: 0.0, width: displayDimensions.width, height: displayDimensions.height).insetBy(dx: inset, dy: inset), cornerRadius: floor(displayDimensions.width * 0.25)).cgPath)
+                            context.clip()
+                        case .bubble:
+                            let rect = CGRect(origin: CGPoint(), size: displayDimensions).insetBy(dx: inset, dy: inset)
+                            context.translateBy(x: rect.midX, y: rect.midY)
+                            context.scaleBy(x: 1.0, y: -1.0)
+                            context.translateBy(x: -rect.midX, y: -rect.midY)
+                            AvatarNode.addAvatarBubblePath(context: context, rect: rect)
+                            context.translateBy(x: rect.midX, y: rect.midY)
+                            context.scaleBy(x: 1.0, y: -1.0)
+                            context.translateBy(x: -rect.midX, y: -rect.midY)
+                            context.clip()
+                        }
 
-                            var shouldBlur = false
-                            if case .blurred = dataType {
-                                shouldBlur = true
-                            } else if blurred {
-                                shouldBlur = true
-                            }
-                            if shouldBlur {
-                                let imageContextSize = size.width > 200.0 ? CGSize(width: 192.0, height: 192.0) : CGSize(width: 64.0, height: 64.0)
-                                if let imageContext = DrawingContext(size: imageContextSize, scale: 1.0, clear: true) {
-                                    imageContext.withFlippedContext { c in
-                                        c.draw(dataImage, in: CGRect(origin: CGPoint(), size: imageContextSize))
-                                        
-                                        context.setBlendMode(.saturation)
-                                        context.setFillColor(UIColor(rgb: 0xffffff, alpha: 1.0).cgColor)
-                                        context.fill(CGRect(origin: CGPoint(), size: size))
-                                        context.setBlendMode(.copy)
-                                    }
+                        var shouldBlur = false
+                        if case .blurred = dataType {
+                            shouldBlur = true
+                        } else if blurred {
+                            shouldBlur = true
+                        }
+                        if shouldBlur {
+                            let imageContextSize = size.width > 200.0 ? CGSize(width: 192.0, height: 192.0) : CGSize(width: 64.0, height: 64.0)
+                            if let imageContext = DrawingContext(size: imageContextSize, scale: 1.0, clear: true) {
+                                imageContext.withFlippedContext { c in
+                                    c.draw(dataImage, in: CGRect(origin: CGPoint(), size: imageContextSize))
                                     
+                                    context.setBlendMode(.saturation)
+                                    context.setFillColor(UIColor(rgb: 0xffffff, alpha: 1.0).cgColor)
+                                    context.fill(CGRect(origin: CGPoint(), size: size))
+                                    context.setBlendMode(.copy)
+                                }
+                                
+                                telegramFastBlurMore(Int32(imageContext.size.width * imageContext.scale), Int32(imageContext.size.height * imageContext.scale), Int32(imageContext.bytesPerRow), imageContext.bytes)
+                                if size.width > 200.0 {
                                     telegramFastBlurMore(Int32(imageContext.size.width * imageContext.scale), Int32(imageContext.size.height * imageContext.scale), Int32(imageContext.bytesPerRow), imageContext.bytes)
-                                    if size.width > 200.0 {
-                                        telegramFastBlurMore(Int32(imageContext.size.width * imageContext.scale), Int32(imageContext.size.height * imageContext.scale), Int32(imageContext.bytesPerRow), imageContext.bytes)
-                                        telegramFastBlurMore(Int32(imageContext.size.width * imageContext.scale), Int32(imageContext.size.height * imageContext.scale), Int32(imageContext.bytesPerRow), imageContext.bytes)
-                                        telegramFastBlurMore(Int32(imageContext.size.width * imageContext.scale), Int32(imageContext.size.height * imageContext.scale), Int32(imageContext.bytesPerRow), imageContext.bytes)
-                                        telegramFastBlurMore(Int32(imageContext.size.width * imageContext.scale), Int32(imageContext.size.height * imageContext.scale), Int32(imageContext.bytesPerRow), imageContext.bytes)
-                                    }
-                                    
-                                    dataImage = imageContext.generateImage()!.cgImage!
+                                    telegramFastBlurMore(Int32(imageContext.size.width * imageContext.scale), Int32(imageContext.size.height * imageContext.scale), Int32(imageContext.bytesPerRow), imageContext.bytes)
+                                    telegramFastBlurMore(Int32(imageContext.size.width * imageContext.scale), Int32(imageContext.size.height * imageContext.scale), Int32(imageContext.bytesPerRow), imageContext.bytes)
+                                    telegramFastBlurMore(Int32(imageContext.size.width * imageContext.scale), Int32(imageContext.size.height * imageContext.scale), Int32(imageContext.bytesPerRow), imageContext.bytes)
+                                }
+                                
+                                if let blurredCgImage = imageContext.generateImage()?.cgImage {
+                                    dataImage = blurredCgImage
                                 }
                             }
-                            
-                            let filledSize = CGSize(width: dataImage.width, height: dataImage.height).aspectFilled(displayDimensions)
-                            
-                            context.draw(dataImage, in: CGRect(origin: CGPoint(x: floor((displayDimensions.width - filledSize.width) / 2.0), y: floor((displayDimensions.height - filledSize.height) / 2.0)), size: filledSize).insetBy(dx: inset, dy: inset))
-                            if blurred {
-                                context.setBlendMode(.normal)
-                                context.setFillColor(UIColor(rgb: 0x000000, alpha: 0.45).cgColor)
-                                context.fill(CGRect(origin: CGPoint(), size: size))
-                                context.setBlendMode(.copy)
+                        }
+                        
+                        let filledSize = CGSize(width: dataImage.width, height: dataImage.height).aspectFilled(displayDimensions)
+                        
+                        context.draw(dataImage, in: CGRect(origin: CGPoint(x: floor((displayDimensions.width - filledSize.width) / 2.0), y: floor((displayDimensions.height - filledSize.height) / 2.0)), size: filledSize).insetBy(dx: inset, dy: inset))
+                        if blurred {
+                            context.setBlendMode(.normal)
+                            context.setFillColor(UIColor(rgb: 0x000000, alpha: 0.45).cgColor)
+                            context.fill(CGRect(origin: CGPoint(), size: size))
+                            context.setBlendMode(.copy)
+                        }
+                        switch clipStyle {
+                        case .none:
+                            break
+                        case .round:
+                            if displayDimensions.width == 60.0 {
+                                context.setBlendMode(.destinationOut)
+                                context.draw(roundCorners.cgImage!, in: CGRect(origin: CGPoint(), size: displayDimensions).insetBy(dx: inset, dy: inset))
                             }
-                            switch clipStyle {
-                            case .none:
-                                break
-                            case .round:
-                                if displayDimensions.width == 60.0 {
-                                    context.setBlendMode(.destinationOut)
-                                    context.draw(roundCorners.cgImage!, in: CGRect(origin: CGPoint(), size: displayDimensions).insetBy(dx: inset, dy: inset))
-                                }
-                            case .roundedRect:
-                                break
-                            case .bubble:
-                                break
-                            }
-                        } else {
-                            if let emptyColor = emptyColor {
-                                context.clear(CGRect(origin: CGPoint(), size: displayDimensions))
-                                context.setFillColor(emptyColor.cgColor)
-                                switch clipStyle {
-                                case .none:
-                                    context.fill(CGRect(origin: CGPoint(), size: displayDimensions).insetBy(dx: inset, dy: inset))
-                                case .round:
-                                    context.fillEllipse(in: CGRect(origin: CGPoint(), size: displayDimensions).insetBy(dx: inset, dy: inset))
-                                case .roundedRect:
-                                    context.beginPath()
-                                    context.addPath(UIBezierPath(roundedRect: CGRect(x: 0.0, y: 0.0, width: displayDimensions.width, height: displayDimensions.height).insetBy(dx: inset, dy: inset), cornerRadius: floor(displayDimensions.width * 0.25)).cgPath)
-                                    context.fillPath()
-                                case .bubble:
-                                    let rect = CGRect(origin: CGPoint(), size: displayDimensions).insetBy(dx: inset, dy: inset)
-                                    context.translateBy(x: rect.midX, y: rect.midY)
-                                    context.scaleBy(x: 1.0, y: -1.0)
-                                    context.translateBy(x: -rect.midX, y: -rect.midY)
-                                    AvatarNode.addAvatarBubblePath(context: context, rect: rect)
-                                    context.translateBy(x: rect.midX, y: rect.midY)
-                                    context.scaleBy(x: 1.0, y: -1.0)
-                                    context.translateBy(x: -rect.midX, y: -rect.midY)
-                                    context.clip()
-                                }
-                            }
+                        case .roundedRect:
+                            break
+                        case .bubble:
+                            break
                         }
                     } else if let emptyColor = emptyColor {
                         context.clear(CGRect(origin: CGPoint(), size: displayDimensions))
@@ -334,19 +318,11 @@ public func peerAvatarImage(postbox: Postbox, peerReference: PeerReference?, aut
                 let unroundedImage: UIImage?
                 if provideUnrounded {
                     unroundedImage = generateImage(displayDimensions, contextGenerator: { size, context -> Void in
-                        if let (data, _) = data {
-                            if let imageSource = CGImageSourceCreateWithData(data as CFData, nil), let dataImage = CGImageSourceCreateImageAtIndex(imageSource, 0, nil) {
-                                context.clear(CGRect(origin: CGPoint(), size: displayDimensions))
-                                context.setBlendMode(.copy)
-                                
-                                context.draw(dataImage, in: CGRect(origin: CGPoint(), size: displayDimensions).insetBy(dx: inset, dy: inset))
-                            } else {
-                                if let emptyColor = emptyColor {
-                                    context.clear(CGRect(origin: CGPoint(), size: displayDimensions))
-                                    context.setFillColor(emptyColor.cgColor)
-                                    context.fill(CGRect(origin: CGPoint(), size: displayDimensions).insetBy(dx: inset, dy: inset))
-                                }
-                            }
+                        if let (dataImage, _) = decodedData {
+                            context.clear(CGRect(origin: CGPoint(), size: displayDimensions))
+                            context.setBlendMode(.copy)
+                            
+                            context.draw(dataImage, in: CGRect(origin: CGPoint(), size: displayDimensions).insetBy(dx: inset, dy: inset))
                         } else if let emptyColor = emptyColor {
                             context.clear(CGRect(origin: CGPoint(), size: displayDimensions))
                             context.setFillColor(emptyColor.cgColor)

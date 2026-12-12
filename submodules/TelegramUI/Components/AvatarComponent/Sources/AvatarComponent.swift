@@ -30,7 +30,13 @@ private final class AvatarComponentImageLayer: SimpleLayer {
         self.disposable.dispose()
     }
 
-    func setSignal(_ signal: Signal<UIImage?, NoError>) {
+    func reset() {
+        self.disposable.set(nil)
+        self.contents = nil
+        self.first = true
+    }
+
+    func setSignal(_ signal: Signal<UIImage?, NoError>, onImageUpdated: ((Bool) -> Void)? = nil) {
         var wasSynchronous = true
         self.disposable.set((signal |> deliverOnMainQueue).start(next: { [weak self] next in
             guard let self else {
@@ -58,6 +64,11 @@ private final class AvatarComponentImageLayer: SimpleLayer {
                 } else {
                     self.contents = image
                 }
+                onImageUpdated?(true)
+            } else {
+                self.contents = nil
+                self.first = true
+                onImageUpdated?(false)
             }
         }))
         wasSynchronous = false
@@ -142,6 +153,7 @@ public final class AvatarComponent: Component {
 
         private var font: UIFont
         private var avatarState: AvatarNodeState = .empty
+        private var lastPeerId: EnginePeer.Id?
         private var overrideImage: AvatarNodeImageOverride?
         private var theme: PresentationTheme?
         private var parameters: AvatarNodeParameters?
@@ -226,27 +238,49 @@ public final class AvatarComponent: Component {
             var displaySynchronously = false
             let updatedState = avatarNodePeerState(peer: component.peer, representation: resolved.representation, clipStyle: clipStyle, cutoutRect: cutoutRect)
             if updatedState != self.avatarState || component.overrideImage != self.overrideImage || component.theme !== self.theme {
+                let peerChanged = self.lastPeerId != component.peer?.id
+                self.lastPeerId = component.peer?.id
                 self.avatarState = updatedState
                 self.overrideImage = component.overrideImage
                 self.theme = component.theme
 
                 let account = component.context.account
-                let parameters: AvatarNodeParameters
                 if let peer = component.peer, let signal = peerAvatarImage(account: account, peerReference: PeerReference(peer), authorOfMessage: nil, representation: resolved.representation, displayDimensions: size, clipStyle: clipStyle, emptyColor: nil, synchronousLoad: resolved.synchronousLoad, provideUnrounded: false, cutoutRect: cutoutRect) {
+                    if peerChanged {
+                        self.imageLayer.reset()
+                    }
+                    let imageParameters = avatarNodePeerParameters(context: component.context, accountPeerId: account.peerId, theme: component.theme, peer: peer, icon: resolved.icon, font: self.font, hasImage: true, clipStyle: clipStyle, cutoutRect: cutoutRect)
+                    let fallbackParameters = avatarNodePeerParameters(context: component.context, accountPeerId: account.peerId, theme: component.theme, peer: peer, icon: resolved.icon, font: self.font, hasImage: false, clipStyle: clipStyle, cutoutRect: cutoutRect)
                     self.contentView.layer.contents = nil
                     self.setPlaceholderSuspended(true)
-                    self.imageLayer.setSignal(signal |> map { next -> UIImage? in
-                        return next?.0
-                    })
-                    parameters = avatarNodePeerParameters(context: component.context, accountPeerId: account.peerId, theme: component.theme, peer: peer, icon: resolved.icon, font: self.font, hasImage: true, clipStyle: clipStyle, cutoutRect: cutoutRect)
+                    self.parameters = imageParameters
+                    self.imageLayer.setSignal(
+                        signal |> map { next -> UIImage? in
+                            return next?.0
+                        },
+                        onImageUpdated: { [weak self] hasImage in
+                            guard let self else {
+                                return
+                            }
+                            if hasImage {
+                                self.contentView.layer.contents = nil
+                                self.setPlaceholderSuspended(true)
+                                self.parameters = imageParameters
+                            } else {
+                                self.parameters = fallbackParameters
+                                self.setPlaceholderSuspended(false)
+                                self.setPlaceholderNeedsDisplay()
+                                self.displayPlaceholderIfNeeded(synchronously: true)
+                            }
+                        }
+                    )
                 } else {
                     self.setPlaceholderSuspended(false)
-                    // As `ContentNode`: the photo's contents go, its signal stays.
-                    self.imageLayer.contents = nil
-                    parameters = avatarNodePeerParameters(context: component.context, accountPeerId: account.peerId, theme: component.theme, peer: component.peer, icon: resolved.icon, font: self.font, hasImage: false, clipStyle: clipStyle, cutoutRect: cutoutRect)
+                    self.imageLayer.setSignal(.complete())
+                    self.imageLayer.reset()
+                    self.parameters = avatarNodePeerParameters(context: component.context, accountPeerId: account.peerId, theme: component.theme, peer: component.peer, icon: resolved.icon, font: self.font, hasImage: false, clipStyle: clipStyle, cutoutRect: cutoutRect)
+                    self.setPlaceholderNeedsDisplay()
                 }
-                self.parameters = parameters
-                self.setPlaceholderNeedsDisplay()
                 // `recursivelyEnsureDisplaySynchronously`
                 displaySynchronously = resolved.synchronousLoad
             }

@@ -523,7 +523,15 @@ private func cleanupAccount(networkArguments: NetworkInitializationArguments, ac
             case .upgrading:
                 return .complete()
             case .unauthorized:
-                return .complete()
+                let accountPath = "\(rootPath)/\(accountRecordIdPathName(id))"
+                return accountManager.transaction { transaction -> Void in
+                    transaction.updateRecord(id, { _ in
+                        return nil
+                    })
+                }
+                |> afterCompleted {
+                    let _ = try? FileManager.default.removeItem(atPath: accountPath)
+                }
             case let .authorized(account):
                 account.shouldBeServiceTaskMaster.set(.single(.always))
                 return account.network.request(Api.functions.auth.logOut())

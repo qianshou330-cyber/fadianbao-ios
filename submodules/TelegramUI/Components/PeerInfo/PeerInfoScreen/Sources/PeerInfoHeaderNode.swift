@@ -661,7 +661,7 @@ final class PeerInfoHeaderNode: ASDisplayNode {
         }
         
         let actionButtonKeys: [PeerInfoHeaderButtonKey] = (self.isSettings || self.isMyProfile) ? [] : peerInfoHeaderActionButtons(peer: peer, isSecretChat: isSecretChat, isContact: isContact)
-        let buttonKeys: [PeerInfoHeaderButtonKey] = (self.isSettings || self.isMyProfile) ? [] : peerInfoHeaderButtons(peer: peer, cachedData: cachedData, isOpenedFromChat: self.isInUserChat, isExpanded: true, videoCallsEnabled: width > 320.0 && self.videoCallsEnabled, isSecretChat: isSecretChat, isContact: isContact, threadInfo: threadData?.info)
+        let buttonKeys: [PeerInfoHeaderButtonKey] = (self.isSettings || self.isMyProfile) ? [] : peerInfoHeaderButtons(peer: peer, cachedData: cachedData, isOpenedFromChat: self.isInUserChat, isExpanded: true, videoCallsEnabled: width > 320.0 && self.videoCallsEnabled, isSecretChat: isSecretChat, isContact: isContact, threadInfo: threadData?.info, accountId: self.context.account.id)
         
         let backgroundCoverSubject: PeerInfoCoverComponent.Subject?
         var backgroundCoverAnimateIn = false
@@ -2574,8 +2574,8 @@ final class PeerInfoHeaderNode: ASDisplayNode {
             }
         }
         
-        let edgeEffectHeight: CGFloat = 60.0
-        var edgeEffectFrame = CGRect(origin: CGPoint(x: 0.0, y: -50.0), size: CGSize(width: backgroundFrame.width, height: navigationHeight + 18.0 + 50.0))
+        let edgeEffectHeight: CGFloat = isSettings ? 28.0 : 60.0
+        var edgeEffectFrame = CGRect(origin: CGPoint(x: 0.0, y: -50.0), size: CGSize(width: backgroundFrame.width, height: navigationHeight + (isSettings ? 34.0 : 18.0) + 50.0))
         if self.customNavigationContentNode != nil {
             // A pane's search bar stands in for the tabs, and the pane starts right below it, at `navigationHeight`:
             // the edge effect ends there rather than covering the hidden tabs, which would fade the first result.
@@ -2594,7 +2594,15 @@ final class PeerInfoHeaderNode: ASDisplayNode {
             self.updateUnderHeaderContentsAlpha?(1.0 - realAreaExpansionFraction, transition)
         }
         
-        self.headerEdgeEffectView.update(content: presentationData.theme.list.plainBackgroundColor, blur: true, rect: edgeEffectFrame, edge: .top, edgeSize: edgeEffectHeight, transition: ComponentTransition(transition))
+        self.headerEdgeEffectView.update(
+            content: isSettings ? presentationData.theme.list.blocksBackgroundColor : presentationData.theme.list.plainBackgroundColor,
+            blur: true,
+            alpha: isSettings ? 1.0 : 0.75,
+            rect: edgeEffectFrame,
+            edge: .top,
+            edgeSize: edgeEffectHeight,
+            transition: ComponentTransition(transition)
+        )
         
         navigationTransition.updateAlpha(layer: self.headerEdgeEffectView.layer, alpha: state.isEditing ? 0.0 : 1.0)
         

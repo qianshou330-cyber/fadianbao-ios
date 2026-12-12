@@ -579,7 +579,7 @@ public class MinimizedContainerImpl: ASDisplayNode, MinimizedContainer, ASScroll
         self.presentationData = sharedContext.currentPresentationData.with { $0 }
 
         self.liveKeepaliveContainer = UIView(frame: CGRect(x: -500.0, y: 0.0, width: 390.0, height: 844.0))
-        self.liveKeepaliveContainer.alpha = 0.0
+        self.liveKeepaliveContainer.alpha = 0.01
         self.liveKeepaliveContainer.isUserInteractionEnabled = false
         self.liveKeepaliveContainer.clipsToBounds = true
         
@@ -906,12 +906,12 @@ public class MinimizedContainerImpl: ASDisplayNode, MinimizedContainer, ASScroll
             
             self.requestUpdate(transition: .immediate)
         case .ended:
-            var needsLayout = true
             if let itemId = self.dismissingItemId {
                 if let offset = self.dismissingItemOffset {
                     let velocity = gestureRecognizer.velocity(in: self.view)
                     if offset < -self.frame.width / 3.0 || velocity.x < -300.0 {
                         let proceed = {
+                            var needsLayout = true
                             self.currentTransition = .dismiss(itemId: itemId)
                             
                             self.items.removeAll(where: { $0.id == itemId })
@@ -922,6 +922,9 @@ public class MinimizedContainerImpl: ASDisplayNode, MinimizedContainer, ASScroll
                             } else if self.items.count == 0 {
                                 self.willDismiss?(self)
                                 self.isExpanded = false
+                            }
+                            if needsLayout {
+                                self.requestUpdate(transition: .animated(duration: 0.4, curve: .spring))
                             }
                         }
                         if let item = self.items.first(where: { $0.id == itemId }), !item.controller.shouldDismissImmediately() {
@@ -935,21 +938,21 @@ public class MinimizedContainerImpl: ASDisplayNode, MinimizedContainer, ASScroll
                                 }
                             })
                         } else {
-                            proceed()
                             self.dismissingItemOffset = nil
                             self.dismissingItemId = nil
+                            proceed()
                         }
                     } else {
                         self.dismissingItemOffset = nil
                         self.dismissingItemId = nil
+                        self.requestUpdate(transition: .animated(duration: 0.4, curve: .spring))
                     }
                 }
             }
-            if needsLayout {
-                self.requestUpdate(transition: .animated(duration: 0.4, curve: .spring))
-            }
         case .cancelled, .failed:
+            self.dismissingItemOffset = nil
             self.dismissingItemId = nil
+            self.requestUpdate(transition: .animated(duration: 0.4, curve: .spring))
         default:
             break
         }
@@ -1027,6 +1030,8 @@ public class MinimizedContainerImpl: ASDisplayNode, MinimizedContainer, ASScroll
     private enum PendingAction: Equatable {
         case maximize(itemId: AnyHashable)
     }
+
+    private var pendingMaximizeRequests: [(MinimizableController, Bool, (Bool) -> Void)] = []
     
     private func canStartMutatingTransition() -> Bool {
         return self.currentTransition == nil && !self.isApplyingTransition
@@ -1046,9 +1051,22 @@ public class MinimizedContainerImpl: ASDisplayNode, MinimizedContainer, ASScroll
             self.performMaximize(for: item)
             return
         }
-        if case let .dismiss(dismissingItemId)? = self.currentTransition, dismissingItemId != item.id {
+        switch self.currentTransition {
+        case .dismissAll:
+            break
+        case let .dismiss(dismissingItemId) where dismissingItemId == item.id:
+            break
+        default:
             self.pendingAction = .maximize(itemId: item.id)
         }
+    }
+
+    private func drainPendingMaximizeRequests() {
+        guard !self.isApplyingTransition, !self.pendingMaximizeRequests.isEmpty else {
+            return
+        }
+        let next = self.pendingMaximizeRequests.removeFirst()
+        self.maximizeController(next.0, animated: next.1, completion: next.2)
     }
     
     private func drainPendingAction() {
@@ -1077,18 +1095,27 @@ public class MinimizedContainerImpl: ASDisplayNode, MinimizedContainer, ASScroll
         }
         cleanup()
         completion(completedTransition)
+        self.drainPendingMaximizeRequests()
         self.drainPendingAction()
     }
     
     public func maximizeController(_ viewController: MinimizableController, animated: Bool, completion: @escaping (Bool) -> Void) {
+        if self.isApplyingTransition {
+            self.pendingMaximizeRequests.append((viewController, animated, completion))
+            return
+        }
         guard let item = self.items.first(where: { $0.controller === viewController }) else {
             completion(self.items.count == 0)
             return
         }
-        if !animated {
+        if !animated || self.validLayout == nil {
             self.items.removeAll(where: { $0.id == item.id })
-            self.itemNodes[item.id]?.removeFromSupernode()
-            self.itemNodes[item.id] = nil
+            if let itemNode = self.itemNodes.removeValue(forKey: item.id) {
+                itemNode.detachLiveKeepaliveIfOwned()
+                itemNode.removeFromSupernode()
+            } else if viewController.displayNode.view.superview === self.liveKeepaliveContainer {
+                viewController.displayNode.view.removeFromSuperview()
+            }
             self.refreshFloatingPillTitleSubscription()
             if let layout = self.validLayout {
                 self.layoutFloatingPill(layout: layout, transition: .immediate)
@@ -1111,6 +1138,11 @@ public class MinimizedContainerImpl: ASDisplayNode, MinimizedContainer, ASScroll
     }
     
     public func dismissAll(completion: @escaping () -> Void) {
+        let pendingRequests = self.pendingMaximizeRequests
+        self.pendingMaximizeRequests.removeAll()
+        for pending in pendingRequests {
+            pending.2(true)
+        }
         self.currentTransition = .dismissAll
         self.requestUpdate(transition: .animated(duration: 0.4, curve: .spring), completion: { _ in
             completion()

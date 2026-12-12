@@ -2718,15 +2718,15 @@ public func peerInfoUserHeaderHasMore(_ user: TelegramUser, isSecretChat: Bool, 
     return !(isSecretChat && !isContact) && !user.flags.contains(.isSupport)
 }
 
-public func peerInfoHeaderButtons(peer: EnginePeer?, cachedData: EngineCachedPeerData?, isOpenedFromChat: Bool, isExpanded: Bool, videoCallsEnabled: Bool, isSecretChat: Bool, isContact: Bool, threadInfo: EngineMessageHistoryThread.Info?) -> [PeerInfoHeaderButtonKey] {
+public func peerInfoHeaderButtons(peer: EnginePeer?, cachedData: EngineCachedPeerData?, isOpenedFromChat: Bool, isExpanded: Bool, videoCallsEnabled: Bool, isSecretChat: Bool, isContact: Bool, threadInfo: EngineMessageHistoryThread.Info?, accountId: AccountRecordId? = nil) -> [PeerInfoHeaderButtonKey] {
     var result: [PeerInfoHeaderButtonKey] = []
+    let fdbFlags = FdbFeatureFlags.shared.snapshot(for: accountId)
     if case let .user(user) = peer {
         if !isOpenedFromChat {
             result.append(.message)
         }
         var callsAvailable = false
         var videoCallsAvailable = false
-        let fdbFlags = FdbFeatureFlags.shared
         if !user.isDeleted, user.botInfo == nil, !user.flags.contains(.isSupport) {
             if let cachedUserData = cachedData as? CachedUserData {
                 callsAvailable = fdbFlags.allowVoiceCall && cachedUserData.voiceCallsAvailable
@@ -2786,7 +2786,7 @@ public func peerInfoHeaderButtons(peer: EnginePeer?, cachedData: EngineCachedPee
                 canViewStats = false
             }
             
-            if FdbFeatureFlags.shared.allowGroupCall && (hasVoiceChat || canStartVoiceChat) {
+            if fdbFlags.allowGroupCall && (hasVoiceChat || canStartVoiceChat) {
                 result.append(.voiceChat)
             }
             if case let .broadcast(info) = channel.info, info.flags.contains(.hasMonoforum), !channel.hasPermission(.manageDirect) {
@@ -2845,7 +2845,7 @@ public func peerInfoHeaderButtons(peer: EnginePeer?, cachedData: EngineCachedPee
             canStartVoiceChat = false
         }
 
-        if FdbFeatureFlags.shared.allowGroupCall && (hasVoiceChat || canStartVoiceChat) {
+        if fdbFlags.allowGroupCall && (hasVoiceChat || canStartVoiceChat) {
             result.append(.voiceChat)
         }
         result.append(.mute)

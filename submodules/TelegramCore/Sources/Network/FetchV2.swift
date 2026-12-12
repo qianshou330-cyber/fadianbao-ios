@@ -441,6 +441,10 @@ private final class FetchImpl {
         private var cdnTokenRefreshes: Int = 0
         private var cdnReuploadCounts: [Int64: Int] = [:]
         private var cdnReuploadGenerations: [Int64: Int] = [:]
+        private static let maxTransientRetries: Int = 4
+        private var transientRetryCount: Int = 0
+        private var transientRetryEpoch: Int = 0
+        private var transientRetryTimer: SwiftSignalKit.Timer?
         private var state: State?
         private var reportedFailure = false
         
@@ -532,6 +536,8 @@ private final class FetchImpl {
         
         deinit {
             self.requiredRangesDisposable?.dispose()
+            self.transientRetryTimer?.invalidate()
+            self.transientRetryTimer = nil
         }
         
         private func update() {
@@ -697,7 +703,7 @@ private final class FetchImpl {
                     maxPendingParts = 1
                 }
                 
-                if state.pendingParts.count < maxPendingParts && state.pendingReadyParts.count < state.maxPendingParts {
+                if self.transientRetryTimer == nil && state.pendingParts.count < maxPendingParts && state.pendingReadyParts.count < state.maxPendingParts {
                     var debugRangesString = ""
                     for priorityIndex in 0 ..< 3 {
                         if filteredRequiredRanges[priorityIndex].isEmpty {
@@ -748,9 +754,11 @@ private final class FetchImpl {
                     }
                 }
                 
-                for pendingPart in state.pendingParts {
-                    if pendingPart.disposable == nil {
-                        self.fetchPart(state: state, part: pendingPart)
+                if self.transientRetryTimer == nil {
+                    for pendingPart in state.pendingParts {
+                        if pendingPart.disposable == nil {
+                            self.fetchPart(state: state, part: pendingPart)
+                        }
                     }
                 }
                 for pendingHashRange in state.pendingHashRanges {
@@ -887,6 +895,7 @@ private final class FetchImpl {
                 case cdnRefresh(cdnData: CdnData, refreshToken: Data)
                 case cdnFailure(sourceDatacenterId: Int, error: String)
                 case fileReferenceExpired
+                case transientFailure(String)
                 case failure
             }
             
@@ -895,6 +904,7 @@ private final class FetchImpl {
             let requestedLength = part.fetchRange.upperBound - part.fetchRange.lowerBound
             let cdnBlock = fetchRange.lowerBound / (1 * 1024 * 1024)
             let cdnReuploadGeneration = self.cdnReuploadGenerations[cdnBlock] ?? 0
+            let requestRetryEpoch = self.transientRetryEpoch
             
             var filePartRequest: Signal<FilePartResult, NoError>?
             switch state.fetchLocation {
@@ -953,7 +963,7 @@ private final class FetchImpl {
                     if fastDownloads {
                         return .single(.cdnFailure(sourceDatacenterId: cdnData.sourceDatacenterId, error: error.errorDescription ?? ""))
                     }
-                    return .single(.failure)
+                    return .single(.transientFailure(error.errorDescription ?? "CDN_ERROR"))
                 }
             case let .datacenter(sourceDatacenterId):
                 if let cloudResource = self.resource as? TelegramCloudMediaResource {
@@ -1012,10 +1022,19 @@ private final class FetchImpl {
                             }
                         }
                         |> `catch` { error -> Signal<FilePartResult, NoError> in
-                            if error.errorDescription.hasPrefix("FILEREF_INVALID") || error.errorDescription.hasPrefix("FILE_REFERENCE_")  {
+                            let desc: String = error.errorDescription ?? ""
+                            if desc.hasPrefix("FILEREF_INVALID") || desc.hasPrefix("FILE_REFERENCE_") {
                                 return .single(.fileReferenceExpired)
-                            } else {
+                            } else if error.errorCode == 400 && (
+                                desc.hasPrefix("LOCATION_INVALID") ||
+                                desc.hasPrefix("OFFSET_INVALID") ||
+                                desc.hasPrefix("LIMIT_INVALID") ||
+                                desc.hasPrefix("FILE_ID_INVALID") ||
+                                desc.hasPrefix("CDN_METHOD_INVALID")
+                            ) {
                                 return .single(.failure)
+                            } else {
+                                return .single(.transientFailure(desc))
                             }
                         }
                     }
@@ -1038,6 +1057,9 @@ private final class FetchImpl {
                     
                     switch result {
                     case let .data(data, verifyPartHashData):
+                        self.transientRetryCount = 0
+                        self.transientRetryTimer?.invalidate()
+                        self.transientRetryTimer = nil
                         if case let .cdn(cdnData) = state.fetchLocation, !cdnPartLengthIsAcceptable(offset: fetchRange.lowerBound, requestedLength: requestedLength, receivedLength: Int64(data.count), knownSize: self.knownSize) {
                             self.fallBackToMaster(sourceDatacenterId: cdnData.sourceDatacenterId, reason: "\(data.count) of \(requestedLength) bytes at \(fetchRange.lowerBound), known size \(String(describing: self.knownSize))")
                             break
@@ -1110,8 +1132,39 @@ private final class FetchImpl {
                         }
                         self.fallBackToMaster(sourceDatacenterId: sourceDatacenterId, reason: error, allowRedirect: tokenExpired)
                     case .fileReferenceExpired:
+                        self.transientRetryTimer?.invalidate()
+                        self.transientRetryTimer = nil
                         self.state = .refreshingFileReference(RefreshingFileReferenceState(fetchLocation: state.fetchLocation))
+                    case let .transientFailure(errorDescription):
+                        if self.transientRetryTimer != nil || requestRetryEpoch != self.transientRetryEpoch {
+                            Logger.shared.log("FetchV2", "\(self.loggingIdentifier): coalescing concurrent transient failure (\(errorDescription)) at \(partRange)")
+                            return
+                        }
+                        self.transientRetryCount += 1
+                        self.transientRetryEpoch += 1
+                        if self.transientRetryCount <= FetchImpl.Impl.maxTransientRetries {
+                            let attempt = self.transientRetryCount
+                            let delaySeconds = 0.5 * pow(2.0, Double(attempt - 1))
+                            Logger.shared.log("FetchV2", "\(self.loggingIdentifier): transient failure (\(errorDescription)) at \(partRange), retrying wave \(attempt)/\(FetchImpl.Impl.maxTransientRetries) in \(delaySeconds)s")
+                            let retryTimer = SwiftSignalKit.Timer(timeout: delaySeconds, repeat: false, completion: { [weak self] in
+                                guard let self else {
+                                    return
+                                }
+                                self.transientRetryTimer = nil
+                                self.update()
+                            }, queue: self.queue)
+                            self.transientRetryTimer = retryTimer
+                            retryTimer.start()
+                            return
+                        } else {
+                            Logger.shared.log("FetchV2", "\(self.loggingIdentifier): transient failure (\(errorDescription)) exceeded max retries (\(FetchImpl.Impl.maxTransientRetries)), failing fetch")
+                            self.transientRetryTimer?.invalidate()
+                            self.transientRetryTimer = nil
+                            self.state = .failed
+                        }
                     case .failure:
+                        self.transientRetryTimer?.invalidate()
+                        self.transientRetryTimer = nil
                         self.state = .failed
                     }
                     

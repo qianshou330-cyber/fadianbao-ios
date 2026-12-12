@@ -609,6 +609,8 @@ final class LocalizationListControllerNode: ViewControllerTracingNode {
                         entries.append(.translateEntire(text: presentationData.strings.Localization_TranslateEntireChat, value: translateChats, locked: !isPremium))
                     }
                     
+                    let rawLocaleId = (activeLanguageCode ?? presentationData.strings.baseLanguageCode).replacingOccurrences(of: "-raw", with: "")
+                    let displayLocale = Locale(identifier: rawLocaleId.isEmpty ? "zh-Hans" : rawLocaleId)
                     var value = ""
                     if ignoredLanguages.count > 1 {
                         var ignoredLanguagesSet = Set<String>()
@@ -618,13 +620,14 @@ final class LocalizationListControllerNode: ViewControllerTracingNode {
                                 continue
                             }
                             ignoredLanguagesSet.insert(language)
-                            filteredIgnoredLanguages.append(language)
+                            filteredIgnoredLanguages.append(displayLocale.localizedString(forLanguageCode: language) ?? language)
                         }
                         value = filteredIgnoredLanguages.joined(separator: ", ")
                     } else if let code = ignoredLanguages.first {
-                        let enLocale = Locale(identifier: "en")
-                        if let title = enLocale.localizedString(forLanguageCode: code) {
+                        if let title = displayLocale.localizedString(forLanguageCode: code) {
                             value = title
+                        } else {
+                            value = code
                         }
                     }
                     

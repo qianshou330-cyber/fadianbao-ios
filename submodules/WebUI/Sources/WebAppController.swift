@@ -222,6 +222,11 @@ public final class WebAppController: ViewController, AttachmentContainable {
         private var loadErrorView: WebAppLoadErrorView?
         private var lastRequestedUrl: URL?
         private var lastFailedUrl: URL?
+        private var routeFallbackTimer: SwiftSignalKit.Timer?
+        private var pendingFallbackUrl: URL?
+        private var activeRouteMode: String?
+        private var didFallbackToAlternateRoute = false
+        private var contentProcessTerminationCount = 0
         private var placeholderIcon: (UIImage, Bool)?
         private var placeholderNode: ShimmerEffectNode?
         private var fullscreenControls: ComponentView<Empty>?
@@ -501,6 +506,7 @@ public final class WebAppController: ViewController, AttachmentContainable {
         }
 
         deinit {
+            self.routeFallbackTimer?.invalidate()
             self.mediaAccessDisposable?.dispose()
             self.iconDisposable?.dispose()
             self.botVerificationIconDisposable?.dispose()
@@ -533,56 +539,88 @@ public final class WebAppController: ViewController, AttachmentContainable {
             self.view.addSubview(webView)
             webView.scrollView.insertSubview(self.topOverscrollNode.view, at: 0)
         }
+
+        private func cancelRouteFallbackTimer() {
+            self.routeFallbackTimer?.invalidate()
+            self.routeFallbackTimer = nil
+        }
+
+        private func mergedRouteUrl(baseUrlString: String, originalUrl: URL) -> URL? {
+            guard var targetComponents = URLComponents(string: baseUrlString) else {
+                return nil
+            }
+            if let originalComponents = URLComponents(url: originalUrl, resolvingAgainstBaseURL: false) {
+                if (targetComponents.fragment == nil || targetComponents.fragment?.isEmpty == true),
+                   let originalFragment = originalComponents.percentEncodedFragment, !originalFragment.isEmpty {
+                    targetComponents.percentEncodedFragment = originalFragment
+                }
+                if (targetComponents.queryItems == nil || targetComponents.queryItems?.isEmpty == true),
+                   let originalQuery = originalComponents.percentEncodedQuery, !originalQuery.isEmpty {
+                    targetComponents.percentEncodedQuery = originalQuery
+                }
+            }
+            return targetComponents.url
+        }
+
+        private func triggerRouteFallbackIfAvailable(reason: String) -> Bool {
+            guard !self.didFallbackToAlternateRoute, let fallbackUrl = self.pendingFallbackUrl else {
+                return false
+            }
+            self.cancelRouteFallbackTimer()
+            self.didFallbackToAlternateRoute = true
+            self.pendingFallbackUrl = nil
+            Logger.shared.log("WebAppController", "enterprise_first fallback (\(reason)) -> \(fallbackUrl.host ?? fallbackUrl.absoluteString)")
+            self.webView?.stopLoading()
+            self.load(url: fallbackUrl, isFallbackAttempt: true)
+            return true
+        }
         
-        private func load(url: URL) {
-            /*#if DEBUG
-            if "".isEmpty {
-                if #available(iOS 16.0, *) {
-                    let documentsPath = URL.documentsDirectory.path(percentEncoded: false)
-                    
-                    var hasher = SHA256()
-                    var urlString = url.absoluteString
-                    if let range = urlString.firstRange(of: "#") {
-                        urlString.removeSubrange(range.lowerBound...)
-                    }
-                    hasher.update(data: urlString.data(using: .utf8)!)
-                    let digest = Data(hasher.finalize())
-                    let urlHash = hexString(digest)
-                    
-                    let cachedFilePath = documentsPath.appending("\(urlHash).bin")
-                    
-                    Task {
-                        do {
-                            let data: Data
-                            if let cachedData = try? Data(contentsOf: URL(fileURLWithPath: cachedFilePath)) {
-                                data = cachedData
-                                print("Loaded from cache at \(cachedFilePath)")
-                            } else {
-                                let (loadedData, _) = try await URLSession.shared.data(from: url)
-                                data = loadedData
-                                try loadedData.write(to: URL(fileURLWithPath: cachedFilePath), options: .atomic)
-                            }
-                            self.webView?.load(data, mimeType: "text/html", characterEncodingName: "utf-8", baseURL: url)
-                        } catch let e {
-                            print("\(e)")
+        private func load(url: URL, isFallbackAttempt: Bool = false) {
+            self.cancelRouteFallbackTimer()
+
+            var effectiveUrl = url
+            if !isFallbackAttempt {
+                self.didFallbackToAlternateRoute = false
+                self.pendingFallbackUrl = nil
+                self.activeRouteMode = nil
+                let currentConfig = self.context.currentAppConfiguration.with { $0 }
+                let botIdValue = self.controller?.botId.id._internalGetInt64Value()
+                if let route = FdbFeatureFlags.resolveMiniappRoute(for: url, botId: botIdValue, in: currentConfig, accountId: self.context.account.id) {
+                    self.activeRouteMode = route.routeMode
+                    if route.routeMode == "proxy_only", !route.proxyUrl.isEmpty, let proxyUrl = self.mergedRouteUrl(baseUrlString: route.proxyUrl, originalUrl: url) {
+                        effectiveUrl = proxyUrl
+                    } else if route.routeMode == "enterprise_first" || route.routeMode.isEmpty {
+                        if !route.primaryUrl.isEmpty, let primaryUrl = self.mergedRouteUrl(baseUrlString: route.primaryUrl, originalUrl: url) {
+                            effectiveUrl = primaryUrl
                         }
+                        let fallbackCandidate = !route.fallbackUrl.isEmpty ? route.fallbackUrl : route.proxyUrl
+                        if !fallbackCandidate.isEmpty, let fallbackUrl = self.mergedRouteUrl(baseUrlString: fallbackCandidate, originalUrl: url), fallbackUrl.absoluteString != effectiveUrl.absoluteString {
+                            self.pendingFallbackUrl = fallbackUrl
+                        }
+                    } else if !route.fallbackUrl.isEmpty, let fallbackUrl = self.mergedRouteUrl(baseUrlString: route.fallbackUrl, originalUrl: url), fallbackUrl.absoluteString != effectiveUrl.absoluteString {
+                        self.pendingFallbackUrl = fallbackUrl
                     }
                 }
-                
-                return
             }
-            #endif*/
 
-            self.lastRequestedUrl = url
+            self.lastRequestedUrl = effectiveUrl
             self.lastFailedUrl = nil
             self.hideLoadErrorOverlay()
 
             if self.controller?.sameOrigin == true {
-                self.webView?.bindTrustedOrigin(from: url)
+                self.webView?.bindTrustedOrigin(from: effectiveUrl)
             } else {
                 self.webView?.setupEventProxySource()
             }
-            self.webView?.load(URLRequest(url: url))
+            self.webView?.load(URLRequest(url: effectiveUrl))
+
+            if !isFallbackAttempt, self.pendingFallbackUrl != nil {
+                let fallbackTimer = SwiftSignalKit.Timer(timeout: 3.5, repeat: false, completion: { [weak self] in
+                    let _ = self?.triggerRouteFallbackIfAvailable(reason: "timeout_3.5s")
+                }, queue: Queue.mainQueue())
+                self.routeFallbackTimer = fallbackTimer
+                fallbackTimer.start()
+            }
         }
         
         fileprivate func loadExternal(url: String) {
@@ -593,6 +631,7 @@ public final class WebAppController: ViewController, AttachmentContainable {
         }
 
         fileprivate func reloadPage() {
+            self.contentProcessTerminationCount = 0
             let failedUrl = self.lastFailedUrl
             self.hideLoadErrorOverlay()
             if let webView = self.webView,
@@ -853,6 +892,8 @@ public final class WebAppController: ViewController, AttachmentContainable {
         }
                         
         func webView(_ webView: WKWebView, didCommit navigation: WKNavigation!) {
+            self.cancelRouteFallbackTimer()
+            self.pendingFallbackUrl = nil
             self.hideLoadErrorOverlay()
             Queue.mainQueue().after(0.6, { [weak self] in
                 self?.animateTransitionIn()
@@ -860,6 +901,9 @@ public final class WebAppController: ViewController, AttachmentContainable {
         }
 
         func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
+            self.cancelRouteFallbackTimer()
+            self.pendingFallbackUrl = nil
+            self.contentProcessTerminationCount = 0
             self.hideLoadErrorOverlay()
             self.animateTransitionIn()
         }
@@ -870,6 +914,30 @@ public final class WebAppController: ViewController, AttachmentContainable {
 
         func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) {
             self.handleNavigationFailure(error)
+        }
+
+        func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
+            self.cancelRouteFallbackTimer()
+            self.contentProcessTerminationCount += 1
+            let targetUrl = webView.url ?? self.lastRequestedUrl
+            Logger.shared.log("WebAppController", "WKWebView content process terminated (count=\(self.contentProcessTerminationCount), host=\(targetUrl?.host ?? "nil"))")
+            if self.contentProcessTerminationCount <= 1 {
+                if let targetUrl {
+                    self.load(url: targetUrl, isFallbackAttempt: self.didFallbackToAlternateRoute)
+                } else {
+                    webView.reload()
+                }
+            } else {
+                let error = NSError(
+                    domain: "WebAppContentProcessError",
+                    code: -1,
+                    userInfo: [NSLocalizedDescriptionKey: "页面渲染进程已终止，请点击重新加载"]
+                )
+                self.lastFailedUrl = targetUrl
+                self.loadingProgressPromise.set(.single(1.0))
+                self.animateTransitionIn()
+                self.showLoadErrorOverlay(error: error, failedUrl: targetUrl)
+            }
         }
 
         func webView(_ webView: WKWebView, didReceive challenge: URLAuthenticationChallenge, completionHandler: @escaping (URLSession.AuthChallengeDisposition, URLCredential?) -> Void) {
@@ -941,6 +1009,10 @@ public final class WebAppController: ViewController, AttachmentContainable {
             if self.isBenignNavigationError(error) {
                 return
             }
+            if self.triggerRouteFallbackIfAvailable(reason: "load_error") {
+                return
+            }
+            self.cancelRouteFallbackTimer()
             let nsError = error as NSError
             let failingUrl: URL?
             if let url = nsError.userInfo[NSURLErrorFailingURLErrorKey] as? URL {

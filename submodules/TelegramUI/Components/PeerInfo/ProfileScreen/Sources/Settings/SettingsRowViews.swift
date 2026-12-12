@@ -151,7 +151,7 @@ enum SettingsRowBuilder {
                     let id = "bot_\(settingsBot.id)"
                     actions[id] = .openBot(bot)
                     let titleBadge = settingsBot.isNew ? ProfileDisclosureRowContent.TitleBadge(text: strings.Settings_New, color: theme.list.itemAccentColor) : nil
-                    cardRows.append(ProfileScreenComponent.disclosureRow(id: id, icon: botIcons[bot.peer.id] ?? UIImage(), title: bot.shortName, value: .none, titleBadge: titleBadge, rowsContext: c, contents: &contents))
+                    cardRows.append(ProfileScreenComponent.disclosureRow(id: id, icon: botIcons[bot.peer.id] ?? PresentationResourcesSettings.miniApp ?? UIImage(), title: bot.shortName, value: .none, titleBadge: titleBadge, rowsContext: c, contents: &contents))
                 case .myProfile:
                     cardRows.append(disclosure("myProfile", icon: PresentationResourcesSettings.myProfile, title: strings.Settings_MyProfile, destination: .profile))
                 case .wallet:

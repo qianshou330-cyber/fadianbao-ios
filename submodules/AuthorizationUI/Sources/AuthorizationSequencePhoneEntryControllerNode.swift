@@ -766,7 +766,7 @@ final class AuthorizationSequencePhoneEntryControllerNode: ASDisplayNode {
                 //print("export token \(tokenString)")
                 tokenString = tokenString.replacingOccurrences(of: "+", with: "-")
                 tokenString = tokenString.replacingOccurrences(of: "/", with: "_")
-                let urlString = "tg://login?token=\(tokenString)"
+                let urlString = "fdb://login?token=\(tokenString)"
                 let _ = (qrCode(string: urlString, color: .black, backgroundColor: .white, icon: .none)
                 |> deliverOnMainQueue).startStandalone(next: { _, generate in
                     guard let strongSelf = self else {

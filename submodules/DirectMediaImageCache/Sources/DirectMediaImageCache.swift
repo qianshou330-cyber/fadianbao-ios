@@ -288,23 +288,29 @@ public final class DirectMediaImageCache {
             }
 
             let data = dataSignal.start(next: { data in
-                if let data = data, let image = UIImage(data: data) {
-                    let scaledSize = CGSize(width: CGFloat(width), height: floor(CGFloat(width) / aspectRatio))
-                    guard let scaledContext = DrawingContext(size: scaledSize, scale: 1.0, opaque: true) else {
-                        subscriber.putNext(nil)
-                        subscriber.putCompletion()
-                        return
-                    }
-                    scaledContext.withFlippedContext { context in
-                        let filledSize = image.size.aspectFilled(scaledSize)
-                        let imageRect = CGRect(origin: CGPoint(x: (scaledSize.width - filledSize.width) / 2.0, y: (scaledSize.height - filledSize.height) / 2.0), size: filledSize)
-                        context.draw(image.cgImage!, in: imageRect)
-                    }
+                guard let data = data, let image = UIImage(data: data), let cgImage = image.cgImage else {
+                    subscriber.putNext(nil)
+                    subscriber.putCompletion()
+                    return
+                }
+                let scaledSize = CGSize(width: CGFloat(width), height: floor(CGFloat(width) / aspectRatio))
+                guard let scaledContext = DrawingContext(size: scaledSize, scale: 1.0, opaque: true) else {
+                    subscriber.putNext(nil)
+                    subscriber.putCompletion()
+                    return
+                }
+                scaledContext.withFlippedContext { context in
+                    let filledSize = image.size.aspectFilled(scaledSize)
+                    let imageRect = CGRect(origin: CGPoint(x: (scaledSize.width - filledSize.width) / 2.0, y: (scaledSize.height - filledSize.height) / 2.0), size: filledSize)
+                    context.draw(cgImage, in: imageRect)
+                }
 
-                    if let scaledImage = storeImage(context: scaledContext, mediaBox: self.account.postbox.mediaBox, resourceId: resource.resource.id, imageType: .square(width: width, aspectRatio: aspectRatio)) {
-                        subscriber.putNext(scaledImage)
-                        subscriber.putCompletion()
-                    }
+                if let scaledImage = storeImage(context: scaledContext, mediaBox: self.account.postbox.mediaBox, resourceId: resource.resource.id, imageType: .square(width: width, aspectRatio: aspectRatio)) {
+                    subscriber.putNext(scaledImage)
+                    subscriber.putCompletion()
+                } else {
+                    subscriber.putNext(nil)
+                    subscriber.putCompletion()
                 }
             })
 
@@ -504,7 +510,7 @@ public final class DirectMediaImageCache {
         return GetMediaResult(image: resultImage, blurredImage: blurredImage, loadSignal: self.getLoadSignal(width: width, aspectRatio: aspectRatio, userLocation: userLocation, userContentType: .image, resource: resource.resource, resourceSizeLimit: resource.size))
     }
     
-    private func getAvatarImageSynchronous(peer: PeerReference, resource: MediaResourceReference, immediateThumbnail: Data?, size: Int, includeBlurred: Bool) -> GetMediaResult? {
+    private func getAvatarImageSynchronous(peer: PeerReference?, resource: MediaResourceReference, immediateThumbnail: Data?, size: Int, includeBlurred: Bool) -> GetMediaResult? {
         let immediateThumbnailData: Data? = immediateThumbnail
         
         var blurredImage: UIImage?
@@ -570,7 +576,7 @@ public final class DirectMediaImageCache {
         }
     }
     
-    public func getAvatarImage(peer: PeerReference, resource: MediaResourceReference, immediateThumbnail: Data?, size: Int, includeBlurred: Bool = false, synchronous: Bool) -> GetMediaResult? {
+    public func getAvatarImage(peer: PeerReference?, resource: MediaResourceReference, immediateThumbnail: Data?, size: Int, includeBlurred: Bool = false, synchronous: Bool) -> GetMediaResult? {
         if synchronous {
             return self.getAvatarImageSynchronous(peer: peer, resource: resource, immediateThumbnail: immediateThumbnail, size: size, includeBlurred: includeBlurred)
         } else {

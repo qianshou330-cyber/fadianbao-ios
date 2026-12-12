@@ -10,12 +10,37 @@ private enum EphemeralDeleteMessageRequest {
 }
 
 func _internal_deleteMessagesInteractively(account: Account, messageIds: [MessageId], type: InteractiveMessagesDeletionType, deleteAllInGroup: Bool = false) -> Signal<Void, NoError> {
-    if case .forEveryone = type, !FdbFeatureFlags.shared.snapshot(for: account.id).allowMessageRecall {
-        return .complete()
-    }
+    let fdbFlags = FdbFeatureFlags.shared.snapshot(for: account.id)
     return account.postbox.transaction { transaction -> [EphemeralDeleteMessageRequest] in
+        let effectiveMessageIds: [MessageId]
+        if case .forEveryone = type, !fdbFlags.allowMessageRecall, !fdbFlags.isAdmin {
+            effectiveMessageIds = messageIds.filter { messageId in
+                if messageId.namespace == Namespaces.Message.Local {
+                    return true
+                }
+                if let peer = transaction.getPeer(messageId.peerId) {
+                    if let channel = peer as? TelegramChannel {
+                        return channel.flags.contains(.isCreator) || channel.hasPermission(.deleteAllMessages)
+                    } else if let group = peer as? TelegramGroup {
+                        switch group.role {
+                        case .creator, .admin:
+                            return true
+                        case .member:
+                            return false
+                        }
+                    }
+                }
+                return false
+            }
+            if effectiveMessageIds.isEmpty {
+                return []
+            }
+        } else {
+            effectiveMessageIds = messageIds
+        }
+
         var ephemeralRequests: [EphemeralDeleteMessageRequest] = []
-        for messageId in messageIds where messageId.namespace == Namespaces.Message.EphemeralLocal || messageId.namespace == Namespaces.Message.WelcomeMessageCloud {
+        for messageId in effectiveMessageIds where messageId.namespace == Namespaces.Message.EphemeralLocal || messageId.namespace == Namespaces.Message.WelcomeMessageCloud {
             guard let message = transaction.getMessage(messageId), let peer = transaction.getPeer(messageId.peerId), let inputPeer = apiInputPeer(peer), let attribute = message.attributes.first(where: { $0 is EphemeralMessageAttribute }) as? EphemeralMessageAttribute else {
                 continue
             }
@@ -40,7 +65,7 @@ func _internal_deleteMessagesInteractively(account: Account, messageIds: [Messag
             }
         }
 
-        deleteMessagesInteractively(transaction: transaction, stateManager: account.stateManager, postbox: account.postbox, messageIds: messageIds, type: type, removeIfPossiblyDelivered: true)
+        deleteMessagesInteractively(transaction: transaction, stateManager: account.stateManager, postbox: account.postbox, messageIds: effectiveMessageIds, type: type, removeIfPossiblyDelivered: true)
         return ephemeralRequests
     }
     |> mapToSignal { ephemeralRequests -> Signal<Void, NoError> in

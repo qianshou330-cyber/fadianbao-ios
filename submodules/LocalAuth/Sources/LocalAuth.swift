@@ -187,23 +187,25 @@ public struct LocalAuth {
         #if targetEnvironment(simulator)
         return PrivateKey()
         #else
-        guard let bundleSeedId = self.bundleSeedId() else {
-            return nil
-        }
-        
         let applicationTag = customKeyIdPrefix + keyId
-        let accessGroup = "\(bundleSeedId).\(baseAppBundleId)"
         
-        let query: [String: Any] = [
+        var query: [String: Any] = [
             kSecClass as String: kSecClassKey as String,
             kSecAttrApplicationTag as String: applicationTag,
             kSecAttrKeyType as String: kSecAttrKeyTypeECSECPrimeRandom as String,
-            kSecAttrAccessGroup as String: accessGroup,
             kSecReturnRef as String: true
         ]
+        if let bundleSeedId = self.bundleSeedId() {
+            query[kSecAttrAccessGroup as String] = "\(bundleSeedId).\(baseAppBundleId)"
+        }
         
         var maybePrivateKey: CFTypeRef?
-        let status = SecItemCopyMatching(query as CFDictionary, &maybePrivateKey)
+        var status = SecItemCopyMatching(query as CFDictionary, &maybePrivateKey)
+        if status == errSecMissingEntitlement && query[kSecAttrAccessGroup as String] != nil {
+            query.removeValue(forKey: kSecAttrAccessGroup as String)
+            maybePrivateKey = nil
+            status = SecItemCopyMatching(query as CFDictionary, &maybePrivateKey)
+        }
         if status != errSecSuccess {
             return nil
         }
@@ -229,22 +231,23 @@ public struct LocalAuth {
     }
     
     public static func removePrivateKey(baseAppBundleId: String, keyId: Data) -> Bool {
-        guard let bundleSeedId = self.bundleSeedId() else {
-            return false
-        }
-        
         let applicationTag = customKeyIdPrefix + keyId
-        let accessGroup = "\(bundleSeedId).\(baseAppBundleId)"
         
-        let query: [String: Any] = [
+        var query: [String: Any] = [
             kSecClass as String: kSecClassKey as String,
             kSecAttrApplicationTag as String: applicationTag,
             kSecAttrKeyType as String: kSecAttrKeyTypeECSECPrimeRandom as String,
-            kSecAttrIsPermanent as String: true,
-            kSecAttrAccessGroup as String: accessGroup
+            kSecAttrIsPermanent as String: true
         ]
+        if let bundleSeedId = self.bundleSeedId() {
+            query[kSecAttrAccessGroup as String] = "\(bundleSeedId).\(baseAppBundleId)"
+        }
         
-        let status = SecItemDelete(query as CFDictionary)
+        var status = SecItemDelete(query as CFDictionary)
+        if status == errSecMissingEntitlement && query[kSecAttrAccessGroup as String] != nil {
+            query.removeValue(forKey: kSecAttrAccessGroup as String)
+            status = SecItemDelete(query as CFDictionary)
+        }
         if status != errSecSuccess {
             return false
         }
@@ -255,32 +258,53 @@ public struct LocalAuth {
         #if targetEnvironment(simulator)
         return PrivateKey()
         #else
-        guard let bundleSeedId = self.bundleSeedId() else {
-            return nil
-        }
-        
         let applicationTag = customKeyIdPrefix + keyId
-        let accessGroup = "\(bundleSeedId).\(baseAppBundleId)"
         
         guard let access = SecAccessControlCreateWithFlags(kCFAllocatorDefault, kSecAttrAccessibleWhenPasscodeSetThisDeviceOnly, [.userPresence, .privateKeyUsage], nil) else {
             return nil
+        }
+        
+        var privateKeyAttrs: [String: Any] = [
+            kSecAttrIsPermanent as String: true,
+            kSecAttrApplicationTag as String: applicationTag,
+            kSecAttrAccessControl as String: access,
+        ]
+        let hasAccessGroup: Bool
+        if let bundleSeedId = self.bundleSeedId() {
+            privateKeyAttrs[kSecAttrAccessGroup as String] = "\(bundleSeedId).\(baseAppBundleId)"
+            hasAccessGroup = true
+        } else {
+            hasAccessGroup = false
         }
         
         let attributes: [String: Any] = [
             kSecAttrKeyType as String: kSecAttrKeyTypeECSECPrimeRandom as String,
             kSecAttrKeySizeInBits as String: 256 as NSNumber,
             kSecAttrTokenID as String: kSecAttrTokenIDSecureEnclave as String,
-            kSecPrivateKeyAttrs as String: [
-                kSecAttrIsPermanent as String: true,
-                kSecAttrApplicationTag as String: applicationTag,
-                kSecAttrAccessControl as String: access,
-                kSecAttrAccessGroup as String: accessGroup,
-            ] as [String: Any]
+            kSecPrivateKeyAttrs as String: privateKeyAttrs
         ]
         var error: Unmanaged<CFError>?
-        let maybePrivateKey = SecKeyCreateRandomKey(attributes as CFDictionary, &error)
+        var maybePrivateKey = SecKeyCreateRandomKey(attributes as CFDictionary, &error)
+        var shouldRetryWithoutAccessGroup = false
         if let error {
-            error.release()
+            let cfError = error.takeRetainedValue()
+            if maybePrivateKey == nil && hasAccessGroup && CFErrorGetCode(cfError) == CFIndex(errSecMissingEntitlement) {
+                shouldRetryWithoutAccessGroup = true
+            }
+        }
+        if shouldRetryWithoutAccessGroup {
+            privateKeyAttrs.removeValue(forKey: kSecAttrAccessGroup as String)
+            let fallbackAttributes: [String: Any] = [
+                kSecAttrKeyType as String: kSecAttrKeyTypeECSECPrimeRandom as String,
+                kSecAttrKeySizeInBits as String: 256 as NSNumber,
+                kSecAttrTokenID as String: kSecAttrTokenIDSecureEnclave as String,
+                kSecPrivateKeyAttrs as String: privateKeyAttrs
+            ]
+            var fallbackError: Unmanaged<CFError>?
+            maybePrivateKey = SecKeyCreateRandomKey(fallbackAttributes as CFDictionary, &fallbackError)
+            if let fallbackError {
+                fallbackError.release()
+            }
         }
         guard let privateKey = maybePrivateKey else {
             return nil

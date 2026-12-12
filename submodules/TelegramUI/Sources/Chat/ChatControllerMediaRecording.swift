@@ -309,57 +309,87 @@ extension ChatControllerImpl {
                 })
                 
                 var resource: LocalFileMediaResource?
+                let targetRecorderId = ObjectIdentifier(audioRecorderValue)
                 self.recorderDataDisposable.set(
                     (audioRecorderValue.takenRecordedData()
                      |> deliverOnMainQueue).startStrict(
                         next: { [weak self] data in
-                            if let strongSelf = self, let data = data {
-                                if data.duration < 0.5 {
-                                    strongSelf.recorderFeedback?.error()
-                                    strongSelf.recorderFeedback = nil
+                            guard let strongSelf = self else {
+                                return
+                            }
+                            guard let data = data else {
+                                strongSelf.recorderFeedback?.error()
+                                strongSelf.recorderFeedback = nil
+                                if let currentRecorder = strongSelf.audioRecorderValue, ObjectIdentifier(currentRecorder) == targetRecorderId {
                                     strongSelf.audioRecorder.set(.single(nil))
-                                    strongSelf.recorderDataDisposable.set(nil)
-                                    strongSelf.updateChatPresentationInterfaceState(animated: true, interactive: true, {
-                                        $0.updatedInputTextPanelState { panelState in
-                                            return panelState.withUpdatedMediaRecordingState(nil)
-                                        }
-                                    })
-                                } else if let waveform = data.waveform {
-                                    if resource == nil {
-                                        resource = LocalFileMediaResource(fileId: Int64.random(in: Int64.min ... Int64.max), size: Int64(data.compressedData.count))
-                                        strongSelf.context.engine.resources.storeResourceData(id: EngineMediaResource.Id(resource!.id), data: data.compressedData)
-                                    }
-                                    
-                                    let audioWaveform: AudioWaveform
-                                    if let recordedMediaPreview = strongSelf.presentationInterfaceState.interfaceState.mediaDraftState, case let .audio(audio) = recordedMediaPreview {
-                                        audioWaveform = audio.waveform
-                                    } else {
-                                        audioWaveform = AudioWaveform(bitstream: waveform, bitsPerSample: 5)
-                                    }
-                                    
-                                    strongSelf.updateChatPresentationInterfaceState(animated: true, interactive: true, {
-                                        $0.updatedInterfaceState {
-                                            $0.withUpdatedMediaDraftState(.audio(
-                                                ChatInterfaceMediaDraftState.Audio(
-                                                    resource: resource!,
-                                                    fileSize: Int32(data.compressedData.count),
-                                                    duration: data.duration,
-                                                    waveform: audioWaveform,
-                                                    trimRange: data.trimRange,
-                                                    resumeData: data.resumeData
-                                                )
-                                            ))
-                                        }.updatedInputTextPanelState { panelState in
-                                            return panelState.withUpdatedMediaRecordingState(nil)
-                                        }
-                                    })
-                                    strongSelf.recorderFeedback = nil
-                                    strongSelf.updateDownButtonVisibility()
-                                    
-                                    if sendImmediately {
-                                        strongSelf.interfaceInteraction?.sendRecordedMedia(false, false)
-                                    }
                                 }
+                                strongSelf.recorderDataDisposable.set(nil)
+                                strongSelf.updateChatPresentationInterfaceState(animated: true, interactive: true, {
+                                    $0.updatedInputTextPanelState { panelState in
+                                        return panelState.withUpdatedMediaRecordingState(nil)
+                                    }
+                                })
+                                return
+                            }
+                            if data.duration < 0.5 {
+                                strongSelf.recorderFeedback?.error()
+                                strongSelf.recorderFeedback = nil
+                                if let currentRecorder = strongSelf.audioRecorderValue, ObjectIdentifier(currentRecorder) == targetRecorderId {
+                                    strongSelf.audioRecorder.set(.single(nil))
+                                }
+                                strongSelf.recorderDataDisposable.set(nil)
+                                strongSelf.updateChatPresentationInterfaceState(animated: true, interactive: true, {
+                                    $0.updatedInputTextPanelState { panelState in
+                                        return panelState.withUpdatedMediaRecordingState(nil)
+                                    }
+                                })
+                            } else if let waveform = data.waveform {
+                                if resource == nil {
+                                    resource = LocalFileMediaResource(fileId: Int64.random(in: Int64.min ... Int64.max), size: Int64(data.compressedData.count))
+                                    strongSelf.context.engine.resources.storeResourceData(id: EngineMediaResource.Id(resource!.id), data: data.compressedData)
+                                }
+                                
+                                let audioWaveform: AudioWaveform
+                                if let recordedMediaPreview = strongSelf.presentationInterfaceState.interfaceState.mediaDraftState, case let .audio(audio) = recordedMediaPreview {
+                                    audioWaveform = audio.waveform
+                                } else {
+                                    audioWaveform = AudioWaveform(bitstream: waveform, bitsPerSample: 5)
+                                }
+                                
+                                strongSelf.updateChatPresentationInterfaceState(animated: true, interactive: true, {
+                                    $0.updatedInterfaceState {
+                                        $0.withUpdatedMediaDraftState(.audio(
+                                            ChatInterfaceMediaDraftState.Audio(
+                                                resource: resource!,
+                                                fileSize: Int32(data.compressedData.count),
+                                                duration: data.duration,
+                                                waveform: audioWaveform,
+                                                trimRange: data.trimRange,
+                                                resumeData: data.resumeData
+                                            )
+                                        ))
+                                    }.updatedInputTextPanelState { panelState in
+                                        return panelState.withUpdatedMediaRecordingState(nil)
+                                    }
+                                })
+                                strongSelf.recorderFeedback = nil
+                                strongSelf.updateDownButtonVisibility()
+                                
+                                if sendImmediately {
+                                    strongSelf.interfaceInteraction?.sendRecordedMedia(false, false)
+                                }
+                            } else {
+                                strongSelf.recorderFeedback?.error()
+                                strongSelf.recorderFeedback = nil
+                                if let currentRecorder = strongSelf.audioRecorderValue, ObjectIdentifier(currentRecorder) == targetRecorderId {
+                                    strongSelf.audioRecorder.set(.single(nil))
+                                }
+                                strongSelf.recorderDataDisposable.set(nil)
+                                strongSelf.updateChatPresentationInterfaceState(animated: true, interactive: true, {
+                                    $0.updatedInputTextPanelState { panelState in
+                                        return panelState.withUpdatedMediaRecordingState(nil)
+                                    }
+                                })
                             }
                         })
                 )
@@ -368,69 +398,91 @@ extension ChatControllerImpl {
                 let targetRecorderId = ObjectIdentifier(audioRecorderValue)
                 self.recorderDataDisposable.set((audioRecorderValue.takenRecordedData()
                 |> deliverOnMainQueue).startStrict(next: { [weak self] data in
-                    if let strongSelf = self, let data = data {
-                        if data.duration < 0.5 {
-                            strongSelf.recorderFeedback?.error()
-                            strongSelf.recorderFeedback = nil
+                    guard let strongSelf = self else {
+                        return
+                    }
+                    guard let data = data else {
+                        strongSelf.recorderFeedback?.error()
+                        strongSelf.recorderFeedback = nil
+                        if let currentRecorder = strongSelf.audioRecorderValue, ObjectIdentifier(currentRecorder) == targetRecorderId {
                             strongSelf.audioRecorder.set(.single(nil))
-                            strongSelf.recorderDataDisposable.set(nil)
-                        } else {
-                            let randomId = Int64.random(in: Int64.min ... Int64.max)
-                            
-                            let resource = LocalFileMediaResource(fileId: randomId)
-                            strongSelf.context.engine.resources.storeResourceData(id: EngineMediaResource.Id(resource.id), data: data.compressedData)
-                            
-                            let waveformBuffer: Data? = data.waveform
-                            
-                            let correlationId = Int64.random(in: 0 ..< Int64.max)
-                            var usedCorrelationId = false
-                            
-                            var shouldAnimateMessageTransition = strongSelf.chatDisplayNode.shouldAnimateMessageTransition
-                            if strongSelf.chatLocation.threadId == nil, let channel = strongSelf.presentationInterfaceState.renderedPeer?.peer as? TelegramChannel, channel.isMonoForum, let linkedMonoforumId = channel.linkedMonoforumId, let mainChannel = strongSelf.presentationInterfaceState.renderedPeer?.peers[linkedMonoforumId] as? TelegramChannel, mainChannel.hasPermission(.manageDirect) {
-                                shouldAnimateMessageTransition = false
-                            }
-                            
-                            if shouldAnimateMessageTransition, let textInputPanelNode = strongSelf.chatDisplayNode.textInputPanelNode, let micButton = textInputPanelNode.micButton {
-                                usedCorrelationId = true
-                                var didClearRecorder = false
-                                let clearRecorderIfMatching: () -> Void = {
-                                    guard let strongSelf = self, !didClearRecorder else {
-                                        return
-                                    }
-                                    didClearRecorder = true
-                                    if let currentRecorder = strongSelf.audioRecorderValue, ObjectIdentifier(currentRecorder) == targetRecorderId {
-                                        strongSelf.audioRecorder.set(.single(nil))
-                                    }
-                                }
-                                strongSelf.chatDisplayNode.messageTransitionNode.add(correlationId: correlationId, source: .audioMicInput(ChatMessageTransitionNodeImpl.Source.AudioMicInput(micButton: micButton)), initiated: {
-                                    clearRecorderIfMatching()
-                                })
-                                Queue.mainQueue().after(0.5, clearRecorderIfMatching)
-                            } else {
-                                strongSelf.audioRecorder.set(.single(nil))
-                            }
-                            
-                            strongSelf.chatDisplayNode.setupSendActionOnViewUpdate({
-                                if let strongSelf = self {
-                                    strongSelf.chatDisplayNode.collapseInput()
-                                    
-                                    strongSelf.updateChatPresentationInterfaceState(animated: true, interactive: false, {
-                                        $0.updatedInterfaceState { $0.withUpdatedReplyMessageSubject(nil).withUpdatedSendMessageEffect(nil).withUpdatedPostSuggestionState(nil) }
-                                    })
-                                }
-                            }, usedCorrelationId ? correlationId : nil)
-                            
-                            var attributes: [EngineMessage.Attribute] = []
-                            if viewOnce {
-                                attributes.append(AutoremoveTimeoutMessageAttribute(timeout: viewOnceTimeout, countdownBeginTime: nil))
-                            }
-                            
-                            strongSelf.sendMessages([.message(text: "", attributes: attributes, inlineStickers: [:], mediaReference: .standalone(media: TelegramMediaFile(fileId: EngineMedia.Id(namespace: Namespaces.Media.LocalFile, id: randomId), partialReference: nil, resource: resource, previewRepresentations: [], videoThumbnails: [], immediateThumbnailData: nil, mimeType: "audio/ogg", size: Int64(data.compressedData.count), attributes: [.Audio(isVoice: true, duration: Int(data.duration), title: nil, performer: nil, waveform: waveformBuffer)], alternativeRepresentations: [])), threadId: strongSelf.chatLocation.threadId, replyToMessageId: strongSelf.presentationInterfaceState.interfaceState.replyMessageSubject?.subjectModel, replyToStoryId: nil, localGroupingKey: nil, correlationId: correlationId, bubbleUpEmojiOrStickersets: [])])
-                            
-                            strongSelf.recorderFeedback?.tap()
-                            strongSelf.recorderFeedback = nil
-                            strongSelf.recorderDataDisposable.set(nil)
                         }
+                        strongSelf.recorderDataDisposable.set(nil)
+                        strongSelf.updateChatPresentationInterfaceState(animated: true, interactive: true, {
+                            $0.updatedInputTextPanelState { panelState in
+                                return panelState.withUpdatedMediaRecordingState(nil)
+                            }
+                        })
+                        return
+                    }
+                    if data.duration < 0.5 {
+                        strongSelf.recorderFeedback?.error()
+                        strongSelf.recorderFeedback = nil
+                        if let currentRecorder = strongSelf.audioRecorderValue, ObjectIdentifier(currentRecorder) == targetRecorderId {
+                            strongSelf.audioRecorder.set(.single(nil))
+                        }
+                        strongSelf.recorderDataDisposable.set(nil)
+                        strongSelf.updateChatPresentationInterfaceState(animated: true, interactive: true, {
+                            $0.updatedInputTextPanelState { panelState in
+                                return panelState.withUpdatedMediaRecordingState(nil)
+                            }
+                        })
+                    } else {
+                        let randomId = Int64.random(in: Int64.min ... Int64.max)
+                        
+                        let resource = LocalFileMediaResource(fileId: randomId)
+                        strongSelf.context.engine.resources.storeResourceData(id: EngineMediaResource.Id(resource.id), data: data.compressedData)
+                        
+                        let waveformBuffer: Data? = data.waveform
+                        
+                        let correlationId = Int64.random(in: 0 ..< Int64.max)
+                        var usedCorrelationId = false
+                        
+                        var shouldAnimateMessageTransition = strongSelf.chatDisplayNode.shouldAnimateMessageTransition
+                        if strongSelf.chatLocation.threadId == nil, let channel = strongSelf.presentationInterfaceState.renderedPeer?.peer as? TelegramChannel, channel.isMonoForum, let linkedMonoforumId = channel.linkedMonoforumId, let mainChannel = strongSelf.presentationInterfaceState.renderedPeer?.peers[linkedMonoforumId] as? TelegramChannel, mainChannel.hasPermission(.manageDirect) {
+                            shouldAnimateMessageTransition = false
+                        }
+                        
+                        if shouldAnimateMessageTransition, let textInputPanelNode = strongSelf.chatDisplayNode.textInputPanelNode, let micButton = textInputPanelNode.micButton {
+                            usedCorrelationId = true
+                            var didClearRecorder = false
+                            let clearRecorderIfMatching: () -> Void = {
+                                guard let strongSelf = self, !didClearRecorder else {
+                                    return
+                                }
+                                didClearRecorder = true
+                                if let currentRecorder = strongSelf.audioRecorderValue, ObjectIdentifier(currentRecorder) == targetRecorderId {
+                                    strongSelf.audioRecorder.set(.single(nil))
+                                }
+                            }
+                            strongSelf.chatDisplayNode.messageTransitionNode.add(correlationId: correlationId, source: .audioMicInput(ChatMessageTransitionNodeImpl.Source.AudioMicInput(micButton: micButton)), initiated: {
+                                clearRecorderIfMatching()
+                            })
+                            Queue.mainQueue().after(0.5, clearRecorderIfMatching)
+                        } else {
+                            strongSelf.audioRecorder.set(.single(nil))
+                        }
+                        
+                        strongSelf.chatDisplayNode.setupSendActionOnViewUpdate({
+                            if let strongSelf = self {
+                                strongSelf.chatDisplayNode.collapseInput()
+                                
+                                strongSelf.updateChatPresentationInterfaceState(animated: true, interactive: false, {
+                                    $0.updatedInterfaceState { $0.withUpdatedReplyMessageSubject(nil).withUpdatedSendMessageEffect(nil).withUpdatedPostSuggestionState(nil) }
+                                })
+                            }
+                        }, usedCorrelationId ? correlationId : nil)
+                        
+                        var attributes: [EngineMessage.Attribute] = []
+                        if viewOnce {
+                            attributes.append(AutoremoveTimeoutMessageAttribute(timeout: viewOnceTimeout, countdownBeginTime: nil))
+                        }
+                        
+                        strongSelf.sendMessages([.message(text: "", attributes: attributes, inlineStickers: [:], mediaReference: .standalone(media: TelegramMediaFile(fileId: EngineMedia.Id(namespace: Namespaces.Media.LocalFile, id: randomId), partialReference: nil, resource: resource, previewRepresentations: [], videoThumbnails: [], immediateThumbnailData: nil, mimeType: "audio/ogg", size: Int64(data.compressedData.count), attributes: [.Audio(isVoice: true, duration: Int(data.duration), title: nil, performer: nil, waveform: waveformBuffer)], alternativeRepresentations: [])), threadId: strongSelf.chatLocation.threadId, replyToMessageId: strongSelf.presentationInterfaceState.interfaceState.replyMessageSubject?.subjectModel, replyToStoryId: nil, localGroupingKey: nil, correlationId: correlationId, bubbleUpEmojiOrStickersets: [])])
+                        
+                        strongSelf.recorderFeedback?.tap()
+                        strongSelf.recorderFeedback = nil
+                        strongSelf.recorderDataDisposable.set(nil)
                     }
                 }))
             }

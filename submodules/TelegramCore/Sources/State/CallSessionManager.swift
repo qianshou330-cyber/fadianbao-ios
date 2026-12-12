@@ -701,13 +701,14 @@ private final class CallSessionManagerContext {
                 ))
             }
         }
+        let allowVideoCall = FdbFeatureFlags.shared.snapshot(for: self.network.accountId).allowVideoCall
         for (id, context) in self.incomingConferenceInvitationContexts {
             if case let .ringing(_, isVideo, otherParticipants) = context.state {
                 ringingContexts.append(CallSessionRingingState(
                     id: context.internalId,
                     peerId: id.peerId,
-                    isVideo: isVideo,
-                    isVideoPossible: true,
+                    isVideo: isVideo && allowVideoCall,
+                    isVideoPossible: allowVideoCall,
                     conferenceSource: id,
                     otherParticipants: otherParticipants
                 ))
@@ -747,10 +748,12 @@ private final class CallSessionManagerContext {
         let b = Data(bytesNoCopy: bBytes, count: 256, deallocator: .free)
         
         if randomStatus == 0 {
-            let isVideoPossible = true
+            let allowVideo = FdbFeatureFlags.shared.snapshot(for: self.network.accountId).allowVideoCall
+            let effectiveIsVideo = isVideo && allowVideo
+            let isVideoPossible = allowVideo
             
             let internalId = CallSessionManager.getStableIncomingUUID(stableId: stableId)
-            let context = CallSessionContext(peerId: peerId, isOutgoing: false, type: isVideo ? .video : .audio, isVideoPossible: isVideoPossible, state: .ringing(id: stableId, accessHash: accessHash, gAHash: gAHash, b: b, versions: versions))
+            let context = CallSessionContext(peerId: peerId, isOutgoing: false, type: effectiveIsVideo ? .video : .audio, isVideoPossible: isVideoPossible, state: .ringing(id: stableId, accessHash: accessHash, gAHash: gAHash, b: b, versions: versions))
             self.contexts[internalId] = context
             let queue = self.queue
             
@@ -1226,7 +1229,8 @@ private final class CallSessionManagerContext {
                                                     customParametersValue = data
                                                 }
 
-                                                let isVideoPossible = self.videoVersions().contains(where: { versions.contains($0) })
+                                                let allowVideo = FdbFeatureFlags.shared.snapshot(for: self.network.accountId).allowVideoCall
+                                                let isVideoPossible = allowVideo && self.videoVersions().contains(where: { versions.contains($0) })
                                                 context.isVideoPossible = isVideoPossible
 
                                                 context.state = .active(id: id, accessHash: accessHash, beginTimestamp: startDate, key: key, keyId: calculatedKeyId, keyVisualHash: keyVisualHash, connections: parseConnectionSet(primary: connections.first!, alternative: Array(connections[1...])), maxLayer: maxLayer, version: versions[0], customParameters: customParametersValue, allowsP2P: allowsP2P, supportsConferenceCalls: supportsConferenceCalls)
@@ -1255,7 +1259,8 @@ private final class CallSessionManagerContext {
                                             customParametersValue = data
                                         }
 
-                                        let isVideoPossible = self.videoVersions().contains(where: { versions.contains($0) })
+                                        let allowVideo = FdbFeatureFlags.shared.snapshot(for: self.network.accountId).allowVideoCall
+                                        let isVideoPossible = allowVideo && self.videoVersions().contains(where: { versions.contains($0) })
                                         context.isVideoPossible = isVideoPossible
 
                                         context.state = .active(id: id, accessHash: accessHash, beginTimestamp: startDate, key: key, keyId: keyId, keyVisualHash: keyVisualHash, connections: parseConnectionSet(primary: connections.first!, alternative: Array(connections[1...])), maxLayer: maxLayer, version: versions[0], customParameters: customParametersValue, allowsP2P: allowsP2P, supportsConferenceCalls: supportsConferenceCalls)
@@ -1271,8 +1276,9 @@ private final class CallSessionManagerContext {
             }
         case let .phoneCallRequested(phoneCallRequestedData):
             let (flags, id, accessHash, date, adminId, gAHash, requestedProtocol) = (phoneCallRequestedData.flags, phoneCallRequestedData.id, phoneCallRequestedData.accessHash, phoneCallRequestedData.date, phoneCallRequestedData.adminId, phoneCallRequestedData.gAHash, phoneCallRequestedData.protocol)
-            let isVideo = (flags & (1 << 6)) != 0
+            let rawIsVideo = (flags & (1 << 6)) != 0
             let fdbFlags = FdbFeatureFlags.shared.snapshot(for: self.network.accountId)
+            let isVideo = rawIsVideo && fdbFlags.allowVideoCall
             if !(fdbFlags.allowVoiceCall || fdbFlags.allowIncomingAdminCall) {
                 Logger.shared.log("CallSessionManager", "Discarding incoming call id=\(id) because allowVoiceCall and allowIncomingAdminCall are both disabled")
                 let _ = dropCallSession(
@@ -1280,7 +1286,7 @@ private final class CallSessionManagerContext {
                     addUpdates: self.addUpdates,
                     stableId: id,
                     accessHash: accessHash,
-                    isVideo: isVideo,
+                    isVideo: rawIsVideo,
                     reason: .busy
                 ).startStandalone()
                 completion(nil)
@@ -1418,11 +1424,14 @@ private final class CallSessionManagerContext {
     }
     
     func request(peerId: PeerId, internalId: CallSessionInternalId, isVideo: Bool, enableVideo: Bool) -> CallSessionInternalId? {
+        let allowVideo = FdbFeatureFlags.shared.snapshot(for: self.network.accountId).allowVideoCall
+        let effectiveIsVideo = isVideo && allowVideo
+        let effectiveEnableVideo = (enableVideo || effectiveIsVideo) && allowVideo
         let aBytes = malloc(256)!
         let randomStatus = SecRandomCopyBytes(nil, 256, aBytes.assumingMemoryBound(to: UInt8.self))
         let a = Data(bytesNoCopy: aBytes, count: 256, deallocator: .free)
         if randomStatus == 0 {
-            self.contexts[internalId] = CallSessionContext(peerId: peerId, isOutgoing: true, type: isVideo ? .video : .audio, isVideoPossible: enableVideo || isVideo, state: .requesting(a: a, disposable: (requestCallSession(postbox: self.postbox, network: self.network, peerId: peerId, a: a, maxLayer: self.maxLayer, versions: self.filteredVersions(enableVideo: true), isVideo: isVideo) |> deliverOn(queue)).start(next: { [weak self] result in
+            self.contexts[internalId] = CallSessionContext(peerId: peerId, isOutgoing: true, type: effectiveIsVideo ? .video : .audio, isVideoPossible: effectiveEnableVideo, state: .requesting(a: a, disposable: (requestCallSession(postbox: self.postbox, network: self.network, peerId: peerId, a: a, maxLayer: self.maxLayer, versions: self.filteredVersions(enableVideo: effectiveEnableVideo), isVideo: effectiveIsVideo) |> deliverOn(queue)).start(next: { [weak self] result in
                 if let strongSelf = self, let context = strongSelf.contexts[internalId] {
                     if case .requesting = context.state {
                         switch result {

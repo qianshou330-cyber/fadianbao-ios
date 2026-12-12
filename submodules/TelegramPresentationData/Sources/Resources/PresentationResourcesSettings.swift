@@ -311,6 +311,7 @@ public struct PresentationResourcesSettings {
     })
     
     public static let bot = renderSettingsIcon(name: "Item List/Icons/Bot", backgroundColors: [colorBlue])
+    public static let miniApp = renderSettingsIcon(name: "Item List/Icons/Bot", backgroundColors: [colorBlue, colorViolet])
 
     public static let passport = renderAttachAppIcon(iconImage: UIImage(bundleImageName: "Settings/Menu/Passport"))
     public static let watch = renderAttachAppIcon(iconImage: UIImage(bundleImageName: "Settings/Menu/Watch"))

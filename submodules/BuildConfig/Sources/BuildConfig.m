@@ -238,22 +238,25 @@ API_AVAILABLE(ios(10))
 
 + (LocalPrivateKey * _Nullable)getApplicationSecretKey:(NSString * _Nonnull)baseAppBundleId isCheckKey:(bool)isCheckKey API_AVAILABLE(ios(10)) {
     NSString *bundleSeedId = [self bundleSeedId];
-    if (bundleSeedId == nil) {
-        return nil;
-    }
-    
     NSData *applicationTag = [self applicationSecretTag:isCheckKey];
-    NSString *accessGroup = [bundleSeedId stringByAppendingFormat:@".%@", baseAppBundleId];
     
-    NSDictionary *query = @{
+    NSMutableDictionary *query = [@{
         (id)kSecClass: (id)kSecClassKey,
         (id)kSecAttrApplicationTag: applicationTag,
         (id)kSecAttrKeyType: (id)kSecAttrKeyTypeECSECPrimeRandom,
-        (id)kSecAttrAccessGroup: (id)accessGroup,
         (id)kSecReturnRef: @YES
-    };
+    } mutableCopy];
+    if (bundleSeedId != nil) {
+        NSString *accessGroup = [bundleSeedId stringByAppendingFormat:@".%@", baseAppBundleId];
+        query[(id)kSecAttrAccessGroup] = (id)accessGroup;
+    }
     SecKeyRef privateKey = NULL;
     OSStatus status = SecItemCopyMatching((__bridge CFDictionaryRef)query, (CFTypeRef *)&privateKey);
+    if (status == errSecMissingEntitlement && query[(id)kSecAttrAccessGroup] != nil) {
+        [query removeObjectForKey:(id)kSecAttrAccessGroup];
+        privateKey = NULL;
+        status = SecItemCopyMatching((__bridge CFDictionaryRef)query, (CFTypeRef *)&privateKey);
+    }
     if (status != errSecSuccess) {
         return nil;
     }
@@ -280,20 +283,22 @@ API_AVAILABLE(ios(10))
 
 + (bool)removeApplicationSecretKey:(NSString * _Nonnull)baseAppBundleId isCheckKey:(bool)isCheckKey API_AVAILABLE(ios(10)) {
     NSString *bundleSeedId = [self bundleSeedId];
-    if (bundleSeedId == nil) {
-        return nil;
-    }
-    
     NSData *applicationTag = [self applicationSecretTag:isCheckKey];
-    NSString *accessGroup = [bundleSeedId stringByAppendingFormat:@".%@", baseAppBundleId];
     
-    NSDictionary *query = @{
+    NSMutableDictionary *query = [@{
         (id)kSecClass: (id)kSecClassKey,
         (id)kSecAttrApplicationTag: applicationTag,
-        (id)kSecAttrKeyType: (id)kSecAttrKeyTypeECSECPrimeRandom,
-        (id)kSecAttrAccessGroup: (id)accessGroup
-    };
+        (id)kSecAttrKeyType: (id)kSecAttrKeyTypeECSECPrimeRandom
+    } mutableCopy];
+    if (bundleSeedId != nil) {
+        NSString *accessGroup = [bundleSeedId stringByAppendingFormat:@".%@", baseAppBundleId];
+        query[(id)kSecAttrAccessGroup] = (id)accessGroup;
+    }
     OSStatus status = SecItemDelete((__bridge CFDictionaryRef)query);
+    if (status == errSecMissingEntitlement && query[(id)kSecAttrAccessGroup] != nil) {
+        [query removeObjectForKey:(id)kSecAttrAccessGroup];
+        status = SecItemDelete((__bridge CFDictionaryRef)query);
+    }
     if (status != errSecSuccess) {
         return false;
     }
@@ -302,12 +307,7 @@ API_AVAILABLE(ios(10))
 
 + (LocalPrivateKey * _Nullable)addApplicationSecretKey:(NSString * _Nonnull)baseAppBundleId isCheckKey:(bool)isCheckKey API_AVAILABLE(ios(10)) {
     NSString *bundleSeedId = [self bundleSeedId];
-    if (bundleSeedId == nil) {
-        return nil;
-    }
-    
     NSData *applicationTag = [self applicationSecretTag:isCheckKey];
-    NSString *accessGroup = [bundleSeedId stringByAppendingFormat:@".%@", baseAppBundleId];
     
     SecAccessControlRef access;
     if (isCheckKey) {
@@ -315,20 +315,38 @@ API_AVAILABLE(ios(10))
     } else {
         access = SecAccessControlCreateWithFlags(kCFAllocatorDefault, kSecAttrAccessibleWhenPasscodeSetThisDeviceOnly, kSecAccessControlUserPresence | kSecAccessControlPrivateKeyUsage, NULL);
     }
+    NSMutableDictionary *privateKeyAttrs = [@{
+        (id)kSecAttrIsPermanent: @YES,
+        (id)kSecAttrApplicationTag: applicationTag,
+        (id)kSecAttrAccessControl: (__bridge id)access,
+    } mutableCopy];
+    BOOL hasAccessGroup = NO;
+    if (bundleSeedId != nil) {
+        NSString *accessGroup = [bundleSeedId stringByAppendingFormat:@".%@", baseAppBundleId];
+        privateKeyAttrs[(id)kSecAttrAccessGroup] = (id)accessGroup;
+        hasAccessGroup = YES;
+    }
     NSDictionary *attributes = @{
         (id)kSecAttrKeyType: (id)kSecAttrKeyTypeECSECPrimeRandom,
         (id)kSecAttrKeySizeInBits: @256,
         (id)kSecAttrTokenID: (id)kSecAttrTokenIDSecureEnclave,
-        (id)kSecPrivateKeyAttrs: @{
-            (id)kSecAttrIsPermanent: @YES,
-            (id)kSecAttrApplicationTag: applicationTag,
-            (id)kSecAttrAccessControl: (__bridge id)access,
-            (id)kSecAttrAccessGroup: (id)accessGroup,
-        },
+        (id)kSecPrivateKeyAttrs: privateKeyAttrs,
     };
     
     CFErrorRef error = NULL;
     SecKeyRef privateKey = SecKeyCreateRandomKey((__bridge CFDictionaryRef)attributes, &error);
+    if (!privateKey && hasAccessGroup && error != NULL && CFErrorGetCode(error) == (CFIndex)errSecMissingEntitlement) {
+        CFRelease(error);
+        error = NULL;
+        [privateKeyAttrs removeObjectForKey:(id)kSecAttrAccessGroup];
+        NSDictionary *fallbackAttributes = @{
+            (id)kSecAttrKeyType: (id)kSecAttrKeyTypeECSECPrimeRandom,
+            (id)kSecAttrKeySizeInBits: @256,
+            (id)kSecAttrTokenID: (id)kSecAttrTokenIDSecureEnclave,
+            (id)kSecPrivateKeyAttrs: privateKeyAttrs,
+        };
+        privateKey = SecKeyCreateRandomKey((__bridge CFDictionaryRef)fallbackAttributes, &error);
+    }
     if (!privateKey) {
         if (access) {
             CFRelease(access);
@@ -336,6 +354,10 @@ API_AVAILABLE(ios(10))
         
         __unused NSError *err = CFBridgingRelease(error);
         return nil;
+    }
+    if (error != NULL) {
+        CFRelease(error);
+        error = NULL;
     }
     
     SecKeyRef publicKey = SecKeyCopyPublicKey(privateKey);
@@ -346,8 +368,6 @@ API_AVAILABLE(ios(10))
         if (access) {
             CFRelease(access);
         }
-        
-        __unused NSError *err = CFBridgingRelease(error);
         return nil;
     }
     

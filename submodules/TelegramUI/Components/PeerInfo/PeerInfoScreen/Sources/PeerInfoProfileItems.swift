@@ -1627,7 +1627,7 @@ func editingItems(data: PeerInfoScreenData?, boostStatus: ChannelBoostStatus?, s
                             }
                         }
                         
-                        if canSetupTopics {
+                        if canSetupTopics && (channel.flags.contains(.isForum) || FdbFeatureFlags.shared.snapshot(for: context.account.id).allowForumTopics) {
                             let label = channel.flags.contains(.isForum) ? presentationData.strings.PeerInfo_OptionTopics_Enabled : presentationData.strings.PeerInfo_OptionTopics_Disabled
                             items[.peerDataSettings]!.append(PeerInfoScreenDisclosureItem(id: ItemTopics, label: .text(label), text: presentationData.strings.PeerInfo_OptionTopics, icon: PresentationResourcesSettings.topics, action: {
                                 if let topicsLimitedReason = topicsLimitedReason {
@@ -1785,7 +1785,7 @@ func editingItems(data: PeerInfoScreenData?, boostStatus: ChannelBoostStatus?, s
                     }
                 }
                 
-                if canSetupTopics {
+                if canSetupTopics && FdbFeatureFlags.shared.snapshot(for: context.account.id).allowForumTopics {
                     items[.peerPublicSettings]!.append(PeerInfoScreenDisclosureItem(id: ItemTopics, label: .text(presentationData.strings.PeerInfo_OptionTopics_Disabled), text: presentationData.strings.PeerInfo_OptionTopics, icon: PresentationResourcesSettings.topics, action: {
                         if let topicsLimitedReason = topicsLimitedReason {
                             interaction.displayTopicsLimited(topicsLimitedReason)

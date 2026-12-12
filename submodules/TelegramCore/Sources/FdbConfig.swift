@@ -112,6 +112,17 @@ public enum FdbServerConfig {
         return "\(currentHost):\(port)"
     }
 
+    public static var enterpriseLinkDomain: String {
+        if let components = URLComponents(string: publicBaseUrl),
+           let h = components.host?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased(),
+           !h.isEmpty,
+           h != "127.0.0.1",
+           h != "localhost" {
+            return h
+        }
+        return "dl.aiwl2027.com"
+    }
+
     public static func validate(
         host rawHost: String,
         portText rawPort: String,
@@ -337,6 +348,34 @@ public final class FdbFeatureFlags: @unchecked Sendable {
         ]
 
         /// Default contact note (备注栏) length when the server does not send `contact_note_length_limit`.
+        public struct MiniAppRoute: Equatable, Sendable {
+            public let routeMode: String
+            public let primaryUrl: String
+            public let fallbackUrl: String
+            public let proxyUrl: String
+            public let botId: Int64?
+            public let shortName: String
+            public let hostKey: String
+
+            public init(
+                routeMode: String,
+                primaryUrl: String,
+                fallbackUrl: String,
+                proxyUrl: String,
+                botId: Int64?,
+                shortName: String,
+                hostKey: String = ""
+            ) {
+                self.routeMode = routeMode
+                self.primaryUrl = primaryUrl
+                self.fallbackUrl = fallbackUrl
+                self.proxyUrl = proxyUrl
+                self.botId = botId
+                self.shortName = shortName
+                self.hostKey = hostKey
+            }
+        }
+
         public static let defaultContactNoteLengthLimit: Int = 256
 
         public var flags: [String: Bool]
@@ -347,6 +386,7 @@ public final class FdbFeatureFlags: @unchecked Sendable {
         public var contactNoteLengthLimit: Int
         public var loginLogoTgsUrl: String?
         public var miniappInsecureHosts: Set<String>
+        public var miniappRoutes: [MiniAppRoute]
 
         public init(
             flags: [String: Bool] = Snapshot.defaultFlags,
@@ -356,7 +396,8 @@ public final class FdbFeatureFlags: @unchecked Sendable {
             registrationMode: String = "",
             contactNoteLengthLimit: Int = Snapshot.defaultContactNoteLengthLimit,
             loginLogoTgsUrl: String? = nil,
-            miniappInsecureHosts: Set<String> = []
+            miniappInsecureHosts: Set<String> = [],
+            miniappRoutes: [MiniAppRoute] = []
         ) {
             self.flags = flags
             self.isAdmin = isAdmin
@@ -366,6 +407,7 @@ public final class FdbFeatureFlags: @unchecked Sendable {
             self.contactNoteLengthLimit = contactNoteLengthLimit
             self.loginLogoTgsUrl = loginLogoTgsUrl
             self.miniappInsecureHosts = miniappInsecureHosts
+            self.miniappRoutes = miniappRoutes
         }
 
         public func flag(_ key: String, defaultValue: Bool = true) -> Bool {
@@ -527,6 +569,134 @@ public final class FdbFeatureFlags: @unchecked Sendable {
         return result
     }
 
+    private static func parseMiniappRoutes(_ raw: JSON) -> [Snapshot.MiniAppRoute] {
+        func stringValue(_ dict: [String: JSON], _ keys: [String]) -> String {
+            for key in keys {
+                if case let .string(value) = dict[key] {
+                    let trimmed = value.trimmingCharacters(in: .whitespacesAndNewlines)
+                    if !trimmed.isEmpty {
+                        return trimmed
+                    }
+                }
+            }
+            return ""
+        }
+        func int64Value(_ dict: [String: JSON], _ keys: [String]) -> Int64? {
+            for key in keys {
+                if let val = dict[key] {
+                    switch val {
+                    case let .number(n) where n.isFinite:
+                        return Int64(n)
+                    case let .string(s):
+                        if let parsed = Int64(s.trimmingCharacters(in: .whitespacesAndNewlines)) {
+                            return parsed
+                        }
+                    default:
+                        break
+                    }
+                }
+            }
+            return nil
+        }
+        func parseEntry(_ dict: [String: JSON], hostKey: String = "") -> Snapshot.MiniAppRoute? {
+            let routeMode = stringValue(dict, ["route_mode", "routeMode", "mode"]).lowercased()
+            let primaryUrl = stringValue(dict, ["primary_url", "primaryUrl", "url", "enterprise_url", "enterpriseUrl"])
+            let fallbackUrl = stringValue(dict, ["fallback_url", "fallbackUrl", "cdn_url", "cdnUrl"])
+            let proxyUrl = stringValue(dict, ["proxy_url", "proxyUrl"])
+            let botId = int64Value(dict, ["bot_id", "botId", "id"])
+            let shortName = stringValue(dict, ["short_name", "shortName", "name", "slug"])
+            guard !fallbackUrl.isEmpty || !proxyUrl.isEmpty || !primaryUrl.isEmpty else {
+                return nil
+            }
+            return Snapshot.MiniAppRoute(
+                routeMode: routeMode.isEmpty ? "enterprise_first" : routeMode,
+                primaryUrl: primaryUrl,
+                fallbackUrl: fallbackUrl,
+                proxyUrl: proxyUrl,
+                botId: botId,
+                shortName: shortName,
+                hostKey: Self.normalizeHost(hostKey)
+            )
+        }
+
+        var routes: [Snapshot.MiniAppRoute] = []
+        switch raw {
+        case let .array(items):
+            for item in items {
+                if case let .dictionary(dict) = item, let entry = parseEntry(dict) {
+                    routes.append(entry)
+                }
+            }
+        case let .dictionary(map):
+            for (key, value) in map {
+                if case let .dictionary(dict) = value {
+                    let parsedBotId = Int64(key)
+                    if var entry = parseEntry(dict, hostKey: parsedBotId == nil ? key : "") {
+                        if entry.botId == nil, let parsedBotId {
+                            entry = Snapshot.MiniAppRoute(
+                                routeMode: entry.routeMode,
+                                primaryUrl: entry.primaryUrl,
+                                fallbackUrl: entry.fallbackUrl,
+                                proxyUrl: entry.proxyUrl,
+                                botId: parsedBotId,
+                                shortName: entry.shortName,
+                                hostKey: entry.hostKey
+                            )
+                        }
+                        routes.append(entry)
+                    }
+                }
+            }
+        default:
+            break
+        }
+        return routes
+    }
+
+    public static func miniappRoutes(in appConfiguration: AppConfiguration) -> [Snapshot.MiniAppRoute] {
+        guard case let .dictionary(dict) = appConfiguration.data,
+              let rawValue = dict["fdb_miniapp_routes"] else {
+            return []
+        }
+        return Self.parseMiniappRoutes(rawValue)
+    }
+
+    public static func resolveMiniappRoute(
+        for url: URL,
+        botId: Int64? = nil,
+        in appConfiguration: AppConfiguration,
+        accountId: AccountRecordId? = nil
+    ) -> Snapshot.MiniAppRoute? {
+        let routes: [Snapshot.MiniAppRoute]
+        if case let .dictionary(dict) = appConfiguration.data, dict["fdb_miniapp_routes"] != nil {
+            routes = Self.miniappRoutes(in: appConfiguration)
+        } else {
+            routes = Self.shared.snapshot(for: accountId).miniappRoutes
+        }
+        guard !routes.isEmpty else {
+            return nil
+        }
+        let targetHost = Self.normalizeHost(url.host ?? "")
+        let targetBase = "\(url.scheme?.lowercased() ?? "")://\(targetHost)\(url.path)"
+        if let botId, let match = routes.first(where: { $0.botId == botId }) {
+            return match
+        }
+        if let match = routes.first(where: { route in
+            guard !route.primaryUrl.isEmpty, let primary = URL(string: route.primaryUrl) else {
+                return false
+            }
+            let primaryHost = Self.normalizeHost(primary.host ?? "")
+            let primaryBase = "\(primary.scheme?.lowercased() ?? "")://\(primaryHost)\(primary.path)"
+            return primaryBase == targetBase || (!primaryHost.isEmpty && primaryHost == targetHost)
+        }) {
+            return match
+        }
+        if !targetHost.isEmpty, let match = routes.first(where: { !$0.hostKey.isEmpty && $0.hostKey == targetHost }) {
+            return match
+        }
+        return nil
+    }
+
     public static func miniappInsecureHosts(in appConfiguration: AppConfiguration) -> Set<String> {
         guard case let .dictionary(dict) = appConfiguration.data,
               let rawValue = dict["fdb_miniapp_insecure_hosts"] else {
@@ -555,6 +725,7 @@ public final class FdbFeatureFlags: @unchecked Sendable {
         var parsedContactNoteLengthLimit = Snapshot.defaultContactNoteLengthLimit
         var parsedLoginLogoTgsUrl: String? = nil
         var parsedMiniappInsecureHosts: Set<String> = []
+        var parsedMiniappRoutes: [Snapshot.MiniAppRoute] = []
         var sawFdbKey = false
 
         func parseBool(_ value: JSON) -> Bool? {
@@ -595,6 +766,9 @@ public final class FdbFeatureFlags: @unchecked Sendable {
             } else if key == "fdb_miniapp_insecure_hosts" {
                 sawFdbKey = true
                 parsedMiniappInsecureHosts = Self.parseHostSet(value)
+            } else if key == "fdb_miniapp_routes" {
+                sawFdbKey = true
+                parsedMiniappRoutes = Self.parseMiniappRoutes(value)
             } else if key == "contact_note_length_limit" {
                 if case let .number(n) = value, n.isFinite, n >= 1.0 {
                     parsedContactNoteLengthLimit = min(Int(n), 4096)
@@ -622,7 +796,8 @@ public final class FdbFeatureFlags: @unchecked Sendable {
             registrationMode: parsedRegistrationMode,
             contactNoteLengthLimit: parsedContactNoteLengthLimit,
             loginLogoTgsUrl: parsedLoginLogoTgsUrl,
-            miniappInsecureHosts: parsedMiniappInsecureHosts
+            miniappInsecureHosts: parsedMiniappInsecureHosts,
+            miniappRoutes: parsedMiniappRoutes
         )
     }
 
@@ -711,19 +886,21 @@ public final class FdbFeatureFlags: @unchecked Sendable {
             // Safely clear any stale admin status / invite code / SSL host whitelist when server appConfiguration has no fdb_* keys.
             self.lock.lock()
             if let accountId = accountId {
-                if var existing = self.accountSnapshots[accountId], (existing.isAdmin || !existing.adminInviteCode.isEmpty || !existing.miniappInsecureHosts.isEmpty) {
+                if var existing = self.accountSnapshots[accountId], (existing.isAdmin || !existing.adminInviteCode.isEmpty || !existing.miniappInsecureHosts.isEmpty || !existing.miniappRoutes.isEmpty) {
                     existing.isAdmin = false
                     existing.adminInviteCode = ""
                     existing.miniappInsecureHosts = []
+                    existing.miniappRoutes = []
                     self.accountSnapshots[accountId] = existing
                     if self.activeAccountId == accountId {
                         shouldNotify = true
                     }
                 }
-            } else if self.defaultSnapshot.isAdmin || !self.defaultSnapshot.adminInviteCode.isEmpty || !self.defaultSnapshot.miniappInsecureHosts.isEmpty {
+            } else if self.defaultSnapshot.isAdmin || !self.defaultSnapshot.adminInviteCode.isEmpty || !self.defaultSnapshot.miniappInsecureHosts.isEmpty || !self.defaultSnapshot.miniappRoutes.isEmpty {
                 self.defaultSnapshot.isAdmin = false
                 self.defaultSnapshot.adminInviteCode = ""
                 self.defaultSnapshot.miniappInsecureHosts = []
+                self.defaultSnapshot.miniappRoutes = []
                 if self.activeAccountId == nil {
                     shouldNotify = true
                 }
@@ -1284,7 +1461,7 @@ public final class FdbRouteFailoverManager: @unchecked Sendable {
     ]
     public static let chinaDohResolvers: [String] = [
         "https://223.5.5.5/resolve",
-        "https://doh.pub/dns-query",
+        "https://doh.pub/resolve",
     ]
     public static let defaultTxtDomains: [String] = [
         "_fdbroutes.aiwl2027.com",
@@ -1685,9 +1862,19 @@ public final class FdbRouteFailoverManager: @unchecked Sendable {
             return
         }
         if !force && (now - self.lastDiscoveryAttempt) < Self.discoveryCooldownSeconds {
-            let cached = self.cachedManifest
+            let nowUnix = Int64(Date().timeIntervalSince1970)
+            let validCached: FdbVerifiedRouteManifest?
+            if let cached = self.cachedManifest, cached.isValid(at: nowUnix) {
+                validCached = cached
+            } else {
+                if self.cachedManifest != nil {
+                    self.cachedManifest = nil
+                    Self.persistManifest(nil)
+                }
+                validCached = nil
+            }
             self.lock.unlock()
-            completion?(cached)
+            completion?(validCached)
             return
         }
         self.isDiscovering = true
@@ -1731,7 +1918,18 @@ public final class FdbRouteFailoverManager: @unchecked Sendable {
                 shouldNotify = true
             }
         }
-        let resolved = manifest ?? self.cachedManifest
+        let nowUnix = Int64(Date().timeIntervalSince1970)
+        let validCached: FdbVerifiedRouteManifest?
+        if let cached = self.cachedManifest, cached.isValid(at: nowUnix) {
+            validCached = cached
+        } else {
+            if self.cachedManifest != nil {
+                self.cachedManifest = nil
+                Self.persistManifest(nil)
+            }
+            validCached = nil
+        }
+        let resolved = manifest ?? validCached
         self.lock.unlock()
 
         if shouldNotify {

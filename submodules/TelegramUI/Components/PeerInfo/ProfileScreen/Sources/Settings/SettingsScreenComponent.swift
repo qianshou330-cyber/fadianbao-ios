@@ -142,15 +142,18 @@ final class SettingsScreenComponent: Component {
                 }
                 let fileReference: FileMediaReference = .attachBot(peer: peer, media: icon)
                 let botId = bot.peer.id
-                self.botIconDisposables[botId] = (instantPageImageFile(account: context.account, userLocation: .other, fileReference: fileReference, fetched: true)
-                |> map { generator -> UIImage? in
-                    let size = CGSize(width: 30.0, height: 30.0)
-                    let drawingContext = generator(TransformImageArguments(corners: ImageCorners(), imageSize: size, boundingSize: size, intrinsicInsets: .zero))
-                    if let iconImage = drawingContext?.generateImage() {
-                        return renderAttachAppIcon(iconImage: iconImage)
+                self.botIconDisposables[botId] = (context.engine.resources.data(resource: EngineMediaResource(icon.resource))
+                |> map { data -> UIImage? in
+                    guard data.isComplete,
+                          let rawData = try? Data(contentsOf: URL(fileURLWithPath: data.path)),
+                          let iconImage = UIImage(data: rawData),
+                          iconImage.size.width > 0.0,
+                          iconImage.size.height > 0.0 else {
+                        return nil
                     }
-                    return nil
+                    return renderAttachAppIcon(iconImage: iconImage)
                 }
+                |> runOn(Queue.concurrentDefaultQueue())
                 |> deliverOnMainQueue).startStrict(next: { [weak self] image in
                     guard let self, let image else {
                         return
@@ -371,12 +374,12 @@ final class SettingsScreenComponent: Component {
             }
 
             transition.setBackgroundColor(view: self, color: pageGradient.flatMap { UIColor($0.bottom) } ?? pageColor)
-            core.pocketHeight = rowCenterY + 58.0
+            core.pocketHeight = max(environment.navigationHeight + 28.0, rowCenterY + 58.0)
             // The pocket: the page's colour, and over it the header's top colour as much as the colours are left as the
             // header collapses (the core's pass sets its alpha), so the bar's colour leaves with the scroll.
             let pocketRect = CGRect(origin: CGPoint(), size: CGSize(width: availableSize.width, height: core.pocketHeight))
             let headerColorPocketColor: UIColor? = core.headerColorFade != nil ? core.headerColorGradient.map { UIColor($0.top) } : nil
-            core.pocketView.update(content: headerColorPocketColor != nil ? pageColor : (gradient.flatMap { UIColor($0.top) } ?? pageColor), blur: true, alpha: 0.85, rect: pocketRect, edge: .top, edgeSize: 72.0, transition: transition)
+            core.pocketView.update(content: headerColorPocketColor != nil ? pageColor : (gradient.flatMap { UIColor($0.top) } ?? pageColor), blur: true, alpha: headerColorPocketColor != nil ? 0.85 : 1.0, rect: pocketRect, edge: .top, edgeSize: headerColorPocketColor != nil ? 72.0 : 28.0, transition: transition)
             core.headerColorPocketColor = headerColorPocketColor
             core.headerColorPocketView.frame = CGRect(origin: CGPoint(), size: pocketRect.size)
             core.headerColorPocketView.isHidden = headerColorPocketColor == nil

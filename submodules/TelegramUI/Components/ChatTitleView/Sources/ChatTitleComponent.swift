@@ -742,7 +742,14 @@ public final class ChatTitleComponent: Component {
                                 content: .text(component.strings.ChatList_AuthorHidden)
                             )]
                         } else {
-                            if !peerView.isContact, let user = peer as? TelegramUser, !user.flags.contains(.isSupport), user.botInfo == nil, let phone = user.phone, !phone.isEmpty {
+                            if !peerView.isContact,
+                               let user = peer as? TelegramUser,
+                               !user.flags.contains(.isSupport),
+                               user.botInfo == nil,
+                               (user.firstName?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ?? true),
+                               (user.lastName?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ?? true),
+                               let phone = user.phone,
+                               !phone.isEmpty {
                                 titleSegments = [AnimatedTextComponent.Item(
                                     id: AnyHashable(0),
                                     isUnbreakable: true,

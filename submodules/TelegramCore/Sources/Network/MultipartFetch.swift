@@ -552,8 +552,9 @@ private final class MultipartFetchManager {
     private var fetchSpeedRecords: [FetchSpeedRecord] = []
     private var totalFetchedByteCount: Int = 0
     private var genericErrorRetryCount: Int = 0
+    private var genericRetryEpoch: Int = 0
     private var genericRetryTimer: SwiftSignalKit.Timer?
-    private static let maxGenericErrorRetries: Int = 3
+    private static let maxGenericErrorRetries: Int = 4
     
     init(resource: TelegramMediaResource, parameters: MediaResourceFetchParameters?, size: Int64?, intervals: Signal<[(Range<Int64>, MediaBoxFetchPriority)], NoError>, encryptionKey: SecretFileEncryptionKey?, decryptedSize: Int64?, location: MultipartFetchMasterLocation, accountPeerId: PeerId, postbox: Postbox, network: Network, networkStatsContext: NetworkStatsContext?, revalidationContext: MediaReferenceRevalidationContext?, partReady: @escaping (Int64, Data) -> Void, reportCompleteSize: @escaping (Int64) -> Void, finishWithError: @escaping (MediaResourceDataFetchError) -> Void, useMainConnection: Bool) {
         self.resource = resource
@@ -767,29 +768,36 @@ private final class MultipartFetchManager {
         }
     }
     
-    private func handleGenericPartError(offset: Int64) {
+    private func handleGenericPartError(offset: Int64, requestRetryEpoch: Int? = nil) {
         if case .none = self.source {
             return
         }
+        if self.genericRetryTimer != nil {
+            Logger.shared.log("MultipartFetch", "coalescing concurrent generic error for \(self.resource.id.stringRepresentation) offset=\(offset) while retry timer is pending")
+            return
+        }
+        if let requestRetryEpoch, requestRetryEpoch != self.genericRetryEpoch {
+            Logger.shared.log("MultipartFetch", "coalescing stale-wave generic error for \(self.resource.id.stringRepresentation) offset=\(offset) (epoch \(requestRetryEpoch) != \(self.genericRetryEpoch))")
+            return
+        }
         self.genericErrorRetryCount += 1
+        self.genericRetryEpoch += 1
         if self.genericErrorRetryCount <= MultipartFetchManager.maxGenericErrorRetries {
             let attempt = self.genericErrorRetryCount
-            let backoffDelay = Double(attempt) * 0.5
-            Logger.shared.log("MultipartFetch", "generic error for \(self.resource.id.stringRepresentation) offset=\(offset), retrying \(attempt)/\(MultipartFetchManager.maxGenericErrorRetries) in \(backoffDelay)s")
-            if self.genericRetryTimer == nil {
-                let retryTimer = SwiftSignalKit.Timer(timeout: backoffDelay, repeat: false, completion: { [weak self] in
-                    guard let strongSelf = self else {
-                        return
-                    }
-                    strongSelf.genericRetryTimer = nil
-                    if case .none = strongSelf.source {
-                        return
-                    }
-                    strongSelf.checkState()
-                }, queue: self.queue)
-                self.genericRetryTimer = retryTimer
-                retryTimer.start()
-            }
+            let backoffDelay = 0.5 * pow(2.0, Double(attempt - 1))
+            Logger.shared.log("MultipartFetch", "generic error for \(self.resource.id.stringRepresentation) offset=\(offset), retrying wave \(attempt)/\(MultipartFetchManager.maxGenericErrorRetries) in \(backoffDelay)s")
+            let retryTimer = SwiftSignalKit.Timer(timeout: backoffDelay, repeat: false, completion: { [weak self] in
+                guard let strongSelf = self else {
+                    return
+                }
+                strongSelf.genericRetryTimer = nil
+                if case .none = strongSelf.source {
+                    return
+                }
+                strongSelf.checkState()
+            }, queue: self.queue)
+            self.genericRetryTimer = retryTimer
+            retryTimer.start()
         } else {
             Logger.shared.log("MultipartFetch", "generic error for \(self.resource.id.stringRepresentation) exceeded max retries (\(MultipartFetchManager.maxGenericErrorRetries)), failing fetch")
             self.genericRetryTimer?.invalidate()
@@ -867,7 +875,7 @@ private final class MultipartFetchManager {
             }
         }
         
-        while !intervalsToFetch.isEmpty && self.fetchingParts.count < self.parallelParts && !self.reuploadingToCdn && !self.revalidatingMediaReference {
+        while !intervalsToFetch.isEmpty && self.fetchingParts.count < self.parallelParts && !self.reuploadingToCdn && !self.revalidatingMediaReference && self.genericRetryTimer == nil {
             
             var indicesByPriority: [MediaBoxFetchPriority: [Int]] = [:]
             for i in 0 ..< intervalsToFetch.count {
@@ -928,6 +936,7 @@ private final class MultipartFetchManager {
             let partDisposable = MetaDisposable()
             self.fetchingParts[downloadRange.lowerBound] = FetchingPart(size: Int64(downloadRange.count), disposable: partDisposable)
             let partStartTimestamp = CFAbsoluteTimeGetCurrent()
+            let requestRetryEpoch = self.genericRetryEpoch
             let effectiveDatacenterId = self.source.effectiveDatacenterId
             partDisposable.set(part.start(next: { [weak self] data, info in
                 guard let strongSelf = self else {
@@ -959,7 +968,7 @@ private final class MultipartFetchManager {
                 let _ = strongSelf.fetchingParts.removeValue(forKey: downloadRange.lowerBound)
                 switch error {
                     case .generic:
-                        strongSelf.handleGenericPartError(offset: downloadRange.lowerBound)
+                        strongSelf.handleGenericPartError(offset: downloadRange.lowerBound, requestRetryEpoch: requestRetryEpoch)
                     case .fatal:
                         strongSelf.finishWithError(.generic)
                     case .revalidateMediaReference:
@@ -988,9 +997,17 @@ private final class MultipartFetchManager {
                                         strongSelf.checkState()
                                     }
                                 }, error: { _ in
+                                    guard let strongSelf = self else {
+                                        return
+                                    }
+                                    Logger.shared.log("MultipartFetch", "reference revalidation failed for \(strongSelf.resource.id.stringRepresentation), scheduling retry/error")
+                                    strongSelf.revalidatingMediaReference = false
+                                    strongSelf.handleGenericPartError(offset: downloadRange.lowerBound)
                                 }))
                             } else {
                                 Logger.shared.log("MultipartFetch", "reference invalidation requested, but no valid reference given")
+                                strongSelf.revalidatingMediaReference = false
+                                strongSelf.finishWithError(.generic)
                             }
                         }
                     case let .switchToCdn(id, token, key, iv, partHashes):

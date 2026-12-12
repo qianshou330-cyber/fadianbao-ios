@@ -1851,7 +1851,7 @@ open class NavigationController: UINavigationController, ContainableController, 
     
     private var isMaximizing = false
     public func maximizeViewController(_ viewController: MinimizableController, animated: Bool) {
-        guard let minimizedContainer = self.minimizedContainer else {
+        guard let minimizedContainer = self.minimizedContainer, !self.isMaximizing else {
             return
         }
         if animated {
@@ -1863,8 +1863,10 @@ open class NavigationController: UINavigationController, ContainableController, 
                 return
             }
             var viewControllers = self.viewControllers
-            viewControllers.append(viewController)
-            self.setViewControllers(viewControllers, animated: false)
+            if !viewControllers.contains(where: { $0 === viewController }) {
+                viewControllers.append(viewController)
+                self.setViewControllers(viewControllers, animated: false)
+            }
             
             viewController.isMinimized = false
             
@@ -1878,6 +1880,7 @@ open class NavigationController: UINavigationController, ContainableController, 
     }
     
     public func dismissMinimizedControllers(animated: Bool) {
+        self.isMaximizing = false
         guard let minimizedContainer = self.minimizedContainer else {
             return
         }

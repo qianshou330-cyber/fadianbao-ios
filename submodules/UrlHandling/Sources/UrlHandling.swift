@@ -1652,12 +1652,21 @@ func parseFullInternalUrl(context: AccountContext?, url: String) -> ParsedIntern
             return internalUrl
         }
     }
+    var internalHosts = baseTelegramMePaths
+    let enterpriseDomain = FdbServerConfig.enterpriseLinkDomain
+    if !enterpriseDomain.isEmpty && !internalHosts.contains(enterpriseDomain) {
+        internalHosts.append(enterpriseDomain)
+    }
+    if !internalHosts.contains("dl.aiwl2027.com") {
+        internalHosts.append("dl.aiwl2027.com")
+    }
     let schemes = ["http://", "https://", ""]
-    for basePath in baseTelegramMePaths {
+    for basePath in internalHosts {
         for scheme in schemes {
             let basePrefix = scheme + basePath + "/"
             if url.lowercased().hasPrefix(basePrefix) {
-                if let internalUrl = parseInternalUrl(context: context, query: String(url[basePrefix.endIndex...])) {
+                let suffix = String(url[basePrefix.endIndex...])
+                if !suffix.isEmpty, let internalUrl = parseInternalUrl(context: context, query: suffix) {
                     return internalUrl
                 }
             }

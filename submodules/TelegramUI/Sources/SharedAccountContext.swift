@@ -2029,8 +2029,13 @@ public final class SharedAccountContextImpl: SharedAccountContext {
                         guard let token = token else {
                             return .complete()
                         }
-                        return account.engine.accountData.registerNotificationToken(token: token, type: .voip, sandbox: sandbox, otherAccountUserIds: (account.account.testingEnvironment ? activeTestingUserIds : activeProductionUserIds).filter({ $0 != account.account.peerId.id }), excludeMutedChats: !settings.includeMuted)
-                        |> ignoreValues
+                        let otherUserIds = (account.account.testingEnvironment ? activeTestingUserIds : activeProductionUserIds).filter({ $0 != account.account.peerId.id })
+                        if CallKitIntegration.isAvailable {
+                            return account.engine.accountData.registerNotificationToken(token: token, type: .voip, sandbox: sandbox, otherAccountUserIds: otherUserIds, excludeMutedChats: !settings.includeMuted)
+                            |> ignoreValues
+                        } else {
+                            return account.engine.accountData.unregisterNotificationToken(token: token, type: .voip, otherAccountUserIds: otherUserIds)
+                        }
                     }
                 }
                 

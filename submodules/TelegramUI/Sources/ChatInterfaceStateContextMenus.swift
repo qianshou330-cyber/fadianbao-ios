@@ -2947,9 +2947,29 @@ func chatAvailableMessageActionsImpl(engine: TelegramEngine, accountPeerId: Engi
             if !fdbFlags.allowMediaDownload {
                 reducedOptions.remove(.externalShare)
             }
-            if !fdbFlags.allowMessageRecall {
-                reducedOptions.remove(.deleteGlobally)
-                reducedOptions.remove(.unsendPersonal)
+            if !fdbFlags.allowMessageRecall && !fdbFlags.isAdmin {
+                let allExemptFromAntiRecall = !messageIds.isEmpty && messageIds.allSatisfy { id in
+                    if id.namespace == Namespaces.Message.Local {
+                        return true
+                    }
+                    if let peer = getPeer(id.peerId) {
+                        if let channel = peer as? TelegramChannel {
+                            return channel.flags.contains(.isCreator) || channel.hasPermission(.deleteAllMessages)
+                        } else if let group = peer as? TelegramGroup {
+                            switch group.role {
+                            case .creator, .admin:
+                                return true
+                            case .member:
+                                return false
+                            }
+                        }
+                    }
+                    return false
+                }
+                if !allExemptFromAntiRecall {
+                    reducedOptions.remove(.deleteGlobally)
+                    reducedOptions.remove(.unsendPersonal)
+                }
             }
             if !fdbFlags.allowUserReports {
                 reducedOptions.remove(.report)

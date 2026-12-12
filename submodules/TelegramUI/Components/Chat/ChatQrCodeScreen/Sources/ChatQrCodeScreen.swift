@@ -1858,13 +1858,14 @@ private class QrContentNode: ASDisplayNode, ContentNode {
             self.addSubnode(codeAnimatedIconNode)
         }
         
+        let enterpriseDomain = FdbServerConfig.enterpriseLinkDomain
         var codeLink: String
         if let addressName = peer.addressName, !addressName.isEmpty {
-            codeLink = "https://t.me/\(peer.addressName ?? "")"
+            codeLink = "https://\(enterpriseDomain)/\(peer.addressName ?? "")"
         } else if case let .user(peer) = peer {
-            codeLink = "https://t.me/+\(peer.phone ?? "")"
+            codeLink = "https://\(enterpriseDomain)/+\(peer.phone ?? "")"
         } else if case .channel = peer {
-            codeLink = "https://t.me/c/\(peer.id.id._internalGetInt64Value())"
+            codeLink = "https://\(enterpriseDomain)/c/\(peer.id.id._internalGetInt64Value())"
         } else {
             codeLink = ""
         }

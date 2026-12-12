@@ -149,24 +149,28 @@ func settingsItems(data: PeerInfoScreenData?, context: AccountContext, presentat
     var appIndex = 1000
     if let settings = data.globalSettings {
         for bot in settings.bots {
-            let iconSignal: Signal<UIImage?, NoError>
+            let fallbackIcon = PresentationResourcesSettings.miniApp
+            let iconSignal: Signal<UIImage?, NoError>?
             if let peer = PeerReference(bot.peer), let icon = bot.icons[.iOSSettingsStatic] {
                 let fileReference: FileMediaReference = .attachBot(peer: peer, media: icon)
-                iconSignal = instantPageImageFile(account: context.account, userLocation: .other, fileReference: fileReference, fetched: true)
-                |> map { generator -> UIImage? in
-                    let size = CGSize(width: 30.0, height: 30.0)
-                    let context = generator(TransformImageArguments(corners: ImageCorners(), imageSize: size, boundingSize: size, intrinsicInsets: .zero))
-                    if let iconImage = context?.generateImage() {
-                        return renderAttachAppIcon(iconImage: iconImage)
+                iconSignal = context.engine.resources.data(resource: EngineMediaResource(icon.resource))
+                |> map { data -> UIImage? in
+                    guard data.isComplete,
+                          let rawData = try? Data(contentsOf: URL(fileURLWithPath: data.path)),
+                          let iconImage = UIImage(data: rawData),
+                          iconImage.size.width > 0.0,
+                          iconImage.size.height > 0.0 else {
+                        return fallbackIcon
                     }
-                    return nil
+                    return renderAttachAppIcon(iconImage: iconImage) ?? fallbackIcon
                 }
+                |> runOn(Queue.concurrentDefaultQueue())
                 let _ = freeMediaFileInteractiveFetched(account: context.account, userLocation: .other, fileReference: fileReference).startStandalone()
             } else {
-                iconSignal = .single(UIImage())
+                iconSignal = nil
             }
             let label: PeerInfoScreenDisclosureItem.Label = bot.flags.contains(.notActivated) || bot.flags.contains(.showInSettingsDisclaimer) ? .titleBadge(presentationData.strings.Settings_New, presentationData.theme.list.itemAccentColor) : .none
-            items[.apps]!.append(PeerInfoScreenDisclosureItem(id: bot.peer.id.id._internalGetInt64Value(), label: label, text: bot.shortName, icon: nil, iconSignal: iconSignal, action: {
+            items[.apps]!.append(PeerInfoScreenDisclosureItem(id: bot.peer.id.id._internalGetInt64Value(), label: label, text: bot.shortName, icon: fallbackIcon, iconSignal: iconSignal, action: {
                 interaction.openBotApp(bot)
             }))
             appIndex += 1

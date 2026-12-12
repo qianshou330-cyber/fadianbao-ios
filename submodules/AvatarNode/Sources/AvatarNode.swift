@@ -1096,8 +1096,21 @@ public final class AvatarNode: ASDisplayNode {
                 cutoutRect: nil
             )
             
-            if let imageCache = genericContext.imageCache as? DirectMediaImageCache, let peer, let smallProfileImage, let peerReference = PeerReference(peer) {
-                if let result = imageCache.getAvatarImage(peer: peerReference, resource: MediaResourceReference.avatar(peer: peerReference, resource: smallProfileImage.resource), immediateThumbnail: peer.profileImageRepresentations.first?.immediateThumbnailData, size: Int(displayDimensions.width * UIScreenScale), synchronous: resolved.synchronousLoad) {
+            let resolvedAvatarResource: (PeerReference?, MediaResourceReference)?
+            if let peer, let smallProfileImage {
+                if let peerReference = PeerReference(peer) {
+                    resolvedAvatarResource = (peerReference, MediaResourceReference.avatar(peer: peerReference, resource: smallProfileImage.resource))
+                } else if let authorOfMessage = authorOfMessage {
+                    resolvedAvatarResource = (nil, MediaResourceReference.messageAuthorAvatar(message: authorOfMessage, resource: smallProfileImage.resource))
+                } else {
+                    resolvedAvatarResource = nil
+                }
+            } else {
+                resolvedAvatarResource = nil
+            }
+            
+            if let imageCache = genericContext.imageCache as? DirectMediaImageCache, let peer, let smallProfileImage, let (peerReference, resourceReference) = resolvedAvatarResource {
+                if let result = imageCache.getAvatarImage(peer: peerReference, resource: resourceReference, immediateThumbnail: smallProfileImage.immediateThumbnailData ?? peer.profileImageRepresentations.first?.immediateThumbnailData, size: Int(displayDimensions.width * UIScreenScale), synchronous: resolved.synchronousLoad) {
                     if let image = result.image {
                         self.imageNode.contents = image.cgImage
                         self.currentImage = image

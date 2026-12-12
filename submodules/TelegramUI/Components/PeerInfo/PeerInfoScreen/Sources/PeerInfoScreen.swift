@@ -4374,11 +4374,23 @@ final class PeerInfoScreenNode: ViewControllerTracingNode, PeerInfoScreenNodePro
         guard let controller = self.controller else {
             return
         }
+        let isAlreadyForum: Bool
+        if case let .channel(channel) = self.data?.peer {
+            isAlreadyForum = channel.flags.contains(.isForum)
+        } else {
+            isAlreadyForum = false
+        }
+        if !isAlreadyForum && !FdbFeatureFlags.shared.snapshot(for: self.context.account.id).allowForumTopics {
+            return
+        }
         let settingsController = self.context.sharedContext.makeForumSettingsScreen(context: self.context, peerId: self.peerId)
         controller.push(settingsController)
     }
     
     private func toggleForumTopics(isEnabled: Bool) {
+        if isEnabled && !FdbFeatureFlags.shared.snapshot(for: self.context.account.id).allowForumTopics {
+            return
+        }
         guard let data = self.data, let peer = data.peer else {
             return
         }

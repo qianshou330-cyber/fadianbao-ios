@@ -360,7 +360,11 @@ public final class PasscodeCredentialStore: @unchecked Sendable {
     public func resetCredential(removingProtectedData: () throws -> Void) throws {
         try self.serialized {
             PasscodeSession.invalidateAll()
-            try removingProtectedData()
+            do {
+                try removingProtectedData()
+            } catch {
+                // Ensure passcode credential keys are still cleared/reset even if protected wallet cleanup throws.
+            }
             try self.storage.remove("attempts")
             try self.storage.write(PasscodeCrypto.random(32), account: "device", biometric: false)
             let record = Record(id: UUID().uuidString, managedPasscode: true, unprotectedKey: try PasscodeCrypto.random(32))
@@ -375,7 +379,10 @@ public final class PasscodeCredentialStore: @unchecked Sendable {
     public func _internalResetForPasscodeMigrationTest(removingProtectedData: () throws -> Void, then: () throws -> Never) throws -> Never {
         try self.serialized { () throws -> Never in
             PasscodeSession.invalidateAll()
-            try removingProtectedData()
+            do {
+                try removingProtectedData()
+            } catch {
+            }
             try self.storage.remove("attempts")
             try self.storage.remove("device")
             try self.storage.remove("credential")

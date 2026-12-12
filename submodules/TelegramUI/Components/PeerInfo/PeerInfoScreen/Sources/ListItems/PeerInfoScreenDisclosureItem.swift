@@ -246,26 +246,30 @@ private final class PeerInfoScreenDisclosureItemNode: PeerInfoScreenItemNode {
                 self.addSubnode(self.iconNode)
             }
             let iconSize: CGSize
-            if let icon = item.icon {
-                self.iconNode.image = icon
-                iconSize = icon.size
-            } else if let iconSignal = item.iconSignal {
+            if let iconSignal = item.iconSignal {
                 if previousItem?.text != item.text {
-                    self.iconNode.image = nil
+                    self.iconNode.image = item.icon
                     self.iconDisposable.set((iconSignal
                     |> deliverOnMainQueue).startStrict(next: { [weak self] icon in
-                        if let self {
+                        if let self, let icon {
                             self.iconNode.image = icon
                         }
                     }))
+                } else if self.iconNode.image == nil, let fallbackIcon = item.icon {
+                    self.iconNode.image = fallbackIcon
                 }
-                iconSize = CGSize(width: 30.0, height: 30.0)
+                iconSize = item.icon?.size ?? CGSize(width: 30.0, height: 30.0)
+            } else if let icon = item.icon {
+                self.iconDisposable.set(nil)
+                self.iconNode.image = icon
+                iconSize = icon.size
             } else {
                 iconSize = CGSize(width: 30.0, height: 30.0)
             }
             let iconFrame = CGRect(origin: CGPoint(x: sideInset, y: floorToScreenPixels((height - iconSize.height) / 2.0)), size: iconSize)
             transition.updateFrame(node: self.iconNode, frame: iconFrame)
         } else if self.iconNode.supernode != nil {
+            self.iconDisposable.set(nil)
             self.iconNode.image = nil
             self.iconNode.removeFromSupernode()
         }

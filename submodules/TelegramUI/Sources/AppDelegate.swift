@@ -117,7 +117,7 @@ private class ApplicationStatusBarHost: StatusBarHost {
     
     var isApplicationInForeground: Bool {
         guard let scene = self.scene else {
-            return false
+            return UIApplication.shared.applicationState != .background
         }
         switch scene.activationState {
         case .unattached:
@@ -730,7 +730,7 @@ private func extractAccountManagerState(records: AccountRecordsView<TelegramAcco
         )
         
         guard let appGroupUrl = maybeAppGroupUrl else {
-            self.presentStartupAlert(UIAlertController(title: nil, message: "Error 2", preferredStyle: .alert))
+            self.presentStartupAlert(UIAlertController(title: nil, message: "存储空间初始化失败，请重新安装发电报后重试", preferredStyle: .alert))
             return true
         }
         
@@ -796,8 +796,8 @@ private func extractAccountManagerState(records: AccountRecordsView<TelegramAcco
         }
         
         if !writeAbilityTestSuccess {
-            let alertController = UIAlertController(title: nil, message: "The device does not have sufficient free space.", preferredStyle: .alert)
-            alertController.addAction(UIAlertAction(title: "OK", style: .default, handler: { _ in
+            let alertController = UIAlertController(title: nil, message: "设备可用存储空间不足，请清理后重试", preferredStyle: .alert)
+            alertController.addAction(UIAlertAction(title: "确定", style: .default, handler: { _ in
                 preconditionFailure()
             }))
             self.presentStartupAlert(alertController)
@@ -1146,12 +1146,16 @@ private func extractAccountManagerState(records: AccountRecordsView<TelegramAcco
             return true
         }
 
-        let pushRegistry = PKPushRegistry(queue: .main)
-        if #available(iOS 9.0, *) {
-            pushRegistry.desiredPushTypes = Set([.voIP])
+        if CallKitIntegration.isAvailable {
+            let pushRegistry = PKPushRegistry(queue: .main)
+            if #available(iOS 9.0, *) {
+                pushRegistry.desiredPushTypes = Set([.voIP])
+            }
+            self.pushRegistry = pushRegistry
+            pushRegistry.delegate = self
+        } else {
+            Logger.shared.log("App \(self.episodeId)", "skipping PKPushRegistry(.voIP) registration because CallKit is unavailable")
         }
-        self.pushRegistry = pushRegistry
-        pushRegistry.delegate = self
 
         self.accountManagerState = extractAccountManagerState(records: accountManager._internalAccountRecordsSync())
         let _ = (accountManager.accountRecords()
@@ -1888,13 +1892,59 @@ private func extractAccountManagerState(records: AccountRecordsView<TelegramAcco
         //self.addBackgroundDownloadTask()
         // FaDianBao: disabled hardcoded upstream reflector benchmark.
         
-        if Bundle.main.object(forInfoDictionaryKey: "UIApplicationSceneManifest") == nil {
+        if !self.usesSceneLifecycle {
             self.window?.frame = UIScreen.main.bounds
             self.mainWindow?.updateDeviceMetrics()
             self.window?.makeKeyAndVisible()
+            if let pendingStartupAlert = self.pendingStartupAlert {
+                self.pendingStartupAlert = nil
+                DispatchQueue.main.async { [weak self] in
+                    self?.mainWindow?.presentNative(pendingStartupAlert)
+                }
+            }
         }
                 
         return true
+    }
+
+    private var usesSceneLifecycle: Bool {
+        return Bundle.main.object(forInfoDictionaryKey: "UIApplicationSceneManifest") != nil
+    }
+
+    func applicationWillResignActive(_ application: UIApplication) {
+        if !self.usesSceneLifecycle {
+            self.handleWillResignActive()
+        }
+    }
+
+    func applicationDidEnterBackground(_ application: UIApplication) {
+        if !self.usesSceneLifecycle {
+            self.handleDidEnterBackground()
+        }
+    }
+
+    func applicationWillEnterForeground(_ application: UIApplication) {
+        if !self.usesSceneLifecycle {
+            self.handleWillEnterForeground()
+        }
+    }
+
+    func applicationDidBecomeActive(_ application: UIApplication) {
+        if !self.usesSceneLifecycle {
+            self.handleDidBecomeActive()
+        }
+    }
+
+    func application(_ application: UIApplication, open url: URL, options: [UIApplication.OpenURLOptionsKey: Any] = [:]) -> Bool {
+        if !self.usesSceneLifecycle {
+            if let buildConfig = self.buildConfig, url.scheme == "tg" || url.scheme == "fdb" || url.scheme == "ton" || url.scheme == buildConfig.appSpecificUrlScheme || WalletContext.isTonConnectUrl(url.absoluteString) {
+                self.openUrlWhenReady(url: url, external: true)
+            } else {
+                self.handleOpenURL(url)
+            }
+            return true
+        }
+        return false
     }
     
     func application(_ application: UIApplication, configurationForConnecting connectingSceneSession: UISceneSession, options: UIScene.ConnectionOptions) -> UISceneConfiguration {
@@ -1950,7 +2000,7 @@ private func extractAccountManagerState(records: AccountRecordsView<TelegramAcco
 
         for context in connectionOptions.urlContexts {
             let url = context.url
-            if let buildConfig = self.buildConfig, url.scheme == "tg" || url.scheme == "ton" || url.scheme == buildConfig.appSpecificUrlScheme || WalletContext.isTonConnectUrl(url.absoluteString) {
+            if let buildConfig = self.buildConfig, url.scheme == "tg" || url.scheme == "fdb" || url.scheme == "ton" || url.scheme == buildConfig.appSpecificUrlScheme || WalletContext.isTonConnectUrl(url.absoluteString) {
                 self.openUrlWhenReady(url: url, external: true)
             } else {
                 self.handleOpenURL(url)
@@ -2722,10 +2772,10 @@ private func extractAccountManagerState(records: AccountRecordsView<TelegramAcco
             callKitIntegration.reportIncomingCall(
                 uuid: uuid,
                 stableId: Int64.random(in: Int64.min ... Int64.max),
-                handle: "Unknown",
+                handle: "未知来电",
                 phoneNumber: nil,
                 isVideo: false,
-                displayTitle: "Unknown",
+                displayTitle: "未知来电",
                 completion: { error in
                     if let error = error {
                         if error.domain == "com.apple.CallKit.error.incomingcall" && (error.code == -3 || error.code == 3) {
@@ -3298,7 +3348,8 @@ private func extractAccountManagerState(records: AccountRecordsView<TelegramAcco
     }
     
     func userNotificationCenter(_ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse, withCompletionHandler completionHandler: @escaping () -> Void) {
-        if response.notification.request.content.userInfo[CallUnlockVideoNotificationState.userInfoKey] != nil {
+        let notificationContent = response.notification.request.content
+        if notificationContent.userInfo[CallUnlockVideoNotificationState.userInfoKey] != nil {
             if response.actionIdentifier == UNNotificationDefaultActionIdentifier {
                 let _ = (self.sharedContextPromise.get()
                 |> take(1)
@@ -3309,11 +3360,16 @@ private func extractAccountManagerState(records: AccountRecordsView<TelegramAcco
             completionHandler()
             return
         }
+
+        let isIncomingCallNotification = notificationContent.categoryIdentifier == "incomingCall"
+            || notificationContent.userInfo["call_id"] != nil
+            || notificationContent.userInfo["group_call_id"] != nil
+            || (((notificationContent.userInfo["aps"] as? [AnyHashable: Any])?["alert"] as? [AnyHashable: Any])?["loc-key"] as? String == "PHONE_CALL_REQUEST")
         
         // Taken before anything asynchronous (UIKit calls this on the main thread): the chats left open must not read until
         // the notification's chat has replaced them.
         var chatReadHold: NotificationOpenChatReadHold?
-        if response.actionIdentifier == UNNotificationDefaultActionIdentifier, response.notification.request.content.userInfo["url"] == nil, peerIdFromNotification(response.notification) != nil {
+        if !isIncomingCallNotification, response.actionIdentifier == UNNotificationDefaultActionIdentifier, notificationContent.userInfo["url"] == nil, peerIdFromNotification(response.notification) != nil {
             let chats = self.chatsOnScreen()
             if !chats.isEmpty {
                 chatReadHold = NotificationOpenChatReadHold(hold: self.chatReadHold, chats: chats)
@@ -3323,14 +3379,33 @@ private func extractAccountManagerState(records: AccountRecordsView<TelegramAcco
         let _ = (accountIdFromNotification(response.notification, sharedContext: self.sharedContextPromise.get())
         |> deliverOnMainQueue).start(next: { accountId in
             if response.actionIdentifier == UNNotificationDefaultActionIdentifier {
-                if let dataUrl = response.notification.request.content.userInfo["url"] as? String {
+                if isIncomingCallNotification {
+                    let _ = (self.sharedContextPromise.get()
+                    |> take(1)
+                    |> deliverOnMainQueue).start(next: { sharedApplicationContext in
+                        sharedApplicationContext.wakeupManager.allowBackgroundTimeExtension(timeout: 5.0, extendNow: true)
+                        if let accountId = accountId {
+                            sharedApplicationContext.sharedContext.switchToAccount(id: accountId)
+                        }
+                        sharedApplicationContext.sharedContext.navigateToCurrentCall()
+                        Queue.mainQueue().after(0.5, {
+                            sharedApplicationContext.sharedContext.navigateToCurrentCall()
+                        })
+                        Queue.mainQueue().after(1.5, {
+                            sharedApplicationContext.sharedContext.navigateToCurrentCall()
+                        })
+                    })
+                    completionHandler()
+                    return
+                }
+                if let dataUrl = notificationContent.userInfo["url"] as? String {
                     if let url = URL(string: dataUrl) {
                         self.openUrlWhenReady(accountId: accountId, url: url, external: true)
                     }
                 } else {
                     if let (peerId, threadId) = peerIdFromNotification(response.notification) {
                         var messageId: MessageId? = nil
-                        if response.notification.request.content.categoryIdentifier == "c" || response.notification.request.content.categoryIdentifier == "t" {
+                        if notificationContent.categoryIdentifier == "c" || notificationContent.categoryIdentifier == "t" {
                             messageId = messageIdFromNotification(peerId: peerId, notification: response.notification)
                         }
                         let storyId = storyIdFromNotification(peerId: peerId, notification: response.notification)
@@ -3464,6 +3539,7 @@ private func extractAccountManagerState(records: AccountRecordsView<TelegramAcco
                                 let reactionMessageCategory: UNNotificationCategory
                                 let storyCategory: UNNotificationCategory
                                 let storyReactionCategory: UNNotificationCategory
+                                let incomingCallCategory: UNNotificationCategory
                                 
                                 var options: UNNotificationCategoryOptions = []
                                 if includeNames {
@@ -3482,6 +3558,7 @@ private func extractAccountManagerState(records: AccountRecordsView<TelegramAcco
                                 reactionMessageCategory = UNNotificationCategory(identifier: "t", actions: [], intentIdentifiers: [], hiddenPreviewsBodyPlaceholder: hiddenReactionContentString, options: options)
                                 storyCategory = UNNotificationCategory(identifier: "st", actions: [], intentIdentifiers: [], hiddenPreviewsBodyPlaceholder: hiddenStoryContentString, options: options)
                                 storyReactionCategory = UNNotificationCategory(identifier: "str", actions: [], intentIdentifiers: [], hiddenPreviewsBodyPlaceholder: hiddenStoryReactionContentString, options: options)
+                                incomingCallCategory = UNNotificationCategory(identifier: "incomingCall", actions: [], intentIdentifiers: [], hiddenPreviewsBodyPlaceholder: "语音来电", options: options)
                                 // The unlock-video notification is read on the lock screen: its own text stands in while previews
                                 // are hidden.
                                 let callUnlockVideoCategory = UNNotificationCategory(identifier: CallUnlockVideoNotificationState.categoryIdentifier, actions: [], intentIdentifiers: [], hiddenPreviewsBodyPlaceholder: callUnlockVideoString, options: [])
@@ -3496,6 +3573,7 @@ private func extractAccountManagerState(records: AccountRecordsView<TelegramAcco
                                     groupRepliableMediaMessageCategory,
                                     storyCategory,
                                     storyReactionCategory,
+                                    incomingCallCategory,
                                     callUnlockVideoCategory
                                 ])
                                 

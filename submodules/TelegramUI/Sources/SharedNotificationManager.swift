@@ -447,9 +447,12 @@ public final class SharedNotificationManager {
                     content.title = title
                 }
                 content.body = body
-                content.sound = UNNotificationSound(named: UNNotificationSoundName(rawValue: "0.m4a"))
+                content.sound = UNNotificationSound(named: UNNotificationSoundName(rawValue: "call_ring_29s.m4a"))
                 content.categoryIdentifier = "incomingCall"
-                content.userInfo = [:]
+                content.userInfo = ["call_id": "\(notificationCall.internalId)"]
+                if #available(iOS 15.0, *) {
+                    content.interruptionLevel = .timeSensitive
+                }
                 
                 let request = UNNotificationRequest(identifier: "call_\(notificationCall.internalId)", content: content, trigger: nil)
                 
@@ -468,8 +471,8 @@ public final class SharedNotificationManager {
                 notification.alertBody = body
                 
                 notification.category = "incomingCall"
-                notification.userInfo = ["callId": String(describing: notificationCall.internalId)]
-                notification.soundName = "0.m4a"
+                notification.userInfo = ["callId": String(describing: notificationCall.internalId), "call_id": "\(notificationCall.internalId)"]
+                notification.soundName = "call_ring_29s.m4a"
                 self.application.presentLocalNotificationNow(notification)
             }
         }

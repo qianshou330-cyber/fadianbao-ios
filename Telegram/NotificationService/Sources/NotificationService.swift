@@ -859,8 +859,8 @@ private final class NotificationServiceHandler {
                 isLockedMessage = notificationsPresentationDataValue.applicationLockedMessageString
                 isLockedStoryMessage = notificationsPresentationDataValue.applicationLockedStoryString ?? notificationsPresentationDataValue.applicationLockedMessageString
             } else {
-                isLockedMessage = "You have a new message"
-                isLockedStoryMessage = "You have a new story"
+                isLockedMessage = "您有一条新消息"
+                isLockedStoryMessage = "您有一条新动态"
             }
         } else {
             isLockedMessage = nil
@@ -1404,7 +1404,7 @@ private final class NotificationServiceHandler {
                             } else if let alert = aps["alert"] as? String {
                                 content.body = alert
                             } else {
-                                content.body = "You have a new message"
+                                content.body = "您有一条新消息"
                             }
                             updateCurrentContent(content)
                             completed()
@@ -1421,10 +1421,10 @@ private final class NotificationServiceHandler {
                         }
                         let apsSound = (payloadJson["aps"] as? [String: Any])?["sound"] as? String
                         let callAlertSound: String
-                        if let apsSound, !apsSound.isEmpty {
+                        if let apsSound, !apsSound.isEmpty, apsSound != "default", apsSound != "0.m4a" {
                             callAlertSound = apsSound
                         } else {
-                            callAlertSound = "0.m4a"
+                            callAlertSound = "call_ring_29s.m4a"
                         }
 
                         switch action {
@@ -1467,6 +1467,7 @@ private final class NotificationServiceHandler {
                                         var content = NotificationContent(isLockedMessage: nil)
                                         content.recipientAccountName = recipientAccountName
                                         content.isTimeSensitive = true
+                                        content.category = "incomingCall"
                                         content.sound = callAlertSound
                                         content.userInfo["call_id"] = "\(callData.id)"
                                         content.userInfo["call_ah"] = "\(callData.accessHash)"
@@ -1528,6 +1529,7 @@ private final class NotificationServiceHandler {
                                         var content = NotificationContent(isLockedMessage: nil)
                                         content.recipientAccountName = recipientAccountName
                                         content.isTimeSensitive = true
+                                        content.category = "incomingCall"
                                         content.sound = callAlertSound
                                         content.userInfo["group_call_id"] = "\(groupCallData.id)"
                                         content.userInfo["from_id"] = "\(groupCallData.fromId.id._internalGetInt64Value())"

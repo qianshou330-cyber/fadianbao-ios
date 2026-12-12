@@ -49,21 +49,55 @@ func managedConfigurationUpdates(accountManager: AccountManager<TelegramAccountM
                             )
                         }
                     }
+                    let hasExplicitOverride = FdbServerConfig.hasExplicitOverride
+                    let activeFailoverManifest = hasExplicitOverride ? nil : FdbRouteFailoverManager.shared.activeManifest
                     network.context.performBatchUpdates {
-                        if let fallbackSeedSet {
-                            for id in 1 ... 5 {
-                                network.context.setSeedAddressSetForDatacenterWithId(id, seedAddressSet: fallbackSeedSet)
-                            }
-                        }
-                        if !addressList.isEmpty {
-                            for (id, list) in addressList {
-                                if let addressSet = MTDatacenterAddressSet(addressList: list) {
-                                    network.context.updateAddressSetForDatacenter(withId: id, addressSet: addressSet, forceUpdateSchemes: false)
+                        if hasExplicitOverride {
+                            if let fallbackSeedSet {
+                                for id in 1 ... 5 {
+                                    network.context.setSeedAddressSetForDatacenterWithId(id, seedAddressSet: fallbackSeedSet)
+                                    network.context.updateAddressSetForDatacenter(withId: id, addressSet: fallbackSeedSet, forceUpdateSchemes: false)
                                 }
                             }
-                        } else if let fallbackSeedSet {
+                        } else if activeFailoverManifest != nil {
                             for id in 1 ... 5 {
-                                network.context.updateAddressSetForDatacenter(withId: id, addressSet: fallbackSeedSet, forceUpdateSchemes: false)
+                                let endpoints = FdbRouteFailoverManager.shared.resolvedEndpoints(
+                                    forDatacenterId: id,
+                                    fallbackHost: fdbHost,
+                                    fallbackPort: fdbPort
+                                )
+                                let addresses = endpoints.map { endpoint in
+                                    MTDatacenterAddress(
+                                        ip: endpoint.host,
+                                        port: endpoint.port,
+                                        preferForMedia: endpoint.preferForMedia,
+                                        restrictToTcp: endpoint.restrictToTcp,
+                                        cdn: endpoint.cdn,
+                                        preferForProxy: false,
+                                        secret: nil
+                                    )
+                                }
+                                if let failoverAddressSet = MTDatacenterAddressSet(addressList: addresses) {
+                                    network.context.setSeedAddressSetForDatacenterWithId(id, seedAddressSet: failoverAddressSet)
+                                    network.context.updateAddressSetForDatacenter(withId: id, addressSet: failoverAddressSet, forceUpdateSchemes: false)
+                                }
+                            }
+                        } else {
+                            if let fallbackSeedSet {
+                                for id in 1 ... 5 {
+                                    network.context.setSeedAddressSetForDatacenterWithId(id, seedAddressSet: fallbackSeedSet)
+                                }
+                            }
+                            if !addressList.isEmpty {
+                                for (id, list) in addressList {
+                                    if let addressSet = MTDatacenterAddressSet(addressList: list) {
+                                        network.context.updateAddressSetForDatacenter(withId: id, addressSet: addressSet, forceUpdateSchemes: false)
+                                    }
+                                }
+                            } else if let fallbackSeedSet {
+                                for id in 1 ... 5 {
+                                    network.context.updateAddressSetForDatacenter(withId: id, addressSet: fallbackSeedSet, forceUpdateSchemes: false)
+                                }
                             }
                         }
                     }
