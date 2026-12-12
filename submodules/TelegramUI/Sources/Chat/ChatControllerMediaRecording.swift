@@ -391,12 +391,20 @@ extension ChatControllerImpl {
                             
                             if shouldAnimateMessageTransition, let textInputPanelNode = strongSelf.chatDisplayNode.textInputPanelNode, let micButton = textInputPanelNode.micButton {
                                 usedCorrelationId = true
-                                strongSelf.chatDisplayNode.messageTransitionNode.add(correlationId: correlationId, source: .audioMicInput(ChatMessageTransitionNodeImpl.Source.AudioMicInput(micButton: micButton)), initiated: {
-                                    guard let strongSelf = self else {
+                                var didClearRecorder = false
+                                let clearRecorderIfMatching: () -> Void = { [weak strongSelf, weak audioRecorderValue] in
+                                    guard let strongSelf = strongSelf, !didClearRecorder else {
                                         return
                                     }
-                                    strongSelf.audioRecorder.set(.single(nil))
+                                    didClearRecorder = true
+                                    if let previousRecorder = audioRecorderValue, strongSelf.audioRecorderValue === previousRecorder {
+                                        strongSelf.audioRecorder.set(.single(nil))
+                                    }
+                                }
+                                strongSelf.chatDisplayNode.messageTransitionNode.add(correlationId: correlationId, source: .audioMicInput(ChatMessageTransitionNodeImpl.Source.AudioMicInput(micButton: micButton)), initiated: {
+                                    clearRecorderIfMatching()
                                 })
+                                Queue.mainQueue().after(0.5, clearRecorderIfMatching)
                             } else {
                                 strongSelf.audioRecorder.set(.single(nil))
                             }
@@ -578,7 +586,8 @@ extension ChatControllerImpl {
     }
     
     func deleteMediaRecording() {
-        if let _ = self.audioRecorderValue {
+        if let audioRecorderValue = self.audioRecorderValue {
+            audioRecorderValue.stop()
             self.audioRecorder.set(.single(nil))
         } else if let _ = self.videoRecorderValue {
             self.videoRecorder.set(.single(nil))
@@ -718,8 +727,6 @@ extension ChatControllerImpl {
         
         switch recordedMediaPreview {
         case let .audio(audio):
-            self.audioRecorder.set(.single(nil))
-            
             var isScheduledMessages = false
             if case .scheduledMessages = self.presentationInterfaceState.subject {
                 isScheduledMessages = true
@@ -731,6 +738,10 @@ extension ChatControllerImpl {
                 }
                 return
             }
+
+            self.recorderDataDisposable.set(nil)
+            self.audioRecorderValue?.stop()
+            self.audioRecorder.set(.single(nil))
             
             self.chatDisplayNode.setupSendActionOnViewUpdate({ [weak self] in
                 if let strongSelf = self {

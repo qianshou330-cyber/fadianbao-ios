@@ -330,6 +330,7 @@ public final class FdbFeatureFlags: @unchecked Sendable {
         public var registrationMode: String
         public var contactNoteLengthLimit: Int
         public var loginLogoTgsUrl: String?
+        public var miniappInsecureHosts: Set<String>
 
         public init(
             flags: [String: Bool] = Snapshot.defaultFlags,
@@ -338,7 +339,8 @@ public final class FdbFeatureFlags: @unchecked Sendable {
             serverVersion: String = FdbBuildConfig.appVersion,
             registrationMode: String = "",
             contactNoteLengthLimit: Int = Snapshot.defaultContactNoteLengthLimit,
-            loginLogoTgsUrl: String? = nil
+            loginLogoTgsUrl: String? = nil,
+            miniappInsecureHosts: Set<String> = []
         ) {
             self.flags = flags
             self.isAdmin = isAdmin
@@ -347,10 +349,19 @@ public final class FdbFeatureFlags: @unchecked Sendable {
             self.registrationMode = registrationMode
             self.contactNoteLengthLimit = contactNoteLengthLimit
             self.loginLogoTgsUrl = loginLogoTgsUrl
+            self.miniappInsecureHosts = miniappInsecureHosts
         }
 
         public func flag(_ key: String, defaultValue: Bool = true) -> Bool {
             return self.flags[key] ?? defaultValue
+        }
+
+        public func isMiniappInsecureHostAllowed(_ host: String) -> Bool {
+            let normalized = FdbFeatureFlags.normalizeHost(host)
+            guard !normalized.isEmpty else {
+                return false
+            }
+            return self.miniappInsecureHosts.contains(normalized)
         }
 
         // Media sending (8)
@@ -449,6 +460,72 @@ public final class FdbFeatureFlags: @unchecked Sendable {
         return false
     }
 
+    public static func normalizeHost(_ raw: String) -> String {
+        var candidate = raw.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        guard !candidate.isEmpty else {
+            return ""
+        }
+        if candidate.contains("://"), let urlHost = URL(string: candidate)?.host?.lowercased(), !urlHost.isEmpty {
+            candidate = urlHost
+        } else {
+            if let slashIndex = candidate.firstIndex(of: "/") {
+                candidate = String(candidate[..<slashIndex])
+            }
+            if candidate.hasPrefix("[") {
+                if let closeBracket = candidate.firstIndex(of: "]") {
+                    candidate = String(candidate[candidate.index(after: candidate.startIndex)..<closeBracket])
+                }
+            } else if candidate.filter({ $0 == ":" }).count == 1, let colonIndex = candidate.firstIndex(of: ":") {
+                candidate = String(candidate[..<colonIndex])
+            }
+        }
+        while candidate.hasSuffix(".") {
+            candidate.removeLast()
+        }
+        return candidate
+    }
+
+    private static func parseHostSet(_ value: JSON) -> Set<String> {
+        var result: Set<String> = []
+        switch value {
+        case let .array(items):
+            for item in items {
+                if case let .string(rawHost) = item {
+                    let normalized = Self.normalizeHost(rawHost)
+                    if !normalized.isEmpty {
+                        result.insert(normalized)
+                    }
+                }
+            }
+        case let .string(csv):
+            for part in csv.split(separator: ",") {
+                let normalized = Self.normalizeHost(String(part))
+                if !normalized.isEmpty {
+                    result.insert(normalized)
+                }
+            }
+        default:
+            break
+        }
+        return result
+    }
+
+    public static func miniappInsecureHosts(in appConfiguration: AppConfiguration) -> Set<String> {
+        guard case let .dictionary(dict) = appConfiguration.data,
+              let rawValue = dict["fdb_miniapp_insecure_hosts"] else {
+            return []
+        }
+        return Self.parseHostSet(rawValue)
+    }
+
+    public static func isMiniappInsecureHostAllowed(_ host: String, in appConfiguration: AppConfiguration) -> Bool {
+        let normalized = Self.normalizeHost(host)
+        guard !normalized.isEmpty else {
+            return false
+        }
+        return Self.miniappInsecureHosts(in: appConfiguration).contains(normalized)
+    }
+
     public static func parse(appConfiguration: AppConfiguration) -> Snapshot? {
         guard case let .dictionary(dict) = appConfiguration.data else {
             return nil
@@ -460,6 +537,7 @@ public final class FdbFeatureFlags: @unchecked Sendable {
         var parsedRegistrationMode = ""
         var parsedContactNoteLengthLimit = Snapshot.defaultContactNoteLengthLimit
         var parsedLoginLogoTgsUrl: String? = nil
+        var parsedMiniappInsecureHosts: Set<String> = []
         var sawFdbKey = false
 
         func parseBool(_ value: JSON) -> Bool? {
@@ -497,6 +575,9 @@ public final class FdbFeatureFlags: @unchecked Sendable {
                 if case let .string(rawUrl) = value {
                     parsedLoginLogoTgsUrl = rawUrl.trimmingCharacters(in: .whitespacesAndNewlines)
                 }
+            } else if key == "fdb_miniapp_insecure_hosts" {
+                sawFdbKey = true
+                parsedMiniappInsecureHosts = Self.parseHostSet(value)
             } else if key == "contact_note_length_limit" {
                 if case let .number(n) = value, n.isFinite, n >= 1.0 {
                     parsedContactNoteLengthLimit = min(Int(n), 4096)
@@ -523,7 +604,8 @@ public final class FdbFeatureFlags: @unchecked Sendable {
             serverVersion: parsedServerVersion,
             registrationMode: parsedRegistrationMode,
             contactNoteLengthLimit: parsedContactNoteLengthLimit,
-            loginLogoTgsUrl: parsedLoginLogoTgsUrl
+            loginLogoTgsUrl: parsedLoginLogoTgsUrl,
+            miniappInsecureHosts: parsedMiniappInsecureHosts
         )
     }
 
@@ -609,20 +691,22 @@ public final class FdbFeatureFlags: @unchecked Sendable {
             }
             self.lock.unlock()
         } else {
-            // Safely clear any stale admin status / invite code when server appConfiguration has no fdb_* keys.
+            // Safely clear any stale admin status / invite code / SSL host whitelist when server appConfiguration has no fdb_* keys.
             self.lock.lock()
             if let accountId = accountId {
-                if var existing = self.accountSnapshots[accountId], (existing.isAdmin || !existing.adminInviteCode.isEmpty) {
+                if var existing = self.accountSnapshots[accountId], (existing.isAdmin || !existing.adminInviteCode.isEmpty || !existing.miniappInsecureHosts.isEmpty) {
                     existing.isAdmin = false
                     existing.adminInviteCode = ""
+                    existing.miniappInsecureHosts = []
                     self.accountSnapshots[accountId] = existing
                     if self.activeAccountId == accountId {
                         shouldNotify = true
                     }
                 }
-            } else if self.defaultSnapshot.isAdmin || !self.defaultSnapshot.adminInviteCode.isEmpty {
+            } else if self.defaultSnapshot.isAdmin || !self.defaultSnapshot.adminInviteCode.isEmpty || !self.defaultSnapshot.miniappInsecureHosts.isEmpty {
                 self.defaultSnapshot.isAdmin = false
                 self.defaultSnapshot.adminInviteCode = ""
+                self.defaultSnapshot.miniappInsecureHosts = []
                 if self.activeAccountId == nil {
                     shouldNotify = true
                 }
@@ -651,6 +735,11 @@ public final class FdbFeatureFlags: @unchecked Sendable {
     public var serverVersion: String { currentSnapshot.serverVersion }
     public var registrationMode: String { currentSnapshot.registrationMode }
     public var loginLogoTgsUrl: String? { currentSnapshot.loginLogoTgsUrl }
+    public var miniappInsecureHosts: Set<String> { currentSnapshot.miniappInsecureHosts }
+
+    public func isMiniappInsecureHostAllowed(_ host: String, accountId: AccountRecordId? = nil) -> Bool {
+        return self.snapshot(for: accountId).isMiniappInsecureHostAllowed(host)
+    }
 
     public var allowSendImage: Bool { currentSnapshot.allowSendImage }
     public var allowImage: Bool { currentSnapshot.allowImage }

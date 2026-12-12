@@ -219,6 +219,9 @@ public final class WebAppController: ViewController, AttachmentContainable {
         private let topOverscrollNode: ASDisplayNode
         
         fileprivate var webView: WebAppWebView?
+        private var loadErrorView: WebAppLoadErrorView?
+        private var lastRequestedUrl: URL?
+        private var lastFailedUrl: URL?
         private var placeholderIcon: (UIImage, Bool)?
         private var placeholderNode: ShimmerEffectNode?
         private var fullscreenControls: ComponentView<Empty>?
@@ -570,6 +573,10 @@ public final class WebAppController: ViewController, AttachmentContainable {
             }
             #endif*/
 
+            self.lastRequestedUrl = url
+            self.lastFailedUrl = nil
+            self.hideLoadErrorOverlay()
+
             if self.controller?.sameOrigin == true {
                 self.webView?.bindTrustedOrigin(from: url)
             } else {
@@ -583,6 +590,22 @@ public final class WebAppController: ViewController, AttachmentContainable {
                 return
             }
             self.load(url: parsedUrl)
+        }
+
+        fileprivate func reloadPage() {
+            let failedUrl = self.lastFailedUrl
+            self.hideLoadErrorOverlay()
+            if let webView = self.webView,
+               let currentUrl = webView.url,
+               let scheme = currentUrl.scheme?.lowercased(),
+               (scheme == "http" || scheme == "https"),
+               failedUrl == nil {
+                webView.reload()
+            } else if let targetUrl = failedUrl ?? self.lastRequestedUrl {
+                self.load(url: targetUrl)
+            } else {
+                self.setupWebView()
+            }
         }
 
         func setupWebView() {
@@ -821,9 +844,171 @@ public final class WebAppController: ViewController, AttachmentContainable {
         }
                         
         func webView(_ webView: WKWebView, didCommit navigation: WKNavigation!) {
-            Queue.mainQueue().after(0.6, {
-                self.animateTransitionIn()
+            self.hideLoadErrorOverlay()
+            Queue.mainQueue().after(0.6, { [weak self] in
+                self?.animateTransitionIn()
             })
+        }
+
+        func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
+            self.hideLoadErrorOverlay()
+            self.animateTransitionIn()
+        }
+
+        func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) {
+            self.handleNavigationFailure(error)
+        }
+
+        func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) {
+            self.handleNavigationFailure(error)
+        }
+
+        func webView(_ webView: WKWebView, didReceive challenge: URLAuthenticationChallenge, completionHandler: @escaping (URLSession.AuthChallengeDisposition, URLCredential?) -> Void) {
+            if challenge.protectionSpace.authenticationMethod == NSURLAuthenticationMethodServerTrust,
+               let serverTrust = challenge.protectionSpace.serverTrust {
+                let host = challenge.protectionSpace.host
+                let currentConfig = self.context.currentAppConfiguration.with { $0 }
+                let isAllowedHost: Bool
+                if case let .dictionary(dict) = currentConfig.data, dict["fdb_miniapp_insecure_hosts"] != nil {
+                    isAllowedHost = FdbFeatureFlags.isMiniappInsecureHostAllowed(host, in: currentConfig)
+                } else {
+                    isAllowedHost = FdbFeatureFlags.shared.isMiniappInsecureHostAllowed(host, accountId: self.context.account.id)
+                }
+                if isAllowedHost {
+                    completionHandler(.useCredential, URLCredential(trust: serverTrust))
+                    return
+                }
+            }
+            completionHandler(.performDefaultHandling, nil)
+        }
+
+        private func isBenignNavigationError(_ error: Error) -> Bool {
+            let nsError = error as NSError
+            if nsError.domain == NSURLErrorDomain && nsError.code == NSURLErrorCancelled {
+                return true
+            }
+            if nsError.domain == "WebKitErrorDomain" && nsError.code == 102 {
+                return true
+            }
+            return false
+        }
+
+        private func localizedNavigationErrorMessage(_ error: Error) -> String {
+            let nsError = error as NSError
+            if nsError.domain == NSURLErrorDomain {
+                switch nsError.code {
+                case NSURLErrorNotConnectedToInternet:
+                    return "网络连接已断开，请检查网络设置后重试"
+                case NSURLErrorTimedOut:
+                    return "页面加载超时，请稍后重试"
+                case NSURLErrorCannotFindHost, NSURLErrorDNSLookupFailed:
+                    return "无法解析服务器地址，请检查网络或域名"
+                case NSURLErrorCannotConnectToHost:
+                    return "无法连接到目标服务器，请稍后重试"
+                case NSURLErrorNetworkConnectionLost:
+                    return "网络连接意外中断，请重试"
+                case NSURLErrorSecureConnectionFailed,
+                     NSURLErrorServerCertificateHasBadDate,
+                     NSURLErrorServerCertificateUntrusted,
+                     NSURLErrorServerCertificateHasUnknownRoot,
+                     NSURLErrorServerCertificateNotYetValid,
+                     NSURLErrorClientCertificateRejected,
+                     NSURLErrorClientCertificateRequired:
+                    return "安全证书校验未通过（SSL 错误 \(nsError.code)），请稍后重试或在 Safari 中打开"
+                case NSURLErrorAppTransportSecurityRequiresSecureConnection:
+                    return "当前链接受系统安全策略限制，可尝试在 Safari 中打开"
+                default:
+                    break
+                }
+            }
+            let detail = error.localizedDescription.trimmingCharacters(in: .whitespacesAndNewlines)
+            if detail.isEmpty {
+                return "加载页面时发生错误（\(nsError.code)），请重试"
+            }
+            return "\(detail)（\(nsError.code)）"
+        }
+
+        private func handleNavigationFailure(_ error: Error) {
+            if self.isBenignNavigationError(error) {
+                return
+            }
+            let nsError = error as NSError
+            let failingUrl: URL?
+            if let url = nsError.userInfo[NSURLErrorFailingURLErrorKey] as? URL {
+                failingUrl = url
+            } else if let urlString = nsError.userInfo[NSURLErrorFailingURLStringErrorKey] as? String {
+                failingUrl = URL(string: urlString)
+            } else {
+                failingUrl = self.webView?.url ?? self.lastRequestedUrl
+            }
+            self.lastFailedUrl = failingUrl
+            self.loadingProgressPromise.set(.single(1.0))
+            self.animateTransitionIn()
+            self.showLoadErrorOverlay(error: error, failedUrl: failingUrl)
+        }
+
+        private func showLoadErrorOverlay(error: Error, failedUrl: URL?) {
+            let errorView: WebAppLoadErrorView
+            if let existing = self.loadErrorView {
+                errorView = existing
+            } else {
+                errorView = WebAppLoadErrorView()
+                errorView.onReload = { [weak self] in
+                    self?.reloadPage()
+                }
+                errorView.onOpenInSafari = { [weak self] in
+                    self?.openFailedUrlInSafari()
+                }
+                self.loadErrorView = errorView
+            }
+            if errorView.superview == nil {
+                if let webView = self.webView, webView.superview === self.view {
+                    self.view.insertSubview(errorView, aboveSubview: webView)
+                } else {
+                    self.view.addSubview(errorView)
+                }
+            }
+            let candidateUrl = failedUrl ?? self.webView?.url ?? self.lastRequestedUrl
+            let canOpenInSafari: Bool
+            if let scheme = candidateUrl?.scheme?.lowercased(), (scheme == "http" || scheme == "https") {
+                canOpenInSafari = true
+            } else {
+                canOpenInSafari = false
+            }
+            errorView.update(
+                theme: self.presentationData.theme,
+                message: self.localizedNavigationErrorMessage(error),
+                host: candidateUrl?.host,
+                canOpenInSafari: canOpenInSafari
+            )
+            errorView.isHidden = false
+            self.requestLayout(transition: .immediate)
+        }
+
+        private func hideLoadErrorOverlay() {
+            self.lastFailedUrl = nil
+            self.loadErrorView?.isHidden = true
+        }
+
+        private func openFailedUrlInSafari() {
+            let candidateUrl = self.lastFailedUrl
+                ?? self.webView?.url
+                ?? self.lastRequestedUrl
+                ?? self.controller?.url.flatMap { URL(string: $0) }
+            guard let url = candidateUrl,
+                  let scheme = url.scheme?.lowercased(),
+                  (scheme == "http" || scheme == "https") else {
+                return
+            }
+            self.context.sharedContext.openExternalUrl(
+                context: self.context,
+                urlContext: .generic,
+                url: url.absoluteString,
+                forceExternal: true,
+                presentationData: self.context.sharedContext.currentPresentationData.with { $0 },
+                navigationController: nil,
+                dismissInput: {}
+            )
         }
                 
         @available(iOSApplicationExtension 15.0, iOS 15.0, *)
@@ -1156,6 +1341,11 @@ public final class WebAppController: ViewController, AttachmentContainable {
                     })
                 } else {
                     transition.updateFrame(view: webView, frame: webViewFrame)
+                }
+
+                if let loadErrorView = self.loadErrorView {
+                    loadErrorView.topContentInset = contentTopInset
+                    transition.updateFrame(view: loadErrorView, frame: webViewFrame)
                 }
                 
                 if let snapshotView = self.fullscreenSwitchSnapshotView {
@@ -2238,6 +2428,7 @@ public final class WebAppController: ViewController, AttachmentContainable {
             } else {
                 self.webView?.overrideUserInterfaceStyle = .unspecified
             }
+            self.loadErrorView?.updateTheme(presentationData.theme)
         }
         
         private func sendThemeChangedEvent() {
@@ -4381,7 +4572,7 @@ public final class WebAppController: ViewController, AttachmentContainable {
                 }, action: { [weak self] c, _ in
                     c?.dismiss(completion: nil)
                     
-                    self?.controllerNode.webView?.reload()
+                    self?.controllerNode.reloadPage()
                 })))
             }
             
@@ -4720,6 +4911,184 @@ public func standaloneWebAppController(
         return false
     }
     return controller
+}
+
+private final class WebAppLoadErrorView: UIView {
+    private let scrollView = UIScrollView()
+    private let iconBadgeView = UIView()
+    private let iconImageView = UIImageView()
+    private let titleLabel = UILabel()
+    private let messageLabel = UILabel()
+    private let hostLabel = UILabel()
+    private let reloadButton = UIButton(type: .system)
+    private let openInSafariButton = UIButton(type: .system)
+
+    var onReload: (() -> Void)?
+    var onOpenInSafari: (() -> Void)?
+    var topContentInset: CGFloat = 0.0 {
+        didSet {
+            if self.topContentInset != oldValue {
+                self.setNeedsLayout()
+            }
+        }
+    }
+
+    override init(frame: CGRect) {
+        super.init(frame: frame)
+
+        self.scrollView.alwaysBounceVertical = false
+        self.scrollView.showsHorizontalScrollIndicator = false
+        self.scrollView.showsVerticalScrollIndicator = false
+        self.scrollView.contentInsetAdjustmentBehavior = .never
+        self.addSubview(self.scrollView)
+
+        self.iconBadgeView.layer.cornerRadius = 28.0
+        self.iconBadgeView.clipsToBounds = true
+        self.scrollView.addSubview(self.iconBadgeView)
+
+        let symbolConfig = UIImage.SymbolConfiguration(pointSize: 22.0, weight: .semibold)
+        self.iconImageView.image = UIImage(systemName: "exclamationmark.triangle.fill", withConfiguration: symbolConfig)
+        self.iconImageView.contentMode = .center
+        self.iconBadgeView.addSubview(self.iconImageView)
+
+        self.titleLabel.text = "页面加载失败"
+        self.titleLabel.font = UIFont.systemFont(ofSize: 18.0, weight: .semibold)
+        self.titleLabel.textAlignment = .center
+        self.titleLabel.numberOfLines = 1
+        self.scrollView.addSubview(self.titleLabel)
+
+        self.messageLabel.font = UIFont.systemFont(ofSize: 14.0, weight: .regular)
+        self.messageLabel.textAlignment = .center
+        self.messageLabel.numberOfLines = 0
+        self.scrollView.addSubview(self.messageLabel)
+
+        self.hostLabel.font = UIFont.systemFont(ofSize: 12.0, weight: .regular)
+        self.hostLabel.textAlignment = .center
+        self.hostLabel.numberOfLines = 1
+        self.hostLabel.lineBreakMode = .byTruncatingMiddle
+        self.scrollView.addSubview(self.hostLabel)
+
+        self.reloadButton.setTitle("重新加载", for: .normal)
+        self.reloadButton.titleLabel?.font = UIFont.systemFont(ofSize: 15.0, weight: .semibold)
+        self.reloadButton.layer.cornerRadius = 12.0
+        self.reloadButton.clipsToBounds = true
+        self.reloadButton.addTarget(self, action: #selector(self.reloadPressed), for: .touchUpInside)
+        self.scrollView.addSubview(self.reloadButton)
+
+        self.openInSafariButton.setTitle("在 Safari 中打开", for: .normal)
+        self.openInSafariButton.titleLabel?.font = UIFont.systemFont(ofSize: 15.0, weight: .medium)
+        self.openInSafariButton.layer.cornerRadius = 12.0
+        self.openInSafariButton.clipsToBounds = true
+        self.openInSafariButton.addTarget(self, action: #selector(self.openInSafariPressed), for: .touchUpInside)
+        self.scrollView.addSubview(self.openInSafariButton)
+    }
+
+    required init?(coder: NSCoder) {
+        fatalError("init(coder:) has not been implemented")
+    }
+
+    @objc private func reloadPressed() {
+        self.onReload?()
+    }
+
+    @objc private func openInSafariPressed() {
+        self.onOpenInSafari?()
+    }
+
+    func update(theme: PresentationTheme, message: String, host: String?, canOpenInSafari: Bool) {
+        self.messageLabel.text = message
+        let trimmedHost = host?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        self.hostLabel.text = trimmedHost
+        self.hostLabel.isHidden = trimmedHost.isEmpty
+        self.openInSafariButton.isHidden = !canOpenInSafari
+        self.updateTheme(theme)
+        self.setNeedsLayout()
+    }
+
+    func updateTheme(_ theme: PresentationTheme) {
+        if theme.list.plainBackgroundColor.rgb == 0x000000 {
+            self.backgroundColor = theme.list.itemBlocksBackgroundColor
+        } else {
+            self.backgroundColor = theme.list.plainBackgroundColor
+        }
+        let accentColor = theme.list.itemAccentColor
+        self.iconBadgeView.backgroundColor = accentColor.withAlphaComponent(theme.overallDarkAppearance ? 0.18 : 0.12)
+        self.iconImageView.tintColor = accentColor
+        self.titleLabel.textColor = theme.list.itemPrimaryTextColor
+        self.messageLabel.textColor = theme.list.itemSecondaryTextColor
+        self.hostLabel.textColor = theme.list.itemSecondaryTextColor.withAlphaComponent(0.75)
+
+        self.reloadButton.backgroundColor = theme.list.itemCheckColors.fillColor
+        self.reloadButton.setTitleColor(theme.list.itemCheckColors.foregroundColor, for: .normal)
+
+        self.openInSafariButton.backgroundColor = accentColor.withAlphaComponent(theme.overallDarkAppearance ? 0.18 : 0.10)
+        self.openInSafariButton.setTitleColor(accentColor, for: .normal)
+    }
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
+
+        let bounds = self.bounds
+        guard bounds.width > 1.0 && bounds.height > 1.0 else {
+            return
+        }
+        self.scrollView.frame = bounds
+
+        let horizontalPadding: CGFloat = 28.0
+        let contentWidth = min(320.0, max(160.0, bounds.width - horizontalPadding * 2.0))
+        let badgeSize: CGFloat = 56.0
+        let titleSize = self.titleLabel.sizeThatFits(CGSize(width: contentWidth, height: .greatestFiniteMagnitude))
+        let messageSize = self.messageLabel.sizeThatFits(CGSize(width: contentWidth, height: .greatestFiniteMagnitude))
+        let hostHeight: CGFloat = self.hostLabel.isHidden ? 0.0 : ceil(self.hostLabel.sizeThatFits(CGSize(width: contentWidth, height: .greatestFiniteMagnitude)).height)
+        let buttonHeight: CGFloat = 44.0
+
+        var totalHeight: CGFloat = badgeSize + 16.0 + ceil(titleSize.height) + 8.0 + ceil(messageSize.height)
+        if !self.hostLabel.isHidden {
+            totalHeight += 6.0 + hostHeight
+        }
+        totalHeight += 24.0 + buttonHeight
+        if !self.openInSafariButton.isHidden {
+            totalHeight += 12.0 + buttonHeight
+        }
+
+        let minTop = self.topContentInset + 24.0
+        let centeredTop = floor((bounds.height - totalHeight) / 2.0) - 8.0
+        var y = max(minTop, centeredTop)
+
+        let badgeOriginX = floor((bounds.width - badgeSize) / 2.0)
+        self.iconBadgeView.frame = CGRect(x: badgeOriginX, y: y, width: badgeSize, height: badgeSize)
+        self.iconImageView.frame = self.iconBadgeView.bounds
+        y += badgeSize + 16.0
+
+        let contentOriginX = floor((bounds.width - contentWidth) / 2.0)
+        let titleHeight = ceil(titleSize.height)
+        self.titleLabel.frame = CGRect(x: contentOriginX, y: y, width: contentWidth, height: titleHeight)
+        y += titleHeight + 8.0
+
+        let messageHeight = ceil(messageSize.height)
+        self.messageLabel.frame = CGRect(x: contentOriginX, y: y, width: contentWidth, height: messageHeight)
+        y += messageHeight
+
+        if !self.hostLabel.isHidden {
+            y += 6.0
+            self.hostLabel.frame = CGRect(x: contentOriginX, y: y, width: contentWidth, height: hostHeight)
+            y += hostHeight
+        }
+
+        y += 24.0
+        self.reloadButton.frame = CGRect(x: contentOriginX, y: y, width: contentWidth, height: buttonHeight)
+        y += buttonHeight
+
+        if !self.openInSafariButton.isHidden {
+            y += 12.0
+            self.openInSafariButton.frame = CGRect(x: contentOriginX, y: y, width: contentWidth, height: buttonHeight)
+            y += buttonHeight
+        }
+
+        let requiredHeight = y + 24.0
+        self.scrollView.contentSize = CGSize(width: bounds.width, height: max(bounds.height, requiredHeight))
+        self.scrollView.isScrollEnabled = requiredHeight > bounds.height
+    }
 }
 
 private struct WebAppConfiguration {

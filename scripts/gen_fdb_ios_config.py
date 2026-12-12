@@ -17,8 +17,8 @@ import sys
 DEFAULT_HOST = "127.0.0.1"
 DEFAULT_PORT = "18802"
 DEFAULT_BASE_URL = "http://127.0.0.1:18801"
-DEFAULT_APP_VERSION = "4.0.6"
-DEFAULT_VERSION_CODE = "4000006"
+DEFAULT_APP_VERSION = "4.0.7"
+DEFAULT_VERSION_CODE = "4000007"
 # Safe RFC-example-style placeholder PKCS#1 RSA-2048 key (never used in production;
 # CI overwrites via FDB_RSA_PUBKEY_PEM secret).
 DEFAULT_RSA_PEM = (
@@ -82,8 +82,8 @@ def load_versions_json_app_version(repo_root: str) -> str:
 
 def main() -> int:
     parser = argparse.ArgumentParser(description="Generate FaDianBao iOS build configuration")
-    parser.add_argument("--version", default="", help="Override app version (e.g. 4.0.6)")
-    parser.add_argument("--version-code", default="", help="Override numeric version code (e.g. 4000006)")
+    parser.add_argument("--version", default="", help="Override app version (e.g. 4.0.7)")
+    parser.add_argument("--version-code", default="", help="Override numeric version code (e.g. 4000007)")
     args = parser.parse_args()
 
     repo_root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
