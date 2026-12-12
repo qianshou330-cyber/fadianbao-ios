@@ -1754,11 +1754,21 @@ public struct FdbAuthSentCode: Equatable {
     public let phone: String
     public let phoneCodeHash: String
     public let timeout: Int32
+    public let isAppCode: Bool
+    public let canFallbackToSms: Bool
 
-    public init(phone: String, phoneCodeHash: String, timeout: Int32) {
+    public init(
+        phone: String,
+        phoneCodeHash: String,
+        timeout: Int32,
+        isAppCode: Bool = false,
+        canFallbackToSms: Bool = false
+    ) {
         self.phone = phone
         self.phoneCodeHash = phoneCodeHash
         self.timeout = timeout
+        self.isAppCode = isAppCode
+        self.canFallbackToSms = canFallbackToSms
     }
 }
 
@@ -1830,6 +1840,8 @@ private func mapFdbAuthRpcError(_ error: MTRpcError, context: FdbAuthErrorContex
         return .message("邀请码无效或已失效")
     } else if desc == "SMS_DISABLED" {
         return .message("管理员暂未开启短信验证，请使用账号密码登录")
+    } else if desc == "SEND_CODE_UNAVAILABLE" {
+        return .message("暂不支持切换短信接收验证码，请稍后重试")
     } else if desc == "SMS_SEND_FAILED" {
         return .message("短信发送失败，请稍后重试")
     } else if desc == "SIGNUP_DISABLED" {
@@ -1920,6 +1932,42 @@ private func completeFdbAuthorization(
     }
 }
 
+private func parseFdbAuthSentCode(_ sentCode: Api.auth.SentCode, normalizedPhone: String) -> FdbAuthSentCode {
+    switch sentCode {
+    case let .sentCode(sentCodeData):
+        let codeTimeout = sentCodeData.timeout ?? 60
+        let effectiveTimeout = codeTimeout > 0 ? codeTimeout : 60
+        let hash = sentCodeData.phoneCodeHash.isEmpty ? "fdb-sms-auth:\(normalizedPhone)" : sentCodeData.phoneCodeHash
+        let isAppCode: Bool
+        if case .sentCodeTypeApp = sentCodeData.type {
+            isAppCode = true
+        } else {
+            isAppCode = false
+        }
+        let canFallbackToSms: Bool
+        if let nextType = sentCodeData.nextType, case .codeTypeSms = nextType {
+            canFallbackToSms = true
+        } else {
+            canFallbackToSms = false
+        }
+        return FdbAuthSentCode(
+            phone: normalizedPhone,
+            phoneCodeHash: hash,
+            timeout: effectiveTimeout,
+            isAppCode: isAppCode,
+            canFallbackToSms: canFallbackToSms
+        )
+    case .sentCodeSuccess, .sentCodePaymentRequired:
+        return FdbAuthSentCode(
+            phone: normalizedPhone,
+            phoneCodeHash: "fdb-sms-auth:\(normalizedPhone)",
+            timeout: 60,
+            isAppCode: false,
+            canFallbackToSms: false
+        )
+    }
+}
+
 public func fdbSendAuthSmsCode(
     account: UnauthorizedAccount,
     phone: String,
@@ -1941,15 +1989,34 @@ public func fdbSendAuthSmsCode(
         return mapFdbAuthRpcError(error, context: .sendSmsCode)
     }
     |> map { sentCode -> FdbAuthSentCode in
-        switch sentCode {
-        case let .sentCode(sentCodeData):
-            let codeTimeout = sentCodeData.timeout ?? 60
-            let effectiveTimeout = codeTimeout > 0 ? codeTimeout : 60
-            let hash = sentCodeData.phoneCodeHash.isEmpty ? "fdb-sms-auth:\(normalizedPhone)" : sentCodeData.phoneCodeHash
-            return FdbAuthSentCode(phone: normalizedPhone, phoneCodeHash: hash, timeout: effectiveTimeout)
-        case .sentCodeSuccess, .sentCodePaymentRequired:
-            return FdbAuthSentCode(phone: normalizedPhone, phoneCodeHash: "fdb-sms-auth:\(normalizedPhone)", timeout: 60)
-        }
+        return parseFdbAuthSentCode(sentCode, normalizedPhone: normalizedPhone)
+    })
+    |> timeout(15.0, queue: Queue.mainQueue(), alternate: .fail(.message("连接服务器超时，请检查网络后重试")))
+}
+
+public func fdbResendAuthCode(
+    account: UnauthorizedAccount,
+    phone: String,
+    phoneCodeHash: String
+) -> Signal<FdbAuthSentCode, FdbAuthError> {
+    let normalizedPhone = normalizeFdbPhone(phone)
+    guard isValidChinaMobile(normalizedPhone) else {
+        return .fail(.message("请输入 11 位中国大陆手机号"))
+    }
+    let trimmedHash = phoneCodeHash.trimmingCharacters(in: .whitespacesAndNewlines)
+    let effectiveHash = trimmedHash.isEmpty ? "fdb-sms-auth:\(normalizedPhone)" : trimmedHash
+    let resendCode = Api.functions.auth.resendCode(
+        flags: 0,
+        phoneNumber: normalizedPhone,
+        phoneCodeHash: effectiveHash,
+        reason: nil
+    )
+    return (account.network.request(resendCode, automaticFloodWait: false)
+    |> mapError { error -> FdbAuthError in
+        return mapFdbAuthRpcError(error, context: .sendSmsCode)
+    }
+    |> map { sentCode -> FdbAuthSentCode in
+        return parseFdbAuthSentCode(sentCode, normalizedPhone: normalizedPhone)
     })
     |> timeout(15.0, queue: Queue.mainQueue(), alternate: .fail(.message("连接服务器超时，请检查网络后重试")))
 }

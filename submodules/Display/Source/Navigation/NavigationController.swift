@@ -578,9 +578,11 @@ open class NavigationController: UINavigationController, ContainableController, 
         if let minimizedContainer = self.minimizedContainer {
             if (layout.inputHeight ?? 0.0).isZero {
                 let minimizedContainerHeight = minimizedContainer.collapsedHeight(layout: layout)
-                updatedSize.height -= minimizedContainerHeight
-                updatedIntrinsicInsets.bottom = 0.0
-                updatedAdditionalInsets.bottom += minimizedContainerHeight
+                if minimizedContainerHeight > 0.0 {
+                    updatedSize.height -= minimizedContainerHeight
+                    updatedIntrinsicInsets.bottom = 0.0
+                    updatedAdditionalInsets.bottom += minimizedContainerHeight
+                }
             }
         }
         overlayContainerLayout = overlayContainerLayout.withUpdatedAdditionalInsets(updatedAdditionalInsets)

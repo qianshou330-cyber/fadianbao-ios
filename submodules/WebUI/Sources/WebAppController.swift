@@ -98,7 +98,7 @@ public struct WebAppParameters {
         keepAliveSignal: Signal<Never, KeepWebViewError>?,
         forceHasSettings: Bool,
         fullSize: Bool,
-        isFullscreen: Bool = false,
+        isFullscreen: Bool = true,
         sameOrigin: Bool = false,
         appSettings: BotAppSettings? = nil,
         isOnramp: Bool = false
@@ -640,6 +640,9 @@ public final class WebAppController: ViewController, AttachmentContainable {
                         if let parsedUrl = URL(string: result.url) {
                             strongSelf.queryId = result.queryId
                             strongSelf.controller?.sameOrigin = result.flags.contains(.sameOrigin)
+                            if result.flags.contains(.fullScreen), strongSelf.controller?.isFullscreen != true {
+                                strongSelf.setIsFullscreen(true)
+                            }
                             strongSelf.load(url: parsedUrl)
                         }
                     })
@@ -654,13 +657,16 @@ public final class WebAppController: ViewController, AttachmentContainable {
                                 controller.dismiss()
                                 return
                             }
-                            let _ = (self.context.engine.messages.requestAppWebView(peerId: peer.id, appReference: .id(id: botApp.id, accessHash: botApp.accessHash), payload: appStart.payload, themeParams: generateWebAppThemeParams(self.presentationData.theme), compact: appStart.mode == .compact, fullscreen: appStart.mode == .fullscreen, allowWrite: true)
+                            let _ = (self.context.engine.messages.requestAppWebView(peerId: peer.id, appReference: .id(id: botApp.id, accessHash: botApp.accessHash), payload: appStart.payload, themeParams: generateWebAppThemeParams(self.presentationData.theme), compact: appStart.mode == .compact, fullscreen: appStart.mode != .compact, allowWrite: true)
                             |> deliverOnMainQueue).startStandalone(next: { [weak self] result in
                                 guard let self, let parsedUrl = URL(string: result.url) else {
                                     return
                                 }
                                 self.controller?.titleView?.title = WebAppTitle(title: botApp.title, counter: self.presentationData.strings.WebApp_Miniapp, isVerified: controller.botVerified, verificationIconFileId: self.botVerificationIconFileId)
                                 self.controller?.sameOrigin = result.flags.contains(.sameOrigin)
+                                if result.flags.contains(.fullScreen), self.controller?.isFullscreen != true {
+                                    self.setIsFullscreen(true)
+                                }
                                 self.load(url: parsedUrl)
                             })
                         })
@@ -672,6 +678,9 @@ public final class WebAppController: ViewController, AttachmentContainable {
                             }
                             strongSelf.queryId = result.queryId
                             strongSelf.controller?.sameOrigin = result.flags.contains(.sameOrigin)
+                            if result.flags.contains(.fullScreen), strongSelf.controller?.isFullscreen != true {
+                                strongSelf.setIsFullscreen(true)
+                            }
                             strongSelf.load(url: parsedUrl)
                                                         
                             if let keepAliveSignal = result.keepAliveSignal {
@@ -1217,6 +1226,12 @@ public final class WebAppController: ViewController, AttachmentContainable {
                                     return
                                 }
                                 self.controller?.morePressed(view: node.view, gesture: gesture)
+                            },
+                            closePressed: { [weak self] in
+                                guard let self else {
+                                    return
+                                }
+                                self.controller?.closePressed()
                             }
                         )
                     ),
@@ -4438,6 +4453,12 @@ public final class WebAppController: ViewController, AttachmentContainable {
             self.requestDismiss {
                 self.dismiss()
             }
+        }
+    }
+
+    @objc fileprivate func closePressed() {
+        self.requestDismiss { [weak self] in
+            self?.dismiss()
         }
     }
     

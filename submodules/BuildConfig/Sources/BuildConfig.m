@@ -2,6 +2,7 @@
 
 #include <errno.h>
 #include <fcntl.h>
+#include <stdlib.h>
 #include <sys/file.h>
 #include <unistd.h>
 
@@ -398,12 +399,60 @@ API_AVAILABLE(ios(10))
         }
     }
     
-    NSData *currentData = [NSData dataWithContentsOfFile:filePath];
+    NSFileManager *fileManager = [NSFileManager defaultManager];
+    if (lockFd >= 0) {
+        [fileManager setAttributes:@{NSFileProtectionKey: NSFileProtectionCompleteUntilFirstUserAuthentication} ofItemAtPath:lockPath error:nil];
+    }
+    
+    BOOL fileExists = [fileManager fileExistsAtPath:filePath];
+    NSError *readError = nil;
+    NSData *currentData = nil;
+    if (fileExists) {
+        currentData = [NSData dataWithContentsOfFile:filePath options:0 error:&readError];
+        if (currentData == nil) {
+            // Retry briefly in case iOS is completing first-unlock or another process is finishing an atomic swap.
+            for (int retry = 0; retry < 10 && currentData == nil; retry++) {
+                usleep(50 * 1000);
+                readError = nil;
+                currentData = [NSData dataWithContentsOfFile:filePath options:0 error:&readError];
+            }
+        }
+        if (currentData == nil || readError != nil) {
+            NSLog(@"deviceSpecificEncryptionParameters: existing .tempkey at %@ could not be read (error=%@); refusing to overwrite key", filePath, readError);
+            if (lockFd >= 0) {
+                if (locked) {
+                    flock(lockFd, LOCK_UN);
+                }
+                close(lockFd);
+            }
+            abort();
+        }
+    }
+    
     NSData *resultData = nil;
     if (currentData != nil && currentData.length == 32 + 16) {
         resultData = currentData;
+        NSDictionary<NSFileAttributeKey, id> *attributes = [fileManager attributesOfItemAtPath:filePath error:nil];
+        NSString *currentProtection = attributes[NSFileProtectionKey];
+        if (![currentProtection isEqualToString:NSFileProtectionCompleteUntilFirstUserAuthentication] &&
+            ![currentProtection isEqualToString:NSFileProtectionNone]) {
+            NSError *protectionError = nil;
+            if (![fileManager setAttributes:@{NSFileProtectionKey: NSFileProtectionCompleteUntilFirstUserAuthentication} ofItemAtPath:filePath error:&protectionError]) {
+                NSLog(@"deviceSpecificEncryptionParameters: failed to migrate .tempkey file protection (error=%@)", protectionError);
+            }
+        }
     }
     if (resultData == nil) {
+        if (fileExists && currentData != nil && currentData.length != 32 && currentData.length != 0) {
+            NSLog(@"deviceSpecificEncryptionParameters: existing .tempkey at %@ has unexpected length %lu; refusing to overwrite key", filePath, (unsigned long)currentData.length);
+            if (lockFd >= 0) {
+                if (locked) {
+                    flock(lockFd, LOCK_UN);
+                }
+                close(lockFd);
+            }
+            abort();
+        }
         NSMutableData *randomData = [[NSMutableData alloc] initWithLength:32 + 16];
         if (SecRandomCopyBytes(kSecRandomDefault, randomData.length, randomData.mutableBytes) != errSecSuccess) {
             // This buffer becomes the database key and is persisted; it must never
@@ -415,9 +464,12 @@ API_AVAILABLE(ios(10))
             [currentData getBytes:randomData.mutableBytes length:32];
         }
         resultData = randomData;
-        // Atomic: a reader that does not take the lock (older builds) must never see a
-        // torn write, which is indistinguishable from "no key yet".
-        [resultData writeToFile:filePath atomically:true];
+        // Atomic + CompleteUntilFirstUserAuthentication: prevents torn reads and guarantees
+        // background/PushKit wakes after device reboot never lose access to .tempkey.
+        NSError *writeError = nil;
+        if (![resultData writeToFile:filePath options:(NSDataWritingAtomic | NSDataWritingFileProtectionCompleteUntilFirstUserAuthentication) error:&writeError]) {
+            NSLog(@"deviceSpecificEncryptionParameters: failed to write .tempkey (error=%@)", writeError);
+        }
     }
     
     if (lockFd >= 0) {

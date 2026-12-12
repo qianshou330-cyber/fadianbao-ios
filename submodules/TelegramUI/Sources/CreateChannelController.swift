@@ -234,7 +234,7 @@ private enum CreateChannelEntry: ItemListNodeEntry {
                         textColor = .constructive
                     case .purchaseAvailable:
                         textColor = .generic
-                    case .invalid, .taken:
+                    case .invalid, .taken, .locked:
                         textColor = .destructive
                     }
                 case .checking:
@@ -321,7 +321,7 @@ private func CreateChannelEntries(presentationData: PresentationData, state: Cre
                     switch availability {
                     case .available:
                         statusText = presentationData.strings.Username_UsernameIsAvailable(currentUsername).string
-                    case .invalid:
+                    case .invalid, .locked:
                         statusText = presentationData.strings.Username_InvalidCharacters
                     case .taken:
                         statusText = presentationData.strings.Username_InvalidTaken

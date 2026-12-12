@@ -642,29 +642,33 @@ func initializedNetwork(accountId: AccountRecordId, arguments: NetworkInitializa
             let _ = (cloudDataContext, phoneNumber)
             let fdbHost = FdbServerConfig.host
             let fdbPort = UInt16(clamping: FdbServerConfig.port)
-            let seedAddressList: [Int: [String]] = [
-                1: [fdbHost],
-                2: [fdbHost],
-                3: [fdbHost],
-                4: [fdbHost],
-                5: [fdbHost]
-            ]
-            
-            for (id, ips) in seedAddressList {
-                if let addressSet = MTDatacenterAddressSet(addressList: ips.map {
-                    MTDatacenterAddress(ip: $0, port: fdbPort, preferForMedia: false, restrictToTcp: false, cdn: false, preferForProxy: false, secret: nil)
-                }) {
+            var initialAddressSets: [Int: MTDatacenterAddressSet] = [:]
+            for id in 1 ... 5 {
+                let endpoints = FdbRouteFailoverManager.shared.resolvedEndpoints(
+                    forDatacenterId: id,
+                    fallbackHost: fdbHost,
+                    fallbackPort: fdbPort
+                )
+                let addresses = endpoints.map { endpoint in
+                    MTDatacenterAddress(
+                        ip: endpoint.host,
+                        port: endpoint.port,
+                        preferForMedia: endpoint.preferForMedia,
+                        restrictToTcp: endpoint.restrictToTcp,
+                        cdn: endpoint.cdn,
+                        preferForProxy: false,
+                        secret: nil
+                    )
+                }
+                if let addressSet = MTDatacenterAddressSet(addressList: addresses) {
+                    initialAddressSets[id] = addressSet
                     context.setSeedAddressSetForDatacenterWithId(id, seedAddressSet: addressSet)
                 }
             }
             
             context.keychain = keychain
-            for (id, ips) in seedAddressList {
-                if let addressSet = MTDatacenterAddressSet(addressList: ips.map {
-                    MTDatacenterAddress(ip: $0, port: fdbPort, preferForMedia: false, restrictToTcp: false, cdn: false, preferForProxy: false, secret: nil)
-                }) {
-                    context.updateAddressSetForDatacenter(withId: id, addressSet: addressSet, forceUpdateSchemes: true)
-                }
+            for (id, addressSet) in initialAddressSets {
+                context.updateAddressSetForDatacenter(withId: id, addressSet: addressSet, forceUpdateSchemes: true)
             }
             
             if !supplementary {
@@ -967,6 +971,11 @@ public final class Network: NSObject {
     
     private let appDataDisposable: Disposable
     private var fdbServerObserver: NSObjectProtocol?
+    private var fdbRouteFailoverObserver: NSObjectProtocol?
+    private let routeFailoverStatusDisposable = MetaDisposable()
+    private var routeFailoverStallTimer: SwiftSignalKit.Timer?
+    private var isKeepingConnection: Bool = false
+    private var lastAppliedFailoverRevision: Int64 = FdbRouteFailoverManager.shared.activeManifest?.revision ?? 0
     
     private var _multiplexedRequestManager: MultiplexedRequestManager?
     var multiplexedRequestManager: MultiplexedRequestManager {
@@ -1184,6 +1193,7 @@ public final class Network: NSObject {
         |> distinctUntilChanged |> deliverOn(queue)
         self.shouldKeepConnectionDisposable.set(shouldKeepConnectionSignal.start(next: { [weak self] value in
             if let strongSelf = self {
+                strongSelf.isKeepingConnection = value
                 strongSelf.livenessMonitor?.setResumed(value)
                 if value {
                     Logger.shared.log("Network", "Resume network connection")
@@ -1230,6 +1240,7 @@ public final class Network: NSObject {
             strongSelf.queue.async {
                 let newHost = FdbServerConfig.host
                 let newPort = UInt16(clamping: FdbServerConfig.port)
+                strongSelf.lastAppliedFailoverRevision = 0
                 strongSelf.dropConnectionStatus()
                 strongSelf.context.performBatchUpdates {
                     for id in 1 ... 5 {
@@ -1250,6 +1261,119 @@ public final class Network: NSObject {
                 strongSelf.mainSession.setPaused(true)
                 strongSelf.mainSession.setPaused(false)
             }
+        }
+
+        if !isAppExtension {
+            self.fdbRouteFailoverObserver = NotificationCenter.default.addObserver(
+                forName: FdbRouteFailoverManager.didUpdateRoutesNotification,
+                object: nil,
+                queue: nil
+            ) { [weak self] _ in
+                guard let strongSelf = self else {
+                    return
+                }
+                strongSelf.queue.async {
+                    strongSelf.applyFailoverRoutesPreservingAuthKeys(manifest: FdbRouteFailoverManager.shared.activeManifest)
+                }
+            }
+
+            let stallSignal = combineLatest(
+                self.shouldKeepConnection.get() |> distinctUntilChanged,
+                self._connectionStatus.get() |> distinctUntilChanged
+            )
+            |> deliverOn(queue)
+            self.routeFailoverStatusDisposable.set(stallSignal.start(next: { [weak self] keepConnection, status in
+                guard let strongSelf = self else {
+                    return
+                }
+                let isStalled: Bool
+                switch status {
+                case .connecting, .waitingForNetwork:
+                    isStalled = keepConnection
+                case .updating, .online:
+                    isStalled = false
+                }
+                if isStalled {
+                    strongSelf.startRouteFailoverStallTimerIfNeeded()
+                } else {
+                    strongSelf.stopRouteFailoverStallTimer()
+                }
+            }))
+        }
+    }
+
+    private func startRouteFailoverStallTimerIfNeeded() {
+        guard self.routeFailoverStallTimer == nil else {
+            return
+        }
+        let timer = SwiftSignalKit.Timer(timeout: 8.0, repeat: true, completion: { [weak self] in
+            self?.triggerRouteFailoverDiscovery()
+        }, queue: self.queue)
+        self.routeFailoverStallTimer = timer
+        timer.start()
+    }
+
+    private func stopRouteFailoverStallTimer() {
+        self.routeFailoverStallTimer?.invalidate()
+        self.routeFailoverStallTimer = nil
+    }
+
+    private func triggerRouteFailoverDiscovery() {
+        guard self.isKeepingConnection else {
+            return
+        }
+        FdbRouteFailoverManager.shared.discoverRoutes(force: false) { [weak self] manifest in
+            guard let strongSelf = self, let manifest else {
+                return
+            }
+            strongSelf.queue.async {
+                strongSelf.applyFailoverRoutesPreservingAuthKeys(manifest: manifest)
+            }
+        }
+    }
+
+    private func applyFailoverRoutesPreservingAuthKeys(manifest: FdbVerifiedRouteManifest?) {
+        guard !FdbServerConfig.hasExplicitOverride, let manifest else {
+            return
+        }
+        guard manifest.revision > self.lastAppliedFailoverRevision || self.lastAppliedFailoverRevision == 0 else {
+            return
+        }
+        self.lastAppliedFailoverRevision = manifest.revision
+
+        let fdbHost = FdbServerConfig.host
+        let fdbPort = UInt16(clamping: FdbServerConfig.port)
+        Logger.shared.log("Network", "Applying verified failover route manifest revision=\(manifest.revision) endpoints=\(manifest.endpoints.count) without clearing auth keys")
+
+        self.context.performBatchUpdates {
+            for id in 1 ... 5 {
+                let endpoints = FdbRouteFailoverManager.shared.resolvedEndpoints(
+                    forDatacenterId: id,
+                    fallbackHost: fdbHost,
+                    fallbackPort: fdbPort
+                )
+                let addresses = endpoints.map { endpoint in
+                    MTDatacenterAddress(
+                        ip: endpoint.host,
+                        port: endpoint.port,
+                        preferForMedia: endpoint.preferForMedia,
+                        restrictToTcp: endpoint.restrictToTcp,
+                        cdn: endpoint.cdn,
+                        preferForProxy: false,
+                        secret: nil
+                    )
+                }
+                if let addressSet = MTDatacenterAddressSet(addressList: addresses) {
+                    self.context.setSeedAddressSetForDatacenterWithId(id, seedAddressSet: addressSet)
+                    self.context.updateAddressSetForDatacenter(withId: id, addressSet: addressSet, forceUpdateSchemes: true)
+                }
+            }
+            self.context.invalidateTransportSchemesForKnownDatacenterIds()
+        }
+
+        if self.isKeepingConnection {
+            self.mainSession.setPaused(true)
+            self.mainSession.setPaused(false)
         }
     }
 
@@ -1294,6 +1418,11 @@ public final class Network: NSObject {
         if let observer = self.fdbServerObserver {
             NotificationCenter.default.removeObserver(observer)
         }
+        if let observer = self.fdbRouteFailoverObserver {
+            NotificationCenter.default.removeObserver(observer)
+        }
+        self.routeFailoverStallTimer?.invalidate()
+        self.routeFailoverStatusDisposable.dispose()
         self.livenessMonitor?.stop()
         self.accountRecordRemovalDisposable.dispose()
         self.shouldKeepConnectionDisposable.dispose()

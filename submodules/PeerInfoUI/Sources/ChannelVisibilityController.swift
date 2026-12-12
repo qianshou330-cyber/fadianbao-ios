@@ -687,7 +687,7 @@ private enum ChannelVisibilityEntry: ItemListNodeEntry {
                     switch availability {
                     case .available:
                         textColor = .constructive
-                    case .invalid:
+                    case .invalid, .locked:
                         textColor = .destructive
                     case .taken:
                         textColor = .destructive
@@ -1079,7 +1079,7 @@ private func channelVisibilityControllerEntries(presentationData: PresentationDa
                                 switch availability {
                                     case .available:
                                         text = presentationData.strings.Channel_Username_UsernameIsAvailable(currentUsername).string
-                                    case .invalid:
+                                    case .invalid, .locked:
                                         text = presentationData.strings.Channel_Username_InvalidCharacters
                                     case .taken:
                                         text = presentationData.strings.Channel_Username_InvalidTaken
@@ -1289,7 +1289,7 @@ private func channelVisibilityControllerEntries(presentationData: PresentationDa
                                     switch availability {
                                     case .available:
                                         text = presentationData.strings.Channel_Username_UsernameIsAvailable(currentUsername).string
-                                    case .invalid:
+                                    case .invalid, .locked:
                                         text = presentationData.strings.Channel_Username_InvalidCharacters
                                     case .taken:
                                         text = presentationData.strings.Channel_Username_InvalidTaken

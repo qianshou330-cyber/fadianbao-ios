@@ -216,7 +216,7 @@ private enum UsernameSetupEntry: ItemListNodeEntry {
                         textColor = .constructive
                     case .purchaseAvailable:
                         textColor = .generic
-                    case .invalid, .taken:
+                    case .invalid, .taken, .locked:
                         textColor = .destructive
                     }
                 case .checking:
@@ -334,6 +334,8 @@ private func usernameSetupControllerEntries(presentationData: PresentationData, 
                             statusText = presentationData.strings.Username_InvalidValue
                         case .taken:
                             statusText = presentationData.strings.Username_InvalidTaken
+                        case .locked:
+                            statusText = fdbUsernameLockedText
                         case .purchaseAvailable:
                             var markdownString = presentationData.strings.Username_UsernamePurchaseAvailable
                             let entities = generateTextEntities(markdownString, enabledTypes: [.mention])
@@ -560,6 +562,14 @@ public func usernameSetupController(context: AccountContext, mode: UsernameSetup
             let latest = FdbFeatureFlags.shared.snapshot(for: context.account.id)
             usernameLockedPromise.set(latest.usernameLocked)
         }
+    }
+    if mode == .account {
+        actionsDisposable.add((context.engine.accountData.refreshedAppConfiguration()
+        |> deliverOnMainQueue).start(next: { appConfig in
+            FdbFeatureFlags.shared.apply(appConfiguration: appConfig, accountId: context.account.id)
+            let latest = FdbFeatureFlags.shared.snapshot(for: context.account.id)
+            usernameLockedPromise.set(latest.usernameLocked)
+        }))
     }
         
     let peerSignal = context.engine.data.subscribe(TelegramEngine.EngineData.Item.Peer.Peer(id: peerId))

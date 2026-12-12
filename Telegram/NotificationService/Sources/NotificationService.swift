@@ -511,6 +511,7 @@ private struct NotificationContent: CustomStringConvertible {
     var userInfo: [AnyHashable: Any] = [:]
     var attachments: [UNNotificationAttachment] = []
     var silent = false
+    var isTimeSensitive = false
     /// The account this notification was delivered to, set only while more than one is signed
     /// in (see `notificationRecipientAccountName`).
     var recipientAccountName: String?
@@ -681,7 +682,11 @@ private struct NotificationContent: CustomStringConvertible {
             content.threadIdentifier = threadId
         }
         if let sound = self.sound {
-            content.sound = UNNotificationSound(named: UNNotificationSoundName(rawValue: sound))
+            if sound == "default" {
+                content.sound = .default
+            } else {
+                content.sound = UNNotificationSound(named: UNNotificationSoundName(rawValue: sound))
+            }
         }
         if let badge = self.badge {
             content.badge = badge as NSNumber
@@ -696,6 +701,9 @@ private struct NotificationContent: CustomStringConvertible {
             if !self.attachments.isEmpty {
                 content.attachments = self.attachments
             }
+        }
+        if #available(iOS 15.0, *), self.isTimeSensitive {
+            content.interruptionLevel = .timeSensitive
         }
 
         if #available(iOS 15.0, *) {
@@ -1405,19 +1413,35 @@ private final class NotificationServiceHandler {
                     }
 
                     if let action = action {
+                        let isCallKitRegionAllowed: Bool
+                        if #available(iOS 16.0, *) {
+                            isCallKitRegionAllowed = Locale.current.region?.identifier.lowercased() != "cn"
+                        } else {
+                            isCallKitRegionAllowed = Locale.current.regionCode?.lowercased() != "cn"
+                        }
+                        let apsSound = (payloadJson["aps"] as? [String: Any])?["sound"] as? String
+                        let callAlertSound: String
+                        if let apsSound, !apsSound.isEmpty {
+                            callAlertSound = apsSound
+                        } else {
+                            callAlertSound = "0.m4a"
+                        }
+
                         switch action {
                         case let .call(callData):
                             if let stateManager = strongSelf.stateManager {
-                                let content = NotificationContent(isLockedMessage: nil)
-                                updateCurrentContent(content)
+                                let shouldReportVoipPush: Bool
+                                if #available(iOS 14.5, *), isCallKitRegionAllowed, voiceCallSettings.enableSystemIntegration {
+                                    shouldReportVoipPush = true
+                                    let content = NotificationContent(isLockedMessage: nil)
+                                    updateCurrentContent(content)
+                                } else {
+                                    shouldReportVoipPush = false
+                                }
                                 
-                                let _ = (stateManager.postbox.transaction { transaction -> String? in
-                                    if let peer = transaction.getPeer(callData.fromId) as? TelegramUser {
-                                        return peer.phone
-                                    } else {
-                                        return nil
-                                    }
-                                }).start(next: { phoneNumber in
+                                let _ = (stateManager.postbox.transaction { transaction -> TelegramUser? in
+                                    return transaction.getPeer(callData.fromId) as? TelegramUser
+                                }).start(next: { fromUser in
                                     var voipPayload: [AnyHashable: Any] = [
                                         "call_id": "\(callData.id)",
                                         "call_ah": "\(callData.accessHash)",
@@ -1425,11 +1449,11 @@ private final class NotificationServiceHandler {
                                         "updates": callData.updates,
                                         "accountId": "\(callData.accountId)"
                                     ]
-                                    if let phoneNumber = phoneNumber {
+                                    if let phoneNumber = fromUser?.phone {
                                         voipPayload["phoneNumber"] = phoneNumber
                                     }
 
-                                    if #available(iOS 14.5, *), voiceCallSettings.enableSystemIntegration {
+                                    if #available(iOS 14.5, *), shouldReportVoipPush {
                                         Logger.shared.log("NotificationService \(episode)", "Will report voip notification")
                                         let content = NotificationContent(isLockedMessage: nil)
                                         updateCurrentContent(content)
@@ -1442,11 +1466,20 @@ private final class NotificationServiceHandler {
                                     } else {
                                         var content = NotificationContent(isLockedMessage: nil)
                                         content.recipientAccountName = recipientAccountName
+                                        content.isTimeSensitive = true
+                                        content.sound = callAlertSound
+                                        content.userInfo["call_id"] = "\(callData.id)"
+                                        content.userInfo["call_ah"] = "\(callData.accessHash)"
+                                        content.userInfo["from_id"] = "\(callData.fromId.id._internalGetInt64Value())"
+                                        content.userInfo["accountId"] = "\(callData.accountId)"
                                         if let peer = callData.peer {
                                             content.title = peer.debugDisplayTitle
                                             content.body = incomingCallMessage
+                                        } else if let fromUser {
+                                            content.title = fromUser.debugDisplayTitle
+                                            content.body = incomingCallMessage
                                         } else {
-                                            content.body = "Incoming Call"
+                                            content.body = incomingCallMessage
                                         }
                                         
                                         updateCurrentContent(content)
@@ -1456,8 +1489,14 @@ private final class NotificationServiceHandler {
                             }
                         case let .groupCall(groupCallData):
                             if let stateManager = strongSelf.stateManager {
-                                let content = NotificationContent(isLockedMessage: nil)
-                                updateCurrentContent(content)
+                                let shouldReportVoipPush: Bool
+                                if #available(iOS 14.5, *), isCallKitRegionAllowed, voiceCallSettings.enableSystemIntegration {
+                                    shouldReportVoipPush = true
+                                    let content = NotificationContent(isLockedMessage: nil)
+                                    updateCurrentContent(content)
+                                } else {
+                                    shouldReportVoipPush = false
+                                }
                                 
                                 let _ = (stateManager.postbox.transaction { transaction -> TelegramUser? in
                                     return transaction.getPeer(groupCallData.fromId) as? TelegramUser
@@ -1475,7 +1514,7 @@ private final class NotificationServiceHandler {
                                         voipPayload["phoneNumber"] = phoneNumber
                                     }
 
-                                    if #available(iOS 14.5, *), voiceCallSettings.enableSystemIntegration {
+                                    if #available(iOS 14.5, *), shouldReportVoipPush {
                                         Logger.shared.log("NotificationService \(episode)", "Will report voip notification")
                                         let content = NotificationContent(isLockedMessage: nil)
                                         updateCurrentContent(content)
@@ -1488,11 +1527,17 @@ private final class NotificationServiceHandler {
                                     } else {
                                         var content = NotificationContent(isLockedMessage: nil)
                                         content.recipientAccountName = recipientAccountName
+                                        content.isTimeSensitive = true
+                                        content.sound = callAlertSound
+                                        content.userInfo["group_call_id"] = "\(groupCallData.id)"
+                                        content.userInfo["from_id"] = "\(groupCallData.fromId.id._internalGetInt64Value())"
+                                        content.userInfo["accountId"] = "\(groupCallData.accountId)"
                                         if let peer = fromPeer {
                                             content.title = peer.debugDisplayTitle
                                             content.body = incomingCallMessage
                                         } else {
-                                            content.body = "Incoming Call"
+                                            content.title = groupCallData.fromTitle.isEmpty ? nil : groupCallData.fromTitle
+                                            content.body = incomingCallMessage
                                         }
                                         
                                         updateCurrentContent(content)

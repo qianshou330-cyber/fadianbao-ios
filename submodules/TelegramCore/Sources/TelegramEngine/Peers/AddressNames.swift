@@ -18,6 +18,8 @@ public enum AddressNameAvailability: Equatable {
     case invalid
     case taken
     case purchaseAvailable
+    /// FDB Round 9: server refused with `USERNAME_CHANGE_LOCKED` (kept distinct from `.invalid`).
+    case locked
 }
 
 public enum AddressNameDomain {
@@ -59,6 +61,7 @@ func _internal_addressNameAvailability(account: Account, domain: AddressNameDoma
         case .account:
             return account.network.request(Api.functions.account.checkUsername(username: name))
             |> map { result -> AddressNameAvailability in
+                FdbFeatureFlags.shared.setUsernameLocked(false, for: account.id)
                 switch result {
                     case .boolTrue:
                         return .available
@@ -69,10 +72,12 @@ func _internal_addressNameAvailability(account: Account, domain: AddressNameDoma
             |> `catch` { error -> Signal<AddressNameAvailability, NoError> in
                 if error.errorDescription == "USERNAME_CHANGE_LOCKED" {
                     FdbFeatureFlags.shared.setUsernameLocked(true, for: account.id)
-                    return .single(.invalid)
+                    return .single(.locked)
                 } else if error.errorDescription == "USERNAME_PURCHASE_AVAILABLE" {
+                    FdbFeatureFlags.shared.setUsernameLocked(false, for: account.id)
                     return .single(.purchaseAvailable)
                 } else if error.errorDescription == "USERNAME_OCCUPIED" {
+                    FdbFeatureFlags.shared.setUsernameLocked(false, for: account.id)
                     return .single(.taken)
                 } else {
                     return .single(.invalid)
@@ -170,9 +175,6 @@ public enum UpdateAddressNameError {
 func _internal_updateAddressName(account: Account, domain: AddressNameDomain, name: String?) -> Signal<Void, UpdateAddressNameError> {
     if case .account = domain {
         let fdbFlags = FdbFeatureFlags.shared.snapshot(for: account.id)
-        if fdbFlags.usernameLocked {
-            return .fail(.locked)
-        }
         if !fdbFlags.allowChangeUsername {
             return .fail(.generic)
         }
@@ -197,9 +199,8 @@ func _internal_updateAddressName(account: Account, domain: AddressNameDomain, na
                 }
                 |> mapToSignal { result -> Signal<Void, UpdateAddressNameError> in
                     let fdbFlags = FdbFeatureFlags.shared.snapshot(for: account.id)
-                    if fdbFlags.usernameOneTimeOnly, let nonEmptyName = name, !nonEmptyName.isEmpty {
-                        FdbFeatureFlags.shared.setUsernameLocked(true, for: account.id)
-                    }
+                    let shouldLockAfterChange = fdbFlags.usernameOneTimeOnly && !(name ?? "").isEmpty
+                    FdbFeatureFlags.shared.setUsernameLocked(shouldLockAfterChange, for: account.id)
                     return account.postbox.transaction { transaction -> Void in
                         updatePeers(transaction: transaction, accountPeerId: accountPeerId, peers: AccumulatedPeers(users: [result]))
                     } |> mapError { _ -> UpdateAddressNameError in }

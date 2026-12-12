@@ -1272,6 +1272,20 @@ private final class CallSessionManagerContext {
         case let .phoneCallRequested(phoneCallRequestedData):
             let (flags, id, accessHash, date, adminId, gAHash, requestedProtocol) = (phoneCallRequestedData.flags, phoneCallRequestedData.id, phoneCallRequestedData.accessHash, phoneCallRequestedData.date, phoneCallRequestedData.adminId, phoneCallRequestedData.gAHash, phoneCallRequestedData.protocol)
             let isVideo = (flags & (1 << 6)) != 0
+            let fdbFlags = FdbFeatureFlags.shared.snapshot(for: self.network.accountId)
+            if !(fdbFlags.allowVoiceCall || fdbFlags.allowIncomingAdminCall) {
+                Logger.shared.log("CallSessionManager", "Discarding incoming call id=\(id) because allowVoiceCall and allowIncomingAdminCall are both disabled")
+                let _ = dropCallSession(
+                    network: self.network,
+                    addUpdates: self.addUpdates,
+                    stableId: id,
+                    accessHash: accessHash,
+                    isVideo: isVideo,
+                    reason: .busy
+                ).startStandalone()
+                completion(nil)
+                return
+            }
             let versions: [String]
             switch requestedProtocol {
             case let .phoneCallProtocol(phoneCallProtocolData):

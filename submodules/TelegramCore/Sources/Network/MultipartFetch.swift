@@ -551,6 +551,9 @@ private final class MultipartFetchManager {
     private var speedTimer: SwiftSignalKit.Timer?
     private var fetchSpeedRecords: [FetchSpeedRecord] = []
     private var totalFetchedByteCount: Int = 0
+    private var genericErrorRetryCount: Int = 0
+    private var genericRetryTimer: SwiftSignalKit.Timer?
+    private static let maxGenericErrorRetries: Int = 3
     
     init(resource: TelegramMediaResource, parameters: MediaResourceFetchParameters?, size: Int64?, intervals: Signal<[(Range<Int64>, MediaBoxFetchPriority)], NoError>, encryptionKey: SecretFileEncryptionKey?, decryptedSize: Int64?, location: MultipartFetchMasterLocation, accountPeerId: PeerId, postbox: Postbox, network: Network, networkStatsContext: NetworkStatsContext?, revalidationContext: MediaReferenceRevalidationContext?, partReady: @escaping (Int64, Data) -> Void, reportCompleteSize: @escaping (Int64) -> Void, finishWithError: @escaping (MediaResourceDataFetchError) -> Void, useMainConnection: Bool) {
         self.resource = resource
@@ -702,6 +705,7 @@ private final class MultipartFetchManager {
             rangesDisposable?.dispose()
         }
         self.speedTimer?.invalidate()
+        self.genericRetryTimer?.invalidate()
     }
     
     func start() {
@@ -713,6 +717,8 @@ private final class MultipartFetchManager {
     func cancel() {
         self.queue.async {
             self.source = .none
+            self.genericRetryTimer?.invalidate()
+            self.genericRetryTimer = nil
             for (_, fetchingPart) in self.fetchingParts {
                 fetchingPart.disposable.dispose()
             }
@@ -761,6 +767,41 @@ private final class MultipartFetchManager {
         }
     }
     
+    private func handleGenericPartError(offset: Int64) {
+        if case .none = self.source {
+            return
+        }
+        self.genericErrorRetryCount += 1
+        if self.genericErrorRetryCount <= MultipartFetchManager.maxGenericErrorRetries {
+            let attempt = self.genericErrorRetryCount
+            let backoffDelay = Double(attempt) * 0.5
+            Logger.shared.log("MultipartFetch", "generic error for \(self.resource.id.stringRepresentation) offset=\(offset), retrying \(attempt)/\(MultipartFetchManager.maxGenericErrorRetries) in \(backoffDelay)s")
+            if self.genericRetryTimer == nil {
+                let retryTimer = SwiftSignalKit.Timer(timeout: backoffDelay, repeat: false, completion: { [weak self] in
+                    guard let strongSelf = self else {
+                        return
+                    }
+                    strongSelf.genericRetryTimer = nil
+                    if case .none = strongSelf.source {
+                        return
+                    }
+                    strongSelf.checkState()
+                }, queue: self.queue)
+                self.genericRetryTimer = retryTimer
+                retryTimer.start()
+            }
+        } else {
+            Logger.shared.log("MultipartFetch", "generic error for \(self.resource.id.stringRepresentation) exceeded max retries (\(MultipartFetchManager.maxGenericErrorRetries)), failing fetch")
+            self.genericRetryTimer?.invalidate()
+            self.genericRetryTimer = nil
+            for (_, part) in self.fetchingParts {
+                part.disposable.dispose()
+            }
+            self.fetchingParts.removeAll()
+            self.finishWithError(.generic)
+        }
+    }
+
     func checkState() {
         guard let currentIntervals = self.currentIntervals else {
             return
@@ -906,6 +947,9 @@ private final class MultipartFetchManager {
                     strongSelf.completeSize = downloadRange.lowerBound + Int64(data.count)
                 }
                 let _ = strongSelf.fetchingParts.removeValue(forKey: downloadRange.lowerBound)
+                strongSelf.genericErrorRetryCount = 0
+                strongSelf.genericRetryTimer?.invalidate()
+                strongSelf.genericRetryTimer = nil
                 strongSelf.fetchedParts[downloadRange.lowerBound] = (rawRange.lowerBound, data)
                 strongSelf.checkState()
             }, error: { [weak self] error in
@@ -915,7 +959,7 @@ private final class MultipartFetchManager {
                 let _ = strongSelf.fetchingParts.removeValue(forKey: downloadRange.lowerBound)
                 switch error {
                     case .generic:
-                        break
+                        strongSelf.handleGenericPartError(offset: downloadRange.lowerBound)
                     case .fatal:
                         strongSelf.finishWithError(.generic)
                     case .revalidateMediaReference:

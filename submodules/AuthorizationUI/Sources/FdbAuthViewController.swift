@@ -50,6 +50,9 @@ public final class FdbAuthViewController: ViewController, UITextFieldDelegate {
     private var currentStep: AuthStep = .phoneStep1
     private var currentPhone: String = ""
     private var currentPhoneCodeHash: String = ""
+    private var currentIsAppCode: Bool = false
+    private var currentCanFallbackToSms: Bool = false
+    private var isRequestingSmsFallback: Bool = false
     private var lastAutoSubmittedOtp: String = ""
     private var isOtpErrorHighlighted = false
 
@@ -97,6 +100,7 @@ public final class FdbAuthViewController: ViewController, UITextFieldDelegate {
     private let otpHiddenField = UITextField()
     private let otpStatusLabel = UILabel()
     private let otpSpinner = UIActivityIndicatorView(style: .medium)
+    private let smsFallbackButton = UIButton(type: .system)
     private let resendOtpButton = UIButton(type: .system)
     private let otpAutoRegisterHintLabel = UILabel()
 
@@ -669,6 +673,18 @@ public final class FdbAuthViewController: ViewController, UITextFieldDelegate {
         self.otpSpinner.color = self.primaryTextColor
         self.otpStepStack.addArrangedSubview(self.otpSpinner)
 
+        self.smsFallbackButton.setTitle("未收到？改用手机短信接收验证码", for: .normal)
+        self.smsFallbackButton.titleLabel?.font = UIFont.systemFont(ofSize: 15.0, weight: .medium)
+        self.smsFallbackButton.titleLabel?.numberOfLines = 0
+        self.smsFallbackButton.titleLabel?.textAlignment = .center
+        self.smsFallbackButton.setTitleColor(UIColor.systemBlue, for: .normal)
+        self.smsFallbackButton.setTitleColor(self.secondaryTextColor, for: .disabled)
+        self.smsFallbackButton.heightAnchor.constraint(greaterThanOrEqualToConstant: 40.0).isActive = true
+        self.smsFallbackButton.addTarget(self, action: #selector(self.smsFallbackPressed), for: .touchUpInside)
+        self.smsFallbackButton.isHidden = true
+        self.otpStepStack.addArrangedSubview(self.smsFallbackButton)
+        self.otpStepStack.setCustomSpacing(4.0, after: self.smsFallbackButton)
+
         self.resendOtpButton.setTitle("重新获取验证码", for: .normal)
         self.resendOtpButton.titleLabel?.font = UIFont.systemFont(ofSize: 15.0, weight: .medium)
         self.resendOtpButton.setTitleColor(self.primaryTextColor, for: .normal)
@@ -1056,6 +1072,15 @@ public final class FdbAuthViewController: ViewController, UITextFieldDelegate {
             self.resendOtpButton.layoutIfNeeded()
         }
         self.resendOtpButton.isEnabled = enabled
+
+        let showSmsFallback = self.currentIsAppCode && self.currentCanFallbackToSms
+        self.smsFallbackButton.isHidden = !showSmsFallback
+        let fallbackTitle = self.isRequestingSmsFallback ? "正在切换手机短信发送..." : "未收到？改用手机短信接收验证码"
+        UIView.performWithoutAnimation {
+            self.smsFallbackButton.setTitle(fallbackTitle, for: .normal)
+            self.smsFallbackButton.layoutIfNeeded()
+        }
+        self.smsFallbackButton.isEnabled = showSmsFallback && !self.isLoading && !self.isSendingSms
     }
 
     private func startSmsCountdown(seconds: Int) {
@@ -1086,6 +1111,7 @@ public final class FdbAuthViewController: ViewController, UITextFieldDelegate {
         self.smsCountdownTimer = nil
         self.smsCountdownRemaining = 0
         self.isSendingSms = false
+        self.isRequestingSmsFallback = false
         self.smsDisposable.set(nil)
     }
 
@@ -1141,6 +1167,23 @@ public final class FdbAuthViewController: ViewController, UITextFieldDelegate {
         }
     }
 
+    private func applyOtpSentCode(_ sentCode: FdbAuthSentCode) {
+        self.currentPhone = sentCode.phone
+        self.currentPhoneCodeHash = sentCode.phoneCodeHash
+        self.currentIsAppCode = sentCode.isAppCode
+        self.currentCanFallbackToSms = sentCode.canFallbackToSms
+        self.lastAutoSubmittedOtp = ""
+        self.isOtpErrorHighlighted = false
+        self.otpHiddenField.text = ""
+        if sentCode.isAppCode {
+            self.otpSubtitleLabel.text = "验证码已发送至您已登录设备的「发电报」服务通知，请打开原设备查看"
+        } else {
+            self.otpSubtitleLabel.text = "验证码已发送至 \(self.formattedMaskedChinaPhone(sentCode.phone))"
+        }
+        self.updateOtpBoxAppearance(focused: true)
+        self.startSmsCountdown(seconds: Int(sentCode.timeout))
+    }
+
     @objc private func nextStepPressed() {
         guard !self.isSendingSms, !self.isLoading else {
             return
@@ -1166,15 +1209,8 @@ public final class FdbAuthViewController: ViewController, UITextFieldDelegate {
                         return
                     }
                     self.setPhoneLoading(false)
-                    self.currentPhone = sentCode.phone
-                    self.currentPhoneCodeHash = sentCode.phoneCodeHash
-                    self.lastAutoSubmittedOtp = ""
-                    self.isOtpErrorHighlighted = false
-                    self.otpHiddenField.text = ""
                     self.otpStatusLabel.isHidden = true
-                    self.otpSubtitleLabel.text = "验证码已发送至 \(self.formattedMaskedChinaPhone(sentCode.phone))"
-                    self.updateOtpBoxAppearance(focused: true)
-                    self.startSmsCountdown(seconds: Int(sentCode.timeout))
+                    self.applyOtpSentCode(sentCode)
                     self.transition(to: .otpStep2, forward: true, animated: true, focusAfter: true)
                 },
                 error: { [weak self] error in
@@ -1201,12 +1237,61 @@ public final class FdbAuthViewController: ViewController, UITextFieldDelegate {
         )
     }
 
+    @objc private func smsFallbackPressed() {
+        guard !self.isLoading, !self.isSendingSms, self.currentIsAppCode else {
+            return
+        }
+        self.isSendingSms = true
+        self.isRequestingSmsFallback = true
+        self.otpStatusLabel.isHidden = true
+        self.updateResendButtonState()
+
+        self.smsDisposable.set(
+            (fdbResendAuthCode(account: self.account, phone: self.currentPhone, phoneCodeHash: self.currentPhoneCodeHash)
+             |> deliverOnMainQueue).startStrict(
+                next: { [weak self] sentCode in
+                    guard let self else {
+                        return
+                    }
+                    self.isSendingSms = false
+                    self.isRequestingSmsFallback = false
+                    self.applyOtpSentCode(sentCode)
+                    let statusText = sentCode.isAppCode
+                        ? "验证码已重新发送至已登录设备的「发电报」服务通知"
+                        : "已改用手机短信发送验证码，请注意查收"
+                    self.showOtpStatus(statusText, isError: false)
+                    self.otpHiddenField.becomeFirstResponder()
+                },
+                error: { [weak self] error in
+                    guard let self else {
+                        return
+                    }
+                    self.isSendingSms = false
+                    self.isRequestingSmsFallback = false
+                    self.updateResendButtonState()
+                    switch error {
+                    case let .message(msg):
+                        self.showOtpStatus(msg, isError: true)
+                    }
+                },
+                completed: { [weak self] in
+                    if let self, self.isSendingSms {
+                        self.isSendingSms = false
+                        self.isRequestingSmsFallback = false
+                        self.updateResendButtonState()
+                    }
+                }
+            )
+        )
+    }
+
     @objc private func resendOtpPressed() {
         guard !self.isLoading, !self.isSendingSms, self.smsCountdownRemaining == 0 else {
             return
         }
         let inviteCode = (self.inviteCodeField.text ?? "").components(separatedBy: .whitespacesAndNewlines).joined()
         self.isSendingSms = true
+        self.isRequestingSmsFallback = false
         self.otpStatusLabel.isHidden = true
         self.updateResendButtonState()
 
@@ -1218,13 +1303,7 @@ public final class FdbAuthViewController: ViewController, UITextFieldDelegate {
                         return
                     }
                     self.isSendingSms = false
-                    self.currentPhone = sentCode.phone
-                    self.currentPhoneCodeHash = sentCode.phoneCodeHash
-                    self.lastAutoSubmittedOtp = ""
-                    self.isOtpErrorHighlighted = false
-                    self.otpHiddenField.text = ""
-                    self.updateOtpBoxAppearance(focused: true)
-                    self.startSmsCountdown(seconds: Int(sentCode.timeout))
+                    self.applyOtpSentCode(sentCode)
                     self.showOtpStatus("验证码已重新发送，请注意查收", isError: false)
                     self.otpHiddenField.becomeFirstResponder()
                 },
@@ -1316,9 +1395,13 @@ public final class FdbAuthViewController: ViewController, UITextFieldDelegate {
             return
         }
         self.actionDisposable.set(nil)
+        self.stopSmsCountdown()
+        self.currentIsAppCode = false
+        self.currentCanFallbackToSms = false
         self.otpStatusLabel.isHidden = true
         self.passwordErrorLabel.isHidden = true
         self.isOtpErrorHighlighted = false
+        self.updateResendButtonState()
         self.transition(to: .phoneStep1, forward: false, animated: true, focusAfter: false)
     }
 

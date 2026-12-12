@@ -708,10 +708,7 @@ final class ChatListV2PageInteractionHost {
             } else {
                 self.push?(NewSessionInfoScreen(context: self.context, newSessionReview: newSessionReview))
                 
-                #if DEBUG
-                #else
                 let _ = self.context.engine.privacy.terminateAnotherSession(id: newSessionReview.id).startStandalone()
-                #endif
             }
         }, performBotConnectionReviewAction: { [weak self] newBotConnectionReview, isPositive in
             guard let self else {

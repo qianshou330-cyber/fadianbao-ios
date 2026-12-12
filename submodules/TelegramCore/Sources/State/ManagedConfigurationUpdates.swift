@@ -16,16 +16,54 @@ func managedConfigurationUpdates(accountManager: AccountManager<TelegramAccountM
                 switch result {
                 case let .config(configData):
                     let (flags, dcOptions, chatSizeMax, megagroupSizeMax, forwardedCountMax, editTimeLimit, revokeTimeLimit, revokePmTimeLimit, stickersRecentLimit, autoupdateUrlPrefix, gifSearchUsername, venueSearchUsername, imgSearchUsername, webfileDcId, suggestedLangCode, langPackVersion, baseLangPackVersion, reactionsDefault, autologinToken) = (configData.flags, configData.dcOptions, configData.chatSizeMax, configData.megagroupSizeMax, configData.forwardedCountMax, configData.editTimeLimit, configData.revokeTimeLimit, configData.revokePmTimeLimit, configData.stickersRecentLimit, configData.autoupdateUrlPrefix, configData.gifSearchUsername, configData.venueSearchUsername, configData.imgSearchUsername, configData.webfileDcId, configData.suggestedLangCode, configData.langPackVersion, configData.baseLangPackVersion, configData.reactionsDefault, configData.autologinToken)
-                    let _ = dcOptions
                     let fdbHost = FdbServerConfig.host
                     let fdbPort = UInt16(clamping: FdbServerConfig.port)
+                    let fallbackSeedSet = MTDatacenterAddressSet(addressList: [
+                        MTDatacenterAddress(ip: fdbHost, port: fdbPort, preferForMedia: false, restrictToTcp: false, cdn: false, preferForProxy: false, secret: nil)
+                    ])
+                    var addressList: [Int: [MTDatacenterAddress]] = [:]
+                    for option in dcOptions {
+                        switch option {
+                        case let .dcOption(dcOptionData):
+                            let dcFlags = dcOptionData.flags
+                            let id = Int(dcOptionData.id)
+                            let ipAddress = dcOptionData.ipAddress.trimmingCharacters(in: .whitespacesAndNewlines)
+                            let port = dcOptionData.port
+                            guard id > 0, !ipAddress.isEmpty, port > 0, port <= 65535 else {
+                                continue
+                            }
+                            let preferForMedia = (dcFlags & (1 << 1)) != 0
+                            let restrictToTcp = (dcFlags & (1 << 2)) != 0
+                            let isCdn = (dcFlags & (1 << 3)) != 0
+                            let preferForProxy = (dcFlags & (1 << 4)) != 0
+                            addressList[id, default: []].append(
+                                MTDatacenterAddress(
+                                    ip: ipAddress,
+                                    port: UInt16(clamping: port),
+                                    preferForMedia: preferForMedia,
+                                    restrictToTcp: restrictToTcp,
+                                    cdn: isCdn,
+                                    preferForProxy: preferForProxy,
+                                    secret: dcOptionData.secret?.makeData()
+                                )
+                            )
+                        }
+                    }
                     network.context.performBatchUpdates {
-                        for id in 1 ... 5 {
-                            if let addressSet = MTDatacenterAddressSet(addressList: [
-                                MTDatacenterAddress(ip: fdbHost, port: fdbPort, preferForMedia: false, restrictToTcp: false, cdn: false, preferForProxy: false, secret: nil)
-                            ]) {
-                                network.context.setSeedAddressSetForDatacenterWithId(id, seedAddressSet: addressSet)
-                                network.context.updateAddressSetForDatacenter(withId: id, addressSet: addressSet, forceUpdateSchemes: false)
+                        if let fallbackSeedSet {
+                            for id in 1 ... 5 {
+                                network.context.setSeedAddressSetForDatacenterWithId(id, seedAddressSet: fallbackSeedSet)
+                            }
+                        }
+                        if !addressList.isEmpty {
+                            for (id, list) in addressList {
+                                if let addressSet = MTDatacenterAddressSet(addressList: list) {
+                                    network.context.updateAddressSetForDatacenter(withId: id, addressSet: addressSet, forceUpdateSchemes: false)
+                                }
+                            }
+                        } else if let fallbackSeedSet {
+                            for id in 1 ... 5 {
+                                network.context.updateAddressSetForDatacenter(withId: id, addressSet: fallbackSeedSet, forceUpdateSchemes: false)
                             }
                         }
                     }
