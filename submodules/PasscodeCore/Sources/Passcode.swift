@@ -124,9 +124,24 @@ final class PasscodeKeychain: PasscodeStorage {
             kSecAttrSynchronizable as String: false
         ]
         #if !os(macOS)
-        query[kSecAttrAccessGroup as String] = try account.hasPrefix("biometric.") ? self.environment.privateAccessGroup() : self.environment.sharedAccessGroup()
+        if account.hasPrefix("biometric.") {
+            if let group = try? self.environment.privateAccessGroup() {
+                query[kSecAttrAccessGroup as String] = group
+            }
+        } else {
+            query[kSecAttrAccessGroup as String] = try self.environment.sharedAccessGroup()
+        }
         #endif
         return query
+    }
+
+    private func queryWithoutAccessGroup(_ query: [String: Any]) -> [String: Any]? {
+        guard query[kSecAttrAccessGroup as String] != nil else {
+            return nil
+        }
+        var fallback = query
+        fallback.removeValue(forKey: kSecAttrAccessGroup as String)
+        return fallback
     }
 
     private func service(_ account: String) throws -> String {
@@ -156,7 +171,11 @@ final class PasscodeKeychain: PasscodeStorage {
         query[kSecMatchLimit as String] = kSecMatchLimitOne
         if let context { query[kSecUseAuthenticationContext as String] = context }
         var result: CFTypeRef?
-        let status = SecItemCopyMatching(query as CFDictionary, &result)
+        var status = SecItemCopyMatching(query as CFDictionary, &result)
+        if status == errSecMissingEntitlement, let fallbackQuery = self.queryWithoutAccessGroup(query) {
+            result = nil
+            status = SecItemCopyMatching(fallbackQuery as CFDictionary, &result)
+        }
         if status == errSecItemNotFound { return nil }
         if status == errSecUserCanceled { throw PasscodeError.cancelled }
         guard status == errSecSuccess, let data = result as? Data else { throw PasscodeError.keychain(status) }
@@ -184,9 +203,13 @@ final class PasscodeKeychain: PasscodeStorage {
     #endif
 
     func write(_ data: Data, account: String, biometric: Bool = false) throws {
-        let query = try self.query(account)
+        var query = try self.query(account)
         if !biometric {
-            let status = SecItemUpdate(query as CFDictionary, [kSecValueData as String: data] as CFDictionary)
+            var status = SecItemUpdate(query as CFDictionary, [kSecValueData as String: data] as CFDictionary)
+            if status == errSecMissingEntitlement, let fallbackQuery = self.queryWithoutAccessGroup(query) {
+                query = fallbackQuery
+                status = SecItemUpdate(query as CFDictionary, [kSecValueData as String: data] as CFDictionary)
+            }
             if status == errSecSuccess { return }
             guard status == errSecItemNotFound else { throw PasscodeError.keychain(status) }
         }
@@ -202,7 +225,10 @@ final class PasscodeKeychain: PasscodeStorage {
         } else {
             insert[kSecAttrAccessible as String] = kSecAttrAccessibleWhenUnlockedThisDeviceOnly
         }
-        let status = SecItemAdd(insert as CFDictionary, nil)
+        var status = SecItemAdd(insert as CFDictionary, nil)
+        if status == errSecMissingEntitlement, let fallbackInsert = self.queryWithoutAccessGroup(insert) {
+            status = SecItemAdd(fallbackInsert as CFDictionary, nil)
+        }
         if biometric, status == errSecMissingEntitlement {
             throw PasscodeError.biometricsUnavailable
         }
@@ -210,7 +236,11 @@ final class PasscodeKeychain: PasscodeStorage {
     }
 
     func remove(_ account: String) throws {
-        let status = SecItemDelete(try self.query(account) as CFDictionary)
+        let query = try self.query(account)
+        var status = SecItemDelete(query as CFDictionary)
+        if status == errSecMissingEntitlement, let fallbackQuery = self.queryWithoutAccessGroup(query) {
+            status = SecItemDelete(fallbackQuery as CFDictionary)
+        }
         guard status == errSecSuccess || status == errSecItemNotFound else { throw PasscodeError.keychain(status) }
     }
 }

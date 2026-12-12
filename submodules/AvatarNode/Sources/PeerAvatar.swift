@@ -49,7 +49,7 @@ public func peerAvatarImageData(postbox: Postbox, peerReference: PeerReference?,
 
                     let resourceDataDisposable = resourceData.start(next: { data in
                         if data.complete {
-                            if let dataValue = try? Data(contentsOf: URL(fileURLWithPath: maybeData.path)) {
+                            if let dataValue = try? Data(contentsOf: URL(fileURLWithPath: data.path)) {
                                 subscriber.putNext((dataValue, .complete))
                             } else {
                                 subscriber.putNext(nil)

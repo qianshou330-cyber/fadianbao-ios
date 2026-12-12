@@ -46,6 +46,7 @@ public final class FdbAuthViewController: ViewController, UITextFieldDelegate {
     #endif
     private var opsTapTimestamps: [CFAbsoluteTime] = []
     private var logoAnimationSlots: [LogoAnimationSlot] = []
+    private var otpAnimationNode: DefaultAnimatedStickerNodeImpl?
 
     private var currentStep: AuthStep = .phoneStep1
     private var currentPhone: String = ""
@@ -144,6 +145,9 @@ public final class FdbAuthViewController: ViewController, UITextFieldDelegate {
             slot.animationNode?.reset()
         }
         self.logoAnimationSlots.removeAll()
+        self.otpAnimationNode?.visibility = false
+        self.otpAnimationNode?.reset()
+        self.otpAnimationNode = nil
         NotificationCenter.default.removeObserver(self)
     }
 
@@ -247,6 +251,7 @@ public final class FdbAuthViewController: ViewController, UITextFieldDelegate {
         for slot in self.logoAnimationSlots {
             slot.animationNode?.visibility = true
         }
+        self.otpAnimationNode?.visibility = (self.currentStep == .otpStep2)
         #if targetEnvironment(simulator)
         self.runSimulatorDemoHookIfNeeded()
         #endif
@@ -257,6 +262,7 @@ public final class FdbAuthViewController: ViewController, UITextFieldDelegate {
         for slot in self.logoAnimationSlots {
             slot.animationNode?.visibility = false
         }
+        self.otpAnimationNode?.visibility = false
     }
 
     // MARK: - View Construction
@@ -584,8 +590,49 @@ public final class FdbAuthViewController: ViewController, UITextFieldDelegate {
         self.phoneStepStack.addArrangedSubview(self.versionFooterLabel)
     }
 
+    private func makeOtpAnimationHeader(size: CGFloat) -> UIView {
+        let wrapper = UIView()
+        wrapper.translatesAutoresizingMaskIntoConstraints = false
+        wrapper.backgroundColor = .clear
+
+        let animNode = DefaultAnimatedStickerNodeImpl()
+        animNode.isUserInteractionEnabled = false
+        animNode.overrideVisibility = true
+        animNode.frame = CGRect(origin: .zero, size: CGSize(width: size, height: size))
+        animNode.updateLayout(size: CGSize(width: size, height: size))
+        animNode.setup(
+            source: AnimatedStickerNodeLocalFileSource(name: "IntroMessage"),
+            width: 256,
+            height: 256,
+            playbackMode: .loop,
+            mode: .direct(cachePathPrefix: nil)
+        )
+        animNode.visibility = false
+        self.otpAnimationNode = animNode
+
+        let animView = animNode.view
+        animView.translatesAutoresizingMaskIntoConstraints = false
+        animView.isUserInteractionEnabled = false
+        animView.backgroundColor = .clear
+        wrapper.addSubview(animView)
+
+        NSLayoutConstraint.activate([
+            wrapper.heightAnchor.constraint(equalToConstant: size + 8.0),
+            animView.centerXAnchor.constraint(equalTo: wrapper.centerXAnchor),
+            animView.centerYAnchor.constraint(equalTo: wrapper.centerYAnchor),
+            animView.widthAnchor.constraint(equalToConstant: size),
+            animView.heightAnchor.constraint(equalToConstant: size),
+        ])
+
+        return wrapper
+    }
+
     private func setupOtpStepView() {
-        self.configureStageScrollView(self.otpStepScrollView, stack: self.otpStepStack, topPadding: 74.0)
+        self.configureStageScrollView(self.otpStepScrollView, stack: self.otpStepStack, topPadding: 44.0)
+
+        let otpAnimationHeader = self.makeOtpAnimationHeader(size: 88.0)
+        self.otpStepStack.addArrangedSubview(otpAnimationHeader)
+        self.otpStepStack.setCustomSpacing(12.0, after: otpAnimationHeader)
 
         self.otpTitleLabel.text = "输入验证码"
         self.otpTitleLabel.font = UIFont.systemFont(ofSize: 27.0, weight: .bold)
@@ -600,7 +647,7 @@ public final class FdbAuthViewController: ViewController, UITextFieldDelegate {
         self.otpSubtitleLabel.textColor = self.secondaryTextColor
         self.otpSubtitleLabel.numberOfLines = 0
         self.otpStepStack.addArrangedSubview(self.otpSubtitleLabel)
-        self.otpStepStack.setCustomSpacing(34.0, after: self.otpSubtitleLabel)
+        self.otpStepStack.setCustomSpacing(28.0, after: self.otpSubtitleLabel)
 
         // 6 individual rounded OTP boxes + hidden 1pt .oneTimeCode UITextField (supports iOS SMS AutoFill)
         self.otpBoxesWrapper.translatesAutoresizingMaskIntoConstraints = false
@@ -841,6 +888,7 @@ public final class FdbAuthViewController: ViewController, UITextFieldDelegate {
     private func transition(to targetStep: AuthStep, forward: Bool, animated: Bool, focusAfter: Bool = true) {
         let fromStep = self.currentStep
         guard fromStep != targetStep else {
+            self.otpAnimationNode?.visibility = (targetStep == .otpStep2)
             self.updateTopNavigationVisibility()
             return
         }
@@ -849,6 +897,10 @@ public final class FdbAuthViewController: ViewController, UITextFieldDelegate {
         let toView = self.stepView(for: targetStep)
         self.currentStep = targetStep
 
+        if targetStep == .otpStep2 {
+            self.otpAnimationNode?.visibility = true
+        }
+
         if !animated {
             fromView.isHidden = true
             fromView.alpha = 1.0
@@ -856,6 +908,7 @@ public final class FdbAuthViewController: ViewController, UITextFieldDelegate {
             toView.isHidden = false
             toView.alpha = 1.0
             toView.transform = .identity
+            self.otpAnimationNode?.visibility = (targetStep == .otpStep2)
             self.updateTopNavigationVisibility()
             return
         }
@@ -908,6 +961,7 @@ public final class FdbAuthViewController: ViewController, UITextFieldDelegate {
                 fromView.isHidden = (self.currentStep != fromStep)
                 fromView.transform = .identity
                 fromView.alpha = 1.0
+                self.otpAnimationNode?.visibility = (self.currentStep == .otpStep2)
                 self.updateTopNavigationVisibility()
                 if focusAfter {
                     switch self.currentStep {

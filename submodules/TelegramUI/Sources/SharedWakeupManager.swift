@@ -551,6 +551,10 @@ public final class SharedWakeupManager {
         
         let baseAppBundleId = Bundle.main.bundleIdentifier!
         let uploadTaskId = "\(baseAppBundleId).upload.message\(self.nextBackgroundProcessingTaskId)"
+        let permittedTaskIds = (Bundle.main.object(forInfoDictionaryKey: "BGTaskSchedulerPermittedIdentifiers") as? [String]) ?? []
+        guard permittedTaskIds.contains(uploadTaskId) || permittedTaskIds.contains("\(baseAppBundleId).upload.*") else {
+            return
+        }
         self.nextBackgroundProcessingTaskId += 1
         self.backgroundProcessingTaskProgressByKey = [:]
         self.backgroundProcessingTaskLaunched = false
@@ -727,6 +731,10 @@ public final class SharedWakeupManager {
         
         let baseAppBundleId = Bundle.main.bundleIdentifier!
         let uploadTaskId = "\(baseAppBundleId).upload.story\(self.nextBackgroundStoryProcessingTaskId)"
+        let permittedTaskIds = (Bundle.main.object(forInfoDictionaryKey: "BGTaskSchedulerPermittedIdentifiers") as? [String]) ?? []
+        guard permittedTaskIds.contains(uploadTaskId) || permittedTaskIds.contains("\(baseAppBundleId).upload.*") else {
+            return
+        }
         self.nextBackgroundStoryProcessingTaskId += 1
         self.backgroundStoryProcessingTaskProgressByKey = [:]
         self.backgroundStoryProcessingTaskLaunched = false

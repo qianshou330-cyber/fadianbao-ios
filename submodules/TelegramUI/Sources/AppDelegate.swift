@@ -298,6 +298,8 @@ private func extractAccountManagerState(records: AccountRecordsView<TelegramAcco
     }
     private let firebaseRequestVerificationSecretStream = Promise<[String: String]>([:])
     
+    private var hasEntitledAppGroup: Bool = true
+    private var pendingStartupAlert: UIAlertController?
     private var urlSessions: [URLSession] = []
     private func urlSession(identifier: String) -> URLSession {
         if let existingSession = self.urlSessions.first(where: { $0.configuration.identifier == identifier }) {
@@ -308,11 +310,27 @@ private func extractAccountManagerState(records: AccountRecordsView<TelegramAcco
         let appGroupName = "group.\(baseAppBundleId)"
 
         let configuration = URLSessionConfiguration.background(withIdentifier: identifier)
-        configuration.sharedContainerIdentifier = appGroupName
+        if self.hasEntitledAppGroup {
+            configuration.sharedContainerIdentifier = appGroupName
+        }
         configuration.isDiscretionary = false
         let session = URLSession(configuration: configuration, delegate: self, delegateQueue: .main)
         self.urlSessions.append(session)
         return session
+    }
+
+    private func presentStartupAlert(_ alertController: UIAlertController) {
+        let usesScenes = Bundle.main.object(forInfoDictionaryKey: "UIApplicationSceneManifest") != nil
+        if !usesScenes {
+            self.window?.frame = UIScreen.main.bounds
+            self.mainWindow?.updateDeviceMetrics()
+            self.window?.makeKeyAndVisible()
+            self.mainWindow?.presentNative(alertController)
+        } else if self.window?.windowScene != nil {
+            self.mainWindow?.presentNative(alertController)
+        } else {
+            self.pendingStartupAlert = alertController
+        }
     }
     
     private var pendingUrlSessionBackgroundEventsCompletion: (() -> Void)?
@@ -564,7 +582,31 @@ private func extractAccountManagerState(records: AccountRecordsView<TelegramAcco
         try! PasscodeEnvironment.shared.configure(PasscodeConfiguration(appGroupIdentifier: appGroupName, processRole: .mainApp, biometricKeychainService: walletBiometricKeychainService), privateAccessGroup: {
             BuildConfig.keychainAccessGroup(baseAppBundleId: baseAppBundleId)
         })
-        let maybeAppGroupUrl = FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: appGroupName)
+        let entitledAppGroupUrl = FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: appGroupName)
+        let hasEntitledAppGroup = entitledAppGroupUrl != nil
+        self.hasEntitledAppGroup = hasEntitledAppGroup
+        let maybeAppGroupUrl: URL?
+        if let entitledAppGroupUrl = entitledAppGroupUrl {
+            maybeAppGroupUrl = entitledAppGroupUrl
+        } else if let appSupportUrl = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first {
+            // Re-signed real-device IPAs (enterprise/super/personal/ESign/Sideloadly/TrollStore) often lack
+            // an exact group.<BundleID> entitlement. Fall back to an isolated sandbox directory under
+            // Application Support so performAppGroupUpgrades never touches NSHomeDirectory() or Documents/.
+            var fallbackGroupUrl = appSupportUrl.appendingPathComponent("fdb-group-container", isDirectory: true)
+            do {
+                try FileManager.default.createDirectory(at: fallbackGroupUrl, withIntermediateDirectories: true, attributes: nil)
+                var resourceValues = URLResourceValues()
+                resourceValues.isExcludedFromBackup = true
+                try? fallbackGroupUrl.setResourceValues(resourceValues)
+                maybeAppGroupUrl = fallbackGroupUrl
+                NSLog("[FdbStartup] App Group %@ unavailable; using isolated fallback container at %@", appGroupName, fallbackGroupUrl.path)
+            } catch {
+                NSLog("[FdbStartup] Failed to create fallback container at %@: %@", fallbackGroupUrl.path, "\(error)")
+                maybeAppGroupUrl = nil
+            }
+        } else {
+            maybeAppGroupUrl = nil
+        }
         
         let buildConfig = BuildConfig(baseAppBundleId: baseAppBundleId)
         self.buildConfig = buildConfig
@@ -688,7 +730,7 @@ private func extractAccountManagerState(records: AccountRecordsView<TelegramAcco
         )
         
         guard let appGroupUrl = maybeAppGroupUrl else {
-            self.mainWindow?.presentNative(UIAlertController(title: nil, message: "Error 2", preferredStyle: .alert))
+            self.presentStartupAlert(UIAlertController(title: nil, message: "Error 2", preferredStyle: .alert))
             return true
         }
         
@@ -717,6 +759,9 @@ private func extractAccountManagerState(records: AccountRecordsView<TelegramAcco
         } else {
             rootPath = rootPathForBasePath(appGroupUrl.path)
         }
+        // Synchronously ensure rootPath exists before .tempkey creation and backup exclusion
+        // so cold-start encryption initialization never races with async performAppGroupUpgrades.
+        let _ = try? FileManager.default.createDirectory(atPath: rootPath, withIntermediateDirectories: true, attributes: nil)
         if !isUITest {
             performAppGroupUpgrades(appGroupPath: appGroupUrl.path, rootPath: rootPath)
         }
@@ -755,7 +800,7 @@ private func extractAccountManagerState(records: AccountRecordsView<TelegramAcco
             alertController.addAction(UIAlertAction(title: "OK", style: .default, handler: { _ in
                 preconditionFailure()
             }))
-            self.mainWindow?.presentNative(alertController)
+            self.presentStartupAlert(alertController)
             
             return true
         }
@@ -1741,37 +1786,41 @@ private func extractAccountManagerState(records: AccountRecordsView<TelegramAcco
         
         if #available(iOS 13.0, *) {
             let cleanupTaskId = "\(baseAppBundleId).cleanup"
-            
-            BGTaskScheduler.shared.register(forTaskWithIdentifier: cleanupTaskId, using: DispatchQueue.main) { task in
-                Logger.shared.log("App \(self.episodeId)", "Executing cleanup task")
-                
-                let disposable = self.runCacheReindexTasks(lowImpact: true, completion: {
-                    Logger.shared.log("App \(self.episodeId)", "Completed cleanup task")
+            let permittedTaskIds = (Bundle.main.object(forInfoDictionaryKey: "BGTaskSchedulerPermittedIdentifiers") as? [String]) ?? []
+            if permittedTaskIds.contains(cleanupTaskId) {
+                BGTaskScheduler.shared.register(forTaskWithIdentifier: cleanupTaskId, using: DispatchQueue.main) { task in
+                    Logger.shared.log("App \(self.episodeId)", "Executing cleanup task")
                     
-                    task.setTaskCompleted(success: true)
+                    let disposable = self.runCacheReindexTasks(lowImpact: true, completion: {
+                        Logger.shared.log("App \(self.episodeId)", "Completed cleanup task")
+                        
+                        task.setTaskCompleted(success: true)
+                    })
+                    
+                    task.expirationHandler = {
+                        disposable.dispose()
+                        task.setTaskCompleted(success: false)
+                    }
+                }
+                
+                BGTaskScheduler.shared.getPendingTaskRequests(completionHandler: { tasks in
+                    if tasks.contains(where: { $0.identifier == cleanupTaskId }) {
+                        Logger.shared.log("App \(self.episodeId)", "Already have a cleanup task pending")
+                        return
+                    }
+                    let request = BGProcessingTaskRequest(identifier: cleanupTaskId)
+                    request.requiresExternalPower = true
+                    request.requiresNetworkConnectivity = false
+                    
+                    do {
+                        try BGTaskScheduler.shared.submit(request)
+                    } catch let e {
+                        Logger.shared.log("App \(self.episodeId)", "Error submitting background task request: \(e)")
+                    }
                 })
-                
-                task.expirationHandler = {
-                    disposable.dispose()
-                    task.setTaskCompleted(success: false)
-                }
+            } else {
+                Logger.shared.log("App \(self.episodeId)", "Skipping BGTaskScheduler registration for \(cleanupTaskId): not in BGTaskSchedulerPermittedIdentifiers")
             }
-            
-            BGTaskScheduler.shared.getPendingTaskRequests(completionHandler: { tasks in
-                if tasks.contains(where: { $0.identifier == cleanupTaskId }) {
-                    Logger.shared.log("App \(self.episodeId)", "Already have a cleanup task pending")
-                    return
-                }
-                let request = BGProcessingTaskRequest(identifier: cleanupTaskId)
-                request.requiresExternalPower = true
-                request.requiresNetworkConnectivity = false
-                
-                do {
-                    try BGTaskScheduler.shared.submit(request)
-                } catch let e {
-                    Logger.shared.log("App \(self.episodeId)", "Error submitting background task request: \(e)")
-                }
-            })
         }
         
         let timestamp = Int(CFAbsoluteTimeGetCurrent())
@@ -1838,6 +1887,12 @@ private func extractAccountManagerState(records: AccountRecordsView<TelegramAcco
         
         //self.addBackgroundDownloadTask()
         // FaDianBao: disabled hardcoded upstream reflector benchmark.
+        
+        if Bundle.main.object(forInfoDictionaryKey: "UIApplicationSceneManifest") == nil {
+            self.window?.frame = UIScreen.main.bounds
+            self.mainWindow?.updateDeviceMetrics()
+            self.window?.makeKeyAndVisible()
+        }
                 
         return true
     }
@@ -1856,6 +1911,12 @@ private func extractAccountManagerState(records: AccountRecordsView<TelegramAcco
     func attach(scene: UIWindowScene, connectionOptions: UIScene.ConnectionOptions) {
         self.statusBarHost?.scene = scene
         self.window?.windowScene = scene
+        if let window = self.window {
+            let sceneBounds = scene.coordinateSpace.bounds
+            if !sceneBounds.isEmpty && window.frame != sceneBounds {
+                window.frame = sceneBounds
+            }
+        }
 
         // UIKit registers a window's root view controller as that window's rotation client inside
         // -[UIWindow setRootViewController:], and only if the window already belongs to a scene. This
@@ -1879,6 +1940,13 @@ private func extractAccountManagerState(records: AccountRecordsView<TelegramAcco
 
         self.mainWindow?.updateDeviceMetrics()
         self.window?.makeKeyAndVisible()
+
+        if let pendingStartupAlert = self.pendingStartupAlert {
+            self.pendingStartupAlert = nil
+            DispatchQueue.main.async { [weak self] in
+                self?.mainWindow?.presentNative(pendingStartupAlert)
+            }
+        }
 
         for context in connectionOptions.urlContexts {
             let url = context.url

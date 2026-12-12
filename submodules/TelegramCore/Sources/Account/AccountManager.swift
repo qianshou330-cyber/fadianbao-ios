@@ -531,6 +531,7 @@ private func cleanupAccount(networkArguments: NetworkInitializationArguments, ac
                 |> `catch` { _ -> Signal<Api.auth.LoggedOut?, NoError> in
                     return .single(nil)
                 }
+                |> timeout(15.0, queue: Queue.concurrentDefaultQueue(), alternate: .single(nil))
                 |> mapToSignal { result -> Signal<Void, NoError> in
                     switch result {
                     case let .loggedOut(loggedOutData):

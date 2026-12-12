@@ -585,17 +585,23 @@ public final class AvatarNode: ASDisplayNode {
         private struct Params: Equatable {
             let peerId: EnginePeer.Id?
             let resourceId: String?
+            let displayLetters: [String]
+            let nameColor: PeerColor?
             let displayDimensions: CGSize
             let clipStyle: AvatarNodeClipStyle
             
             init(
                 peerId: EnginePeer.Id?,
                 resourceId: String?,
+                displayLetters: [String],
+                nameColor: PeerColor?,
                 displayDimensions: CGSize,
                 clipStyle: AvatarNodeClipStyle
             ) {
                 self.peerId = peerId
                 self.resourceId = resourceId
+                self.displayLetters = displayLetters
+                self.nameColor = nameColor
                 self.displayDimensions = displayDimensions
                 self.clipStyle = clipStyle
             }
@@ -880,7 +886,8 @@ public final class AvatarNode: ASDisplayNode {
             }
             
             let updatedState: AvatarNodeState = .peerAvatar(peer?.id ?? EnginePeer.Id(0), peer?.nameColor, peer?.displayLetters ?? [], representation, clipStyle, cutoutRect)
-            if updatedState != self.state || overrideImage != self.overrideImage || theme !== self.theme {
+            if self.params != nil || updatedState != self.state || overrideImage != self.overrideImage || theme !== self.theme {
+                self.resetV2StateIfNeeded()
                 self.state = updatedState
                 self.overrideImage = overrideImage
                 self.theme = theme
@@ -891,9 +898,27 @@ public final class AvatarNode: ASDisplayNode {
                     self.contents = nil
                     self.displaySuspended = true
                     self.imageReady.set(self.imageNode.contentReady)
+                    let expectedState = updatedState
                     self.imageNode.setSignal(signal |> beforeNext { [weak self] next in
                         Queue.mainQueue().async {
-                            self?.unroundedImage = next?.1
+                            guard let self, self.state == expectedState, self.params == nil else {
+                                return
+                            }
+                            self.unroundedImage = next?.1
+                            if next != nil {
+                                if !self.displaySuspended {
+                                    self.contents = nil
+                                    self.displaySuspended = true
+                                }
+                            } else if emptyColor == nil {
+                                if self.isNodeLoaded {
+                                    self.imageNode.contents = nil
+                                }
+                                if self.displaySuspended {
+                                    self.displaySuspended = false
+                                    self.setNeedsDisplay()
+                                }
+                            }
                         }
                     }
                     |> map { next -> UIImage? in
@@ -916,6 +941,7 @@ public final class AvatarNode: ASDisplayNode {
                     
                     parameters = AvatarNodeParameters(theme: theme, accountPeerId: accountPeerId, peerId: peer.id, colors: calculateAvatarColors(context: nil, explicitColorIndex: nil, peerId: peer.id, nameColor: peer.nameColor, icon: icon, theme: theme), letters: peer.displayLetters, font: self.font, icon: icon, explicitColorIndex: nil, hasImage: true, clipStyle: clipStyle, cutoutRect: cutoutRect)
                 } else {
+                    self.imageNode.setSignal(.complete())
                     self.imageReady.set(.single(true))
                     self.displaySuspended = false
                     if self.isNodeLoaded {
@@ -946,6 +972,46 @@ public final class AvatarNode: ASDisplayNode {
             }
         }
         
+        private func resetV2StateIfNeeded() {
+            guard self.params != nil else {
+                return
+            }
+            self.params = nil
+            self.loadDisposable.set(nil)
+            self.imageNode.clipsToBounds = false
+            self.imageNode.cornerRadius = 0.0
+            if self.imageNodeMask != nil {
+                self.imageNodeMask = nil
+                if Thread.isMainThread {
+                    if self.imageNode.isNodeLoaded {
+                        self.imageNode.view.mask = nil
+                    }
+                } else {
+                    Queue.mainQueue().async { [weak self] in
+                        if let self, self.imageNodeMask == nil, self.imageNode.isNodeLoaded {
+                            self.imageNode.view.mask = nil
+                        }
+                    }
+                }
+            }
+            if self.isNodeLoaded {
+                self.imageNode.contents = nil
+            }
+        }
+        
+        private func applyV2FallbackMonogram(_ fallbackParameters: AvatarNodeParameters) {
+            self.imageNode.contents = nil
+            self.currentImage = nil
+            self.displaySuspended = false
+            self.parameters = fallbackParameters
+            self.setNeedsDisplay()
+            self.imageReady.set(.single(true))
+            if let badgeView = self.badgeView {
+                let badgeColor: UIColor = fallbackParameters.colors.last ?? .white
+                badgeView.update(content: .color(badgeColor))
+            }
+        }
+        
         func setPeerV2(
             context genericContext: AccountContext,
             account: Account? = nil,
@@ -959,18 +1025,27 @@ public final class AvatarNode: ASDisplayNode {
             displayDimensions: CGSize = CGSize(width: 60.0, height: 60.0),
             storeUnrounded: Bool = false
         ) {
-            let smallProfileImage = peer?.smallProfileImage
+            let resolved = avatarNodeResolvedImage(context: genericContext, peer: peer, overrideImage: overrideImage, synchronousLoad: synchronousLoad)
+            let smallProfileImage = resolved.representation
             let params = Params(
                 peerId: peer?.id,
                 resourceId: smallProfileImage?.resource.id.stringRepresentation,
+                displayLetters: peer?.displayLetters ?? [],
+                nameColor: peer?.nameColor,
                 displayDimensions: displayDimensions,
                 clipStyle: clipStyle
             )
-            if self.params == params {
+            if self.params == params && self.state == .empty && self.overrideImage == overrideImage && self.theme === theme {
                 return
             }
             let previousSize = self.params?.displayDimensions
             self.params = params
+            self.state = .empty
+            self.overrideImage = overrideImage
+            self.theme = theme
+            self.loadDisposable.set(nil)
+            self.imageNode.setSignal(.complete())
+            self.editOverlayNode?.isHidden = true
             
             switch clipStyle {
             case .none:
@@ -983,7 +1058,8 @@ public final class AvatarNode: ASDisplayNode {
                 self.imageNode.clipsToBounds = true
                 self.imageNode.cornerRadius = displayDimensions.height * 0.25
             case .bubble:
-                break
+                self.imageNode.clipsToBounds = false
+                self.imageNode.cornerRadius = 0.0
             }
             
             if case .bubble = clipStyle {
@@ -1007,20 +1083,56 @@ public final class AvatarNode: ASDisplayNode {
                 self.imageNode.view.mask = nil
             }
             
-            if let imageCache = genericContext.imageCache as? DirectMediaImageCache, let peer, let smallProfileImage = peer.smallProfileImage, let peerReference = PeerReference(peer) {
-                if let result = imageCache.getAvatarImage(peer: peerReference, resource: MediaResourceReference.avatar(peer: peerReference, resource: smallProfileImage.resource), immediateThumbnail: peer.profileImageRepresentations.first?.immediateThumbnailData, size: Int(displayDimensions.width * UIScreenScale), synchronous: synchronousLoad) {
+            let accountPeerId = (account ?? genericContext.account).peerId
+            let fallbackParameters = avatarNodePeerParameters(
+                context: genericContext,
+                accountPeerId: accountPeerId,
+                theme: theme,
+                peer: peer,
+                icon: resolved.icon,
+                font: self.font,
+                hasImage: false,
+                clipStyle: clipStyle,
+                cutoutRect: nil
+            )
+            
+            if let imageCache = genericContext.imageCache as? DirectMediaImageCache, let peer, let smallProfileImage, let peerReference = PeerReference(peer) {
+                if let result = imageCache.getAvatarImage(peer: peerReference, resource: MediaResourceReference.avatar(peer: peerReference, resource: smallProfileImage.resource), immediateThumbnail: peer.profileImageRepresentations.first?.immediateThumbnailData, size: Int(displayDimensions.width * UIScreenScale), synchronous: resolved.synchronousLoad) {
                     if let image = result.image {
                         self.imageNode.contents = image.cgImage
+                        self.currentImage = image
+                        self.contents = nil
+                        self.displaySuspended = true
+                        self.parameters = fallbackParameters.withUpdatedHasImage(true)
+                        self.imageReady.set(.single(true))
+                        self.badgeView?.update(content: .image(image))
+                    } else {
+                        self.applyV2FallbackMonogram(fallbackParameters)
                     }
                     if let loadSignal = result.loadSignal {
                         self.loadDisposable.set((loadSignal |> deliverOnMainQueue).start(next: { [weak self] image in
-                            guard let self else {
+                            guard let self, self.params == params else {
                                 return
                             }
-                            self.imageNode.contents = image?.cgImage
+                            if let image = image {
+                                self.imageNode.contents = image.cgImage
+                                self.currentImage = image
+                                self.contents = nil
+                                self.displaySuspended = true
+                                if let parameters = self.parameters, !parameters.hasImage {
+                                    self.parameters = parameters.withUpdatedHasImage(true)
+                                }
+                                self.badgeView?.update(content: .image(image))
+                            } else {
+                                self.applyV2FallbackMonogram(fallbackParameters)
+                            }
                         }).strict())
                     }
+                } else {
+                    self.applyV2FallbackMonogram(fallbackParameters)
                 }
+            } else {
+                self.applyV2FallbackMonogram(fallbackParameters)
             }
         }
         
@@ -1044,7 +1156,8 @@ public final class AvatarNode: ASDisplayNode {
             let icon = resolved.icon
             
             let updatedState: AvatarNodeState = avatarNodePeerState(peer: peer, representation: representation, clipStyle: clipStyle, cutoutRect: cutoutRect)
-            if updatedState != self.state || overrideImage != self.overrideImage || theme !== self.theme {
+            if self.params != nil || updatedState != self.state || overrideImage != self.overrideImage || theme !== self.theme {
+                self.resetV2StateIfNeeded()
                 self.state = updatedState
                 self.overrideImage = overrideImage
                 self.theme = theme
@@ -1057,9 +1170,27 @@ public final class AvatarNode: ASDisplayNode {
                     self.contents = nil
                     self.displaySuspended = true
                     self.imageReady.set(self.imageNode.contentReady)
+                    let expectedState = updatedState
                     self.imageNode.setSignal(signal |> beforeNext { [weak self] next in
                         Queue.mainQueue().async {
-                            self?.unroundedImage = next?.1
+                            guard let self, self.state == expectedState, self.params == nil else {
+                                return
+                            }
+                            self.unroundedImage = next?.1
+                            if next != nil {
+                                if !self.displaySuspended {
+                                    self.contents = nil
+                                    self.displaySuspended = true
+                                }
+                            } else if emptyColor == nil {
+                                if self.isNodeLoaded {
+                                    self.imageNode.contents = nil
+                                }
+                                if self.displaySuspended {
+                                    self.displaySuspended = false
+                                    self.setNeedsDisplay()
+                                }
+                            }
                         }
                     }
                     |> map { next -> UIImage? in
@@ -1082,6 +1213,7 @@ public final class AvatarNode: ASDisplayNode {
                     
                     parameters = avatarNodePeerParameters(context: genericContext, accountPeerId: account.peerId, theme: theme, peer: peer, icon: icon, font: self.font, hasImage: true, clipStyle: clipStyle, cutoutRect: cutoutRect)
                 } else {
+                    self.imageNode.setSignal(.complete())
                     self.imageReady.set(.single(true))
                     self.displaySuspended = false
                     if self.isNodeLoaded {
@@ -1121,7 +1253,12 @@ public final class AvatarNode: ASDisplayNode {
                 }
             }
             let updatedState: AvatarNodeState = .custom(letter: letters, explicitColorIndex: explicitIndex, explicitIcon: icon)
-            if updatedState != self.state {
+            if self.params != nil || updatedState != self.state {
+                self.resetV2StateIfNeeded()
+                self.imageNode.setSignal(.complete())
+                if self.isNodeLoaded {
+                    self.imageNode.contents = nil
+                }
                 self.state = updatedState
                 
                 let parameters: AvatarNodeParameters

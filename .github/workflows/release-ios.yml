@@ -4,13 +4,13 @@ on:
   workflow_dispatch:
     inputs:
       version:
-        description: "Release version (e.g. 4.0.8)"
+        description: "Release version (e.g. 4.0.9)"
         required: false
-        default: "4.0.8"
+        default: "4.0.9"
       build_number:
-        description: "Numeric build number (e.g. 4000008)"
+        description: "Numeric build number (e.g. 4000009)"
         required: false
-        default: "4000008"
+        default: "4000009"
       publish_release:
         description: "Publish GitHub Release with unsigned arm64 IPA and SHA256SUMS"
         type: boolean
@@ -70,8 +70,8 @@ jobs:
           FDB_MTPROTO_PORT: ${{ secrets.FDB_MTPROTO_PORT }}
           FDB_PUBLIC_BASE_URL: ${{ secrets.FDB_PUBLIC_BASE_URL }}
           FDB_RSA_PUBKEY_PEM: ${{ secrets.FDB_RSA_PUBKEY_PEM }}
-          FDB_APP_VERSION: ${{ inputs.version || '4.0.8' }}
-          FDB_VERSION_CODE: ${{ inputs.build_number || '4000008' }}
+          FDB_APP_VERSION: ${{ inputs.version || '4.0.9' }}
+          FDB_VERSION_CODE: ${{ inputs.build_number || '4000009' }}
         run: |
           set -e
           cd /Users/Shared/fadianbao-ios
@@ -168,12 +168,12 @@ jobs:
             echo "FDB_CODESIGN_DIR=/tmp/fdb-ios-signing" >> "$GITHUB_ENV"
             echo "FDB_IPA_SUFFIX=signed" >> "$GITHUB_ENV"
           else
-            echo "No Apple Developer certificate secrets provided; generating unsigned/self-signed arm64 IPA (com.fadianbao.im)."
+            echo "No Apple Developer certificate secrets provided; generating clean single-bundle unsigned arm64 IPA (com.fadianbao.im, --disableExtensions)."
             python3 scripts/gen_fdb_fake_profiles.py --bundle-id com.fadianbao.im
             python3 build-system/Make/ImportCertificates.py --path build-system/fake-codesigning/certs
             echo "FDB_CODESIGN_DIR=build-system/fake-codesigning" >> "$GITHUB_ENV"
             echo "FDB_IPA_SUFFIX=unsigned" >> "$GITHUB_ENV"
-            echo "FDB_EXTRA_BUILD_FLAGS=" >> "$GITHUB_ENV"
+            echo "FDB_EXTRA_BUILD_FLAGS=--disableExtensions" >> "$GITHUB_ENV"
           fi
 
       - name: Restore arm64 Bazel disk cache from private HK OSS (unlimited, zero eviction)
@@ -330,7 +330,20 @@ jobs:
             echo "ERROR: Missing bundled FdbLogoAnim.tgs animated login logo in IPA!"
             exit 1
           fi
+          if [ ! -f "${APP_DIR}/IntroMessage.tgs" ]; then
+            echo "ERROR: Missing bundled IntroMessage.tgs OTP animation in IPA!"
+            exit 1
+          fi
           echo "Verified bundled animated login logo: $(ls -lh "${APP_DIR}/FdbLogoAnim.tgs")"
+          echo "Verified bundled OTP animation: $(ls -lh "${APP_DIR}/IntroMessage.tgs")"
+          if [ "${FDB_IPA_SUFFIX}" = "unsigned" ]; then
+            APPEX_COUNT=$(find "${APP_DIR}" -name "*.appex" | wc -l | tr -d ' ')
+            echo "Unsigned IPA embedded .appex count: ${APPEX_COUNT}"
+            if [ "${APPEX_COUNT}" -ne 0 ]; then
+              echo "ERROR: Expected 0 .appex extensions in single-bundle unsigned IPA, got ${APPEX_COUNT}"
+              exit 1
+            fi
+          fi
           STICKER_COUNT=$(find "${APP_DIR}" -name "fdb_sticker_*.tgs" | wc -l | tr -d ' ')
           echo "Bundled local .tgs stickers: ${STICKER_COUNT}"
           if [ "${STICKER_COUNT}" -lt 282 ]; then
@@ -385,13 +398,13 @@ jobs:
             "## 发电报 (FaDianBao) iOS 原生开源版 ${TAG}" \
             "" \
             "- **应用标识**：\`com.fadianbao.im\`（发电报 · 仅注册 \`fdb://\` 协议，与官方 Telegram 零冲突共存）" \
-            "- **架构**：原生 Swift/ObjC \`arm64\`（\`${FDB_IPA_SUFFIX}\` IPA，可通过 AltStore / Sideloadly / TrollStore 自签安装，已预留企业签名在线安装钩子）" \
+            "- **架构**：原生 Swift/ObjC \`arm64\`（\`${FDB_IPA_SUFFIX}\` 纯净单主包 IPA，兼容企业签 / 超级签 / 个人证书 / 轻松签 / Sideloadly / AltStore / TrollStore 任意重签名安装）" \
             "- **核心升级特性 (${TAG})**：" \
-            "  - **登录页 60fps 矢量动态 Logo（凌空掠影·纸翼巡航）+ 云端热更新**：登录页内置 \`FdbLogoAnim.tgs\` 原生 rlottie 循环动效与静态零闪烁兜底，支持服务端 \`fdb_login_logo_tgs_url\` 实时热替换与本地 gzip 校验缓存" \
-            "  - **全局通话功能默认隐藏 + 后台动态实时开关**：默认关闭语音/视频/群通话并隐藏底部「通话」标签（精简 3 Tab：联系人/聊天/设置）及资料页/聊天通话入口，管理员后台开启后即时响应式生效无需重编" \
-            "  - **设置页小程序入口与 777000 官方服务通知打通**：支持设置页 Mini App 应用直达与 \`777000\` 服务通知消息流" \
-            "  - **管理员隐私穿透、用户名一次性锁定、CRM 长备注、防截屏防转发全链路安全防护**" \
-            "  - **极简两步式 +86 登录 + 内置 282 款 0ms 本地动态贴纸 + 100% 简体中文去黑话**" \
+            "  - **真机重签名黑屏 5 重根治**：无 App Group 权限自动安全降级至独立隔离沙盒目录 \`Application Support/fdb-group-container\`；\`BGTaskScheduler\` 按 \`BGTaskSchedulerPermittedIdentifiers\` 白名单校验防改包名崩溃；Keychain \`-34018\` 自动回退应用私有钥匙串；同步创建 \`rootPath\` 根治 \`.tempkey\` 竞态；加固场景窗口尺寸与启动弹窗挂载；默认产出无冗余 \`.appex\` 的高兼容纯净重签 IPA" \
+            "  - **头像全链路修复**：修复 \`PeerAvatar.swift\` 下载完成后误读临时路径导致资料页/顶栏/设置页头像空白问题，并补齐 \`AvatarNode.setPeerV2\` 兜底字母头像与 Cell 复用状态清理" \
+            "  - **验证码页还原官方小飞机动效**：在输入验证码页顶部挂载 \`IntroMessage.tgs\` 60fps 矢量纸翼信封动效" \
+            "  - **后台退登清理超时保护**：\`cleanupAccount\` 增加 15s 超时避免离线/失效节点残留本地账号目录" \
+            "  - **极简两步式 +86 登录 + 内置 282 款 0ms 本地动态贴纸 + 全屏小程序浮动胶囊 + Ed25519 抗攻击多线故障转移**" \
             "- **安装包体积**：${SIZE}" \
             "- **SHA-256**：\`${SHA}\`" \
             > /tmp/ios_release_notes.md
@@ -456,8 +469,8 @@ jobs:
           FDB_MTPROTO_PORT: ${{ secrets.FDB_MTPROTO_PORT }}
           FDB_PUBLIC_BASE_URL: ${{ secrets.FDB_PUBLIC_BASE_URL }}
           FDB_RSA_PUBKEY_PEM: ${{ secrets.FDB_RSA_PUBKEY_PEM }}
-          FDB_APP_VERSION: ${{ inputs.version || '4.0.8' }}
-          FDB_VERSION_CODE: ${{ inputs.build_number || '4000008' }}
+          FDB_APP_VERSION: ${{ inputs.version || '4.0.9' }}
+          FDB_VERSION_CODE: ${{ inputs.build_number || '4000009' }}
         run: |
           set -e
           cd /Users/Shared/fadianbao-ios-sim
@@ -883,7 +896,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: ios-v${{ env.APP_VERSION || inputs.version || '4.0.8' }}-screenshots
+          name: ios-v${{ env.APP_VERSION || inputs.version || '4.0.9' }}-screenshots
           path: /Users/Shared/fdb-ios-screenshots/*.png
           retention-days: 30
           if-no-files-found: warn
