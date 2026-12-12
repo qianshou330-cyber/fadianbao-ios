@@ -365,6 +365,7 @@ extension ChatControllerImpl {
                 )
             case let .send(viewOnce):
                 self.chatDisplayNode.updateRecordedMediaDeleted(false)
+                let targetRecorderId = ObjectIdentifier(audioRecorderValue)
                 self.recorderDataDisposable.set((audioRecorderValue.takenRecordedData()
                 |> deliverOnMainQueue).startStrict(next: { [weak self] data in
                     if let strongSelf = self, let data = data {
@@ -392,12 +393,12 @@ extension ChatControllerImpl {
                             if shouldAnimateMessageTransition, let textInputPanelNode = strongSelf.chatDisplayNode.textInputPanelNode, let micButton = textInputPanelNode.micButton {
                                 usedCorrelationId = true
                                 var didClearRecorder = false
-                                let clearRecorderIfMatching: () -> Void = { [weak strongSelf, weak audioRecorderValue] in
-                                    guard let strongSelf = strongSelf, !didClearRecorder else {
+                                let clearRecorderIfMatching: () -> Void = {
+                                    guard let strongSelf = self, !didClearRecorder else {
                                         return
                                     }
                                     didClearRecorder = true
-                                    if let previousRecorder = audioRecorderValue, strongSelf.audioRecorderValue === previousRecorder {
+                                    if let currentRecorder = strongSelf.audioRecorderValue, ObjectIdentifier(currentRecorder) == targetRecorderId {
                                         strongSelf.audioRecorder.set(.single(nil))
                                     }
                                 }
