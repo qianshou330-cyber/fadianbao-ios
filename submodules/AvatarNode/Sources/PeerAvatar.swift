@@ -188,7 +188,7 @@ public func peerAvatarImage(postbox: Postbox, peerReference: PeerReference?, aut
         return imageData
         |> mapToSignal { data -> Signal<(UIImage, UIImage)?, NoError> in
             let generate = deferred { () -> Signal<(UIImage, UIImage)?, NoError> in
-                let decodedData: (CGImage, PeerAvatarImageDataType)?
+                let decodedData: (CGImage, PeerAvatarImageType)?
                 if let (rawData, dataType) = data,
                    let imageSource = CGImageSourceCreateWithData(rawData as CFData, nil),
                    let cgImage = CGImageSourceCreateImageAtIndex(imageSource, 0, nil) {
