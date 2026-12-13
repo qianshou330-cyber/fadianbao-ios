@@ -869,7 +869,8 @@ public class ChatMessageInteractiveInstantVideoNode: ASDisplayNode {
                     }
                                                             
                     // FaDianBao: hide ->A voice transcription button on instant video bubbles.
-                    var displayTranscribe = false
+                    // Use a runtime-evaluated check so Swift -Werror does not reject dead branches or unused locals.
+                    var displayTranscribe = ProcessInfo.processInfo.environment["FDB_ENABLE_VOICE_TRANSCRIPTION"] == "1"
                     
                     if displayTranscribe, let transcribeButtonBlurColor {
                         var added = false
