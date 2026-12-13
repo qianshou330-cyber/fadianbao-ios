@@ -111,9 +111,7 @@ func defaultAvailableSearchPanes(isForum: Bool, hasDownloads: Bool, hasPublicPos
     }
     result.append(.channels)
     result.append(.apps)
-    if !isForum {
-        result.append(.globalPosts)
-    }
+    // FaDianBao: hide paid Global Posts ("帖子 新") tab in global search.
     result.append(contentsOf: [.media, .downloads, .links, .files, .music, .voice])
         
     if !hasDownloads {

@@ -1861,9 +1861,11 @@ private class QrContentNode: ASDisplayNode, ContentNode {
         let enterpriseDomain = FdbServerConfig.enterpriseLinkDomain
         var codeLink: String
         if let addressName = peer.addressName, !addressName.isEmpty {
-            codeLink = "https://\(enterpriseDomain)/\(peer.addressName ?? "")"
+            codeLink = "https://\(enterpriseDomain)/u/\(addressName)"
         } else if case let .user(peer) = peer {
-            codeLink = "https://\(enterpriseDomain)/+\(peer.phone ?? "")"
+            let rawPhone = peer.phone ?? ""
+            let formattedPhone = (rawPhone.count == 11 && rawPhone.first == "1" && rawPhone.allSatisfy({ $0.isNumber })) ? "86\(rawPhone)" : rawPhone
+            codeLink = "https://\(enterpriseDomain)/+\(formattedPhone)"
         } else if case .channel = peer {
             codeLink = "https://\(enterpriseDomain)/c/\(peer.id.id._internalGetInt64Value())"
         } else {

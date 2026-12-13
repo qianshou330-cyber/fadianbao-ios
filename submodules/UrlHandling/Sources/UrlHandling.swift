@@ -13,6 +13,25 @@ private let baseTelegramMePaths = [
     "telegram.me",
     "t.me", "telegram.dog"
 ]
+
+private func allInternalLinkHosts() -> [String] {
+    var hosts = [
+        "aiwl2027.com",
+        "www.aiwl2027.com",
+        "fdb.im",
+        "www.fdb.im",
+        "fadianbao.im",
+        "dl.aiwl2027.com"
+    ]
+    let enterpriseDomain = FdbServerConfig.enterpriseLinkDomain.lowercased()
+    if !enterpriseDomain.isEmpty && !hosts.contains(enterpriseDomain) {
+        hosts.insert(enterpriseDomain, at: 0)
+    }
+    for legacy in baseTelegramMePaths where !hosts.contains(legacy) {
+        hosts.append(legacy)
+    }
+    return hosts
+}
 private let telegramWebShortLinkHosts = [
     "a.t.me", 
     "k.t.me",
@@ -204,6 +223,9 @@ func parseInternalUrl(context: AccountContext?, query: String) -> ParsedInternal
         }
         if !pathComponents.isEmpty && !pathComponents[0].isEmpty {
             let peerName: String = pathComponents[0]
+            if ["api", "admin", "static", "assets", "downloads", "miniapps"].contains(peerName.lowercased()) {
+                return nil
+            }
             
             if query.hasPrefix("tonsite/") {
                 return .externalUrl(url: "tonsite://" + String(query[query.index(query.startIndex, offsetBy: "tonsite/".count)...]))
@@ -288,7 +310,7 @@ func parseInternalUrl(context: AccountContext?, query: String) -> ParsedInternal
                             }
                         }
                         if let _ = url {
-                            return .internalInstantView(url: "https://t.me/\(query)")
+                            return .internalInstantView(url: "https://\(FdbServerConfig.enterpriseLinkDomain)/\(query)")
                         }
                     } else if peerName == "contact" {
                         var code: String?
@@ -350,7 +372,7 @@ func parseInternalUrl(context: AccountContext?, query: String) -> ParsedInternal
                             }
                         }
                         if let _ = token {
-                            return .oauth(url: "https://t.me/\(query)")
+                            return .oauth(url: "https://\(FdbServerConfig.enterpriseLinkDomain)/\(query)")
                         }
                     } else {
                         if let value = queryItems.first(where: { $0.name == "free" })?.value, !value.isEmpty {
@@ -517,14 +539,26 @@ func parseInternalUrl(context: AccountContext?, query: String) -> ParsedInternal
                 }
                 return .peer(.name(peerName), nil)
             } else if pathComponents.count == 2 || pathComponents.count == 3 || pathComponents.count == 4 {
-                if pathComponents[0] == "addstickers" {
+                if pathComponents[0].lowercased() == "u" {
+                    let username = pathComponents[1]
+                    guard !username.isEmpty else {
+                        return nil
+                    }
+                    if pathComponents.count >= 3, let postId = Int32(pathComponents[2]) {
+                        return .peer(.name(username), .channelMessage(postId, nil))
+                    }
+                    return .peer(.name(username), nil)
+                } else if pathComponents[0] == "addstickers" {
                     return .stickerPack(name: pathComponents[1], type: .stickers)
                 } else if pathComponents[0] == "addemoji" {
                     return .stickerPack(name: pathComponents[1], type: .emoji)
                 } else if pathComponents[0] == "invoice" {
                     return .invoice(pathComponents[1])
-                } else if pathComponents[0] == "joinchat" || pathComponents[0] == "joinchannel" {
-                    return .join(pathComponents[1])
+                } else if pathComponents[0] == "join" || pathComponents[0] == "joinchat" || pathComponents[0] == "joinchannel" {
+                    let slug = pathComponents[1].hasPrefix("+") ? String(pathComponents[1].dropFirst()) : pathComponents[1]
+                    if !slug.isEmpty {
+                        return .join(slug)
+                    }
                 } else if pathComponents[0] == "call" {
                     var callHash = pathComponents[1]
                     if callHash.hasPrefix("+") {
@@ -537,7 +571,7 @@ func parseInternalUrl(context: AccountContext?, query: String) -> ParsedInternal
                     if let code = Int(pathComponents[1]) {
                         return .confirmationCode(code)
                     }
-                } else if peerName == "contact" {
+                } else if peerName.lowercased() == "contact" {
                     let noPaidMessagesToken = components.queryItems?.first(where: { $0.name == "free" })?.value
                     return .contactToken(pathComponents[1], noPaidMessagesToken.flatMap { $0.isEmpty ? nil : $0 })
                 } else if pathComponents[0] == "share" && pathComponents[1] == "url" {
@@ -919,7 +953,7 @@ private func resolveInternalUrl(context: AccountContext, url: ParsedInternalUrl)
         case let .premiumOffer(reference):
             return .single(.result(.premiumOffer(reference: reference)))
         case let .sendGrams(queryItems):
-            var walletUrl = URLComponents(string: "https://t.me/sendgrams")!
+            var walletUrl = URLComponents(string: "https://\(FdbServerConfig.enterpriseLinkDomain)/sendgrams")!
             walletUrl.queryItems = queryItems
             walletUrl.percentEncodedQuery = walletUrl.percentEncodedQuery?.replacingOccurrences(of: "+", with: "%2B")
             if let value = walletUrl.string, WalletContext.isTonConnectUrl(value) {
@@ -1532,7 +1566,7 @@ private func resolveInternalUrl(context: AccountContext, url: ParsedInternalUrl)
 
 public func isTelegramMeLink(_ url: String) -> Bool {
     let schemes = ["http://", "https://", ""]
-    for basePath in baseTelegramMePaths {
+    for basePath in allInternalLinkHosts() {
         for scheme in schemes {
             let basePrefix = scheme + basePath + "/"
             if url.lowercased().hasPrefix(basePrefix) {
@@ -1558,7 +1592,7 @@ public func isTelegraPhLink(_ url: String) -> Bool {
 
 public func parseProxyUrl(sharedContext: SharedAccountContext, url: String) -> (host: String, port: Int32, username: String?, password: String?, secret: Data?)? {
     let schemes = ["http://", "https://", ""]
-    for basePath in baseTelegramMePaths {
+    for basePath in allInternalLinkHosts() {
         for scheme in schemes {
             let basePrefix = scheme + basePath + "/"
             if url.lowercased().hasPrefix(basePrefix) {
@@ -1579,7 +1613,7 @@ public func parseProxyUrl(sharedContext: SharedAccountContext, url: String) -> (
 
 public func parseStickerPackUrl(sharedContext: SharedAccountContext, url: String) -> String? {
     let schemes = ["http://", "https://", ""]
-    for basePath in baseTelegramMePaths {
+    for basePath in allInternalLinkHosts() {
         for scheme in schemes {
             let basePrefix = scheme + basePath + "/"
             if url.lowercased().hasPrefix(basePrefix) {
@@ -1600,7 +1634,7 @@ public func parseStickerPackUrl(sharedContext: SharedAccountContext, url: String
 
 public func parseWallpaperUrl(sharedContext: SharedAccountContext, url: String) -> WallpaperUrlParameter? {
     let schemes = ["http://", "https://", ""]
-    for basePath in baseTelegramMePaths {
+    for basePath in allInternalLinkHosts() {
         for scheme in schemes {
             let basePrefix = scheme + basePath + "/"
             if url.lowercased().hasPrefix(basePrefix) {
@@ -1621,7 +1655,7 @@ public func parseWallpaperUrl(sharedContext: SharedAccountContext, url: String) 
 
 public func parseAdUrl(sharedContext: SharedAccountContext, context: AccountContext, url: String) -> ParsedInternalUrl? {
     let schemes = ["http://", "https://", ""]
-    for basePath in baseTelegramMePaths {
+    for basePath in allInternalLinkHosts() {
         for scheme in schemes {
             let basePrefix = scheme + basePath + "/"
             if url.lowercased().hasPrefix(basePrefix) {
@@ -1652,14 +1686,7 @@ func parseFullInternalUrl(context: AccountContext?, url: String) -> ParsedIntern
             return internalUrl
         }
     }
-    var internalHosts = baseTelegramMePaths
-    let enterpriseDomain = FdbServerConfig.enterpriseLinkDomain
-    if !enterpriseDomain.isEmpty && !internalHosts.contains(enterpriseDomain) {
-        internalHosts.append(enterpriseDomain)
-    }
-    if !internalHosts.contains("dl.aiwl2027.com") {
-        internalHosts.append("dl.aiwl2027.com")
-    }
+    let internalHosts = allInternalLinkHosts()
     let schemes = ["http://", "https://", ""]
     for basePath in internalHosts {
         for scheme in schemes {
@@ -1727,6 +1754,25 @@ public func resolveUrlImpl(context: AccountContext, peerId: EnginePeer.Id?, url:
                 }
             }
             
+            if let parsedFdbUrl = URL(string: url), parsedFdbUrl.scheme?.lowercased() == "fdb", let host = parsedFdbUrl.host {
+                let queryPart = parsedFdbUrl.query.map { "?\($0)" } ?? ""
+                if let internalUrl = parseInternalUrl(sharedContext: context.sharedContext, context: context, query: host + parsedFdbUrl.path + queryPart) {
+                    return resolveInternalUrl(context: context, url: internalUrl)
+                    |> map { result -> ResolveUrlResult in
+                        switch result {
+                        case .progress:
+                            return .progress
+                        case let .result(resolved):
+                            if let resolved = resolved {
+                                return .result(resolved)
+                            } else {
+                                return .result(.externalUrl(url))
+                            }
+                        }
+                    }
+                }
+            }
+            
             if let urlValue = URL(string: url), let host = urlValue.host?.lowercased() {
                 if urlHandlingConfiguration.domains.contains(host), var components = URLComponents(string: url) {
                     components.scheme = "https"
@@ -1743,7 +1789,7 @@ public func resolveUrlImpl(context: AccountContext, peerId: EnginePeer.Id?, url:
                 return .single(.result(.externalUrl(url)))
             }
 
-            for basePath in baseTelegramMePaths {
+            for basePath in allInternalLinkHosts() {
                 for scheme in schemes {
                     let basePrefix = scheme + basePath + "/"
                     var url = url

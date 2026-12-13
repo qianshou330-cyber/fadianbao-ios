@@ -868,30 +868,8 @@ public class ChatMessageInteractiveInstantVideoNode: ASDisplayNode {
                         }))
                     }
                                                             
+                    // FaDianBao: hide ->A voice transcription button on instant video bubbles.
                     var displayTranscribe = false
-                    if statusDisplayType == .free && !isViewOnceMessage && !item.presentationData.isPreview {
-                        let premiumConfiguration = PremiumConfiguration.with(appConfiguration: item.context.currentAppConfiguration.with { $0 })
-                        if item.message.id.peerId.namespace == Namespaces.Peer.SecretChat {
-                            // A secret chat's are transcribed on the device only, and offered only where it can (the guide
-                            // of 2026-11-24, §8.3; before, never offered).
-                            displayTranscribe = LocalMessageTranscription.isEnabled(context: item.context, peerId: item.message.id.peerId) && LocalMessageTranscription.fitsOnDevice(EngineMessage(item.message))
-                        } else if item.associatedData.isPremium || item.associatedData.alwaysDisplayTranscribeButton.providedByGroupBoost {
-                            displayTranscribe = true
-                        } else if LocalMessageTranscription.isEnabled(context: item.context, peerId: item.message.id.peerId) {
-                            // Transcribed on the device: offered without Premium.
-                            displayTranscribe = true
-                        } else if premiumConfiguration.audioTransciptionTrialCount > 0 {
-                            if incoming {
-                                displayTranscribe = true
-                            }
-                        } else if item.associatedData.alwaysDisplayTranscribeButton.canBeDisplayed {
-                            if incoming && notConsumed && item.associatedData.alwaysDisplayTranscribeButton.displayForNotConsumed {
-                                displayTranscribe = true
-                            } else {
-                                displayTranscribe = false
-                            }
-                        }
-                    }
                     
                     if displayTranscribe, let transcribeButtonBlurColor {
                         var added = false

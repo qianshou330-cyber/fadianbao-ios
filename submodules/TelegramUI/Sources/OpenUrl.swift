@@ -231,6 +231,35 @@ private func makeInternalUrlHandler(
 private let internetSchemes: [String] = ["http", "https"]
 private let telegramMeHosts: [String] = ["t.me", "telegram.me", "telegram.dog"]
 
+private func isInternalEnterpriseLinkUrl(_ parsedUrl: URL) -> Bool {
+    guard let host = parsedUrl.host?.lowercased(), !host.isEmpty else {
+        return false
+    }
+    if telegramMeHosts.contains(host) {
+        return true
+    }
+    let enterprise = FdbServerConfig.enterpriseLinkDomain.lowercased()
+    let isEnterpriseHost = host == "aiwl2027.com"
+        || host == "www.aiwl2027.com"
+        || host == "fdb.im"
+        || host == "www.fdb.im"
+        || host == "fadianbao.im"
+        || host == "dl.aiwl2027.com"
+        || (!enterprise.isEmpty && host == enterprise)
+    guard isEnterpriseHost else {
+        return false
+    }
+    let path = parsedUrl.path.trimmingCharacters(in: CharacterSet(charactersIn: "/"))
+    guard !path.isEmpty else {
+        return false
+    }
+    let firstSegment = path.split(separator: "/").first.map { String($0).lowercased() } ?? ""
+    if ["api", "admin", "static", "assets", "downloads", "miniapps"].contains(firstSegment) {
+        return false
+    }
+    return true
+}
+
 private func handleInternetUrl(
     parsedUrl: URL,
     originalUrl: String,
@@ -249,7 +278,7 @@ private func handleInternetUrl(
     }
     
     if isInternetUrl {
-        if let host = parsedUrl.host, telegramMeHosts.contains(host) {
+        if isInternalEnterpriseLinkUrl(parsedUrl) {
             handleInternalUrl(parsedUrl.absoluteString)
         } else {
             let settings = combineLatest(
@@ -443,7 +472,7 @@ private func openCheckedExternalUrl(context: AccountContext, urlContext: OpenURL
             }
         }
         
-        if let scheme = parsedUrl.scheme, (scheme == "tg" || scheme == context.sharedContext.applicationBindings.appSpecificScheme) {
+        if let scheme = parsedUrl.scheme?.lowercased(), (scheme == "tg" || scheme == "fdb" || scheme == context.sharedContext.applicationBindings.appSpecificScheme) {
             var convertedUrl: String?
             let host = parsedUrl.host?.lowercased() ?? ""
             if host == "debug", parsedUrl.path == "/crash_reports" {
@@ -467,8 +496,23 @@ private func openCheckedExternalUrl(context: AccountContext, urlContext: OpenURL
                       let components = URLComponents(url: parsedUrl, resolvingAgainstBaseURL: false) else {
                     return
                 }
-                handleInternalUrl("https://t.me/sendgrams" + (components.percentEncodedQuery.map { "?" + $0 } ?? ""))
+                handleInternalUrl("https://\(FdbServerConfig.enterpriseLinkDomain)/sendgrams" + (components.percentEncodedQuery.map { "?" + $0 } ?? ""))
                 return
+            }
+            let trimmedDeepPath = parsedUrl.path.trimmingCharacters(in: CharacterSet(charactersIn: "/"))
+            if !trimmedDeepPath.isEmpty {
+                if host == "u" {
+                    convertedUrl = makeTelegramUrl("/u/\(trimmedDeepPath)")
+                } else if host == "join" || host == "joinchat" {
+                    let slug = trimmedDeepPath.hasPrefix("+") ? String(trimmedDeepPath.dropFirst()) : trimmedDeepPath
+                    if !slug.isEmpty {
+                        convertedUrl = makeTelegramUrl("/joinchat/\(slug)")
+                    }
+                } else if host == "contact" {
+                    convertedUrl = makeTelegramUrl("/contact/\(trimmedDeepPath)")
+                }
+            } else if host.hasPrefix("+") {
+                convertedUrl = makeTelegramUrl("/\(host)")
             }
             if let query = parsedUrl.query, let params = QueryParameters(query) {
                 switch host {
@@ -1071,8 +1115,8 @@ private func openCheckedExternalUrl(context: AccountContext, urlContext: OpenURL
         )
     }
     
-    if let scheme = parsedUrl.scheme, internetSchemes.contains(scheme) {
-        if let host = parsedUrl.host, telegramMeHosts.contains(host) {
+    if let scheme = parsedUrl.scheme?.lowercased(), internetSchemes.contains(scheme) {
+        if isInternalEnterpriseLinkUrl(parsedUrl) {
             continueHandling()
         } else {
             if isTelegramWebShortLink(parsedUrl.absoluteString) {

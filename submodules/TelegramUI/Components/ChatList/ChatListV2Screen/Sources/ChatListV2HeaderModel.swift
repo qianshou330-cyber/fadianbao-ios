@@ -95,26 +95,8 @@ final class ChatListV2HeaderModel {
             return (data.isLockable, false)
         }
 
-        let peerStatus: Signal<NetworkStatusTitle.Status?, NoError>
-        switch location {
-        case .chatList(.root):
-            peerStatus = context.engine.data.subscribe(TelegramEngine.EngineData.Item.Peer.Peer(id: context.account.peerId))
-            |> map { peer -> NetworkStatusTitle.Status? in
-                guard case let .user(user) = peer else {
-                    return nil
-                }
-                if let emojiStatus = user.emojiStatus {
-                    return .emoji(emojiStatus)
-                } else if user.isPremium {
-                    return .premium
-                } else {
-                    return nil
-                }
-            }
-            |> distinctUntilChanged
-        default:
-            peerStatus = .single(nil)
-        }
+        // FaDianBao: hide Premium blue star and emoji status in chat list header.
+        let peerStatus: Signal<NetworkStatusTitle.Status?, NoError> = .single(nil)
 
         let realNetworkState = context.account.networkState
         let networkState: Signal<AccountNetworkState, NoError> = Signal { subscriber in

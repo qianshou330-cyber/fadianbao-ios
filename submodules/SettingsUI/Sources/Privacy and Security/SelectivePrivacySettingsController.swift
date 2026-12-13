@@ -978,8 +978,14 @@ private func selectivePrivacySettingsControllerEntries(presentationData: Present
     let disableForText: String
     let enableForText: String
     
-    let phoneLink = "https://t.me/+\(phoneNumber)"
-    var settingInfoLink = phoneLink
+    let normalizedPhoneNumber: String
+    if phoneNumber.count == 11, phoneNumber.first == "1", phoneNumber.allSatisfy({ $0.isNumber }) {
+        normalizedPhoneNumber = "86" + phoneNumber
+    } else {
+        normalizedPhoneNumber = phoneNumber
+    }
+    let phoneLink = "https://\(FdbServerConfig.enterpriseLinkDomain)/+\(normalizedPhoneNumber)"
+    let settingInfoLink = phoneLink
     
     switch kind {
         case .presence:
@@ -1012,18 +1018,13 @@ private func selectivePrivacySettingsControllerEntries(presentationData: Present
             if state.setting == .nobody {
                 settingInfoText = nil
             } else {
-                settingInfoText = presentationData.strings.PrivacyPhoneNumberSettings_CustomPublicLink("+\(phoneNumber)").string
+                settingInfoText = "将您的手机号码保存为联系人的用户也将在 发电报 上看到您的手机号码。\n\n此公开链接将打开与您的聊天：\n[\(phoneLink)]()"
             }
             disableForText = presentationData.strings.PrivacyLastSeenSettings_NeverShareWith
             enableForText = presentationData.strings.PrivacyLastSeenSettings_AlwaysShareWith
         case .voiceMessages:
             settingTitle = presentationData.strings.Privacy_VoiceMessages_WhoCanSend
-            if isPremium {
-                settingInfoText = presentationData.strings.Privacy_VoiceMessages_CustomHelp
-            } else {
-                settingInfoText = presentationData.strings.Privacy_VoiceMessages_NonPremiumHelp
-                settingInfoLink = "premium"
-            }
+            settingInfoText = presentationData.strings.Privacy_VoiceMessages_CustomHelp
             disableForText = presentationData.strings.Privacy_GroupsAndChannels_NeverAllow
             enableForText = presentationData.strings.Privacy_GroupsAndChannels_AlwaysAllow
         case .bio:
@@ -1082,15 +1083,9 @@ private func selectivePrivacySettingsControllerEntries(presentationData: Present
     
     entries.append(.settingHeader(presentationData.theme, settingTitle))
     
-    if case .voiceMessages = kind {
-        entries.append(.everybody(presentationData.theme, presentationData.strings.PrivacySettings_LastSeenEverybody, state.setting == .everybody || !isPremium, false, permisisonsEnabled))
-        entries.append(.contacts(presentationData.theme, presentationData.strings.PrivacySettings_LastSeenContacts, state.setting == .contacts && isPremium, !isPremium, permisisonsEnabled))
-        entries.append(.nobody(presentationData.theme, presentationData.strings.PrivacySettings_LastSeenNobody, state.setting == .nobody && isPremium, !isPremium, permisisonsEnabled))
-    } else {
-        entries.append(.everybody(presentationData.theme, presentationData.strings.PrivacySettings_LastSeenEverybody, state.setting == .everybody, false, permisisonsEnabled))
-        entries.append(.contacts(presentationData.theme, presentationData.strings.PrivacySettings_LastSeenContacts, state.setting == .contacts, false, permisisonsEnabled))
-        entries.append(.nobody(presentationData.theme, presentationData.strings.PrivacySettings_LastSeenNobody, state.setting == .nobody, false, permisisonsEnabled))
-    }
+    entries.append(.everybody(presentationData.theme, presentationData.strings.PrivacySettings_LastSeenEverybody, state.setting == .everybody, false, permisisonsEnabled))
+    entries.append(.contacts(presentationData.theme, presentationData.strings.PrivacySettings_LastSeenContacts, state.setting == .contacts, false, permisisonsEnabled))
+    entries.append(.nobody(presentationData.theme, presentationData.strings.PrivacySettings_LastSeenNobody, state.setting == .nobody, false, permisisonsEnabled))
     
     if let settingInfoText = settingInfoText {
         entries.append(.settingInfo(presentationData.theme, settingInfoText, settingInfoLink))
@@ -1099,38 +1094,34 @@ private func selectivePrivacySettingsControllerEntries(presentationData: Present
         entries.append(.phoneDiscoveryHeader(presentationData.theme, presentationData.strings.PrivacyPhoneNumberSettings_DiscoveryHeader))
         entries.append(.phoneDiscoveryEverybody(presentationData.theme, presentationData.strings.PrivacySettings_LastSeenEverybody, state.phoneDiscoveryEnabled != false))
         entries.append(.phoneDiscoveryMyContacts(presentationData.theme, presentationData.strings.PrivacySettings_LastSeenContacts, state.phoneDiscoveryEnabled == false))
-        entries.append(.phoneDiscoveryInfo(presentationData.theme, state.phoneDiscoveryEnabled != false ? presentationData.strings.PrivacyPhoneNumberSettings_CustomPublicLink("+\(phoneNumber)").string : presentationData.strings.PrivacyPhoneNumberSettings_CustomDisabledHelp, phoneLink))
+        entries.append(.phoneDiscoveryInfo(presentationData.theme, state.phoneDiscoveryEnabled != false ? "将您的手机号码保存为联系人的用户也将在 发电报 上看到您的手机号码。\n\n此公开链接将打开与您的聊天：\n[\(phoneLink)]()" : presentationData.strings.PrivacyPhoneNumberSettings_CustomDisabledHelp, phoneLink))
     }
      
-    if case .voiceMessages = kind, !isPremium {
-        
-    } else {
-        entries.append(.exceptionsHeader(presentationData.theme, presentationData.strings.GroupInfo_Permissions_Exceptions))
-        
-        switch state.setting {
-        case .everybody:
-            entries.append(.disableFor(presentationData.theme, disableForText, stringForUserCount(state.disableFor, enableForPremium: false, enableForBots: false, strings: presentationData.strings), permisisonsEnabled))
-        case .contacts:
-            entries.append(.disableFor(presentationData.theme, disableForText, stringForUserCount(state.disableFor, enableForPremium: false, enableForBots: false, strings: presentationData.strings), permisisonsEnabled))
-            entries.append(.enableFor(presentationData.theme, enableForText, stringForUserCount(state.enableFor, enableForPremium: state.enableForPremium, enableForBots: state.enableForBots, strings: presentationData.strings), permisisonsEnabled))
-        case .nobody:
-            entries.append(.enableFor(presentationData.theme, enableForText, stringForUserCount(state.enableFor, enableForPremium: state.enableForPremium, enableForBots: state.enableForBots, strings: presentationData.strings), permisisonsEnabled))
-        }
-        let exceptionsInfo: String
-        if case .profilePhoto = kind {
-            switch state.setting {
-            case .nobody:
-                exceptionsInfo = presentationData.strings.Privacy_ProfilePhoto_CustomOverrideAddInfo
-            case .contacts:
-                exceptionsInfo = presentationData.strings.Privacy_ProfilePhoto_CustomOverrideBothInfo
-            case .everybody:
-                exceptionsInfo = presentationData.strings.Privacy_ProfilePhoto_CustomOverrideInfo
-            }
-        } else {
-            exceptionsInfo = presentationData.strings.PrivacyLastSeenSettings_CustomShareSettingsHelp
-        }
-        entries.append(.peersInfo(presentationData.theme, exceptionsInfo))
+    entries.append(.exceptionsHeader(presentationData.theme, presentationData.strings.GroupInfo_Permissions_Exceptions))
+    
+    switch state.setting {
+    case .everybody:
+        entries.append(.disableFor(presentationData.theme, disableForText, stringForUserCount(state.disableFor, enableForPremium: false, enableForBots: false, strings: presentationData.strings), permisisonsEnabled))
+    case .contacts:
+        entries.append(.disableFor(presentationData.theme, disableForText, stringForUserCount(state.disableFor, enableForPremium: false, enableForBots: false, strings: presentationData.strings), permisisonsEnabled))
+        entries.append(.enableFor(presentationData.theme, enableForText, stringForUserCount(state.enableFor, enableForPremium: state.enableForPremium, enableForBots: state.enableForBots, strings: presentationData.strings), permisisonsEnabled))
+    case .nobody:
+        entries.append(.enableFor(presentationData.theme, enableForText, stringForUserCount(state.enableFor, enableForPremium: state.enableForPremium, enableForBots: state.enableForBots, strings: presentationData.strings), permisisonsEnabled))
     }
+    let exceptionsInfo: String
+    if case .profilePhoto = kind {
+        switch state.setting {
+        case .nobody:
+            exceptionsInfo = presentationData.strings.Privacy_ProfilePhoto_CustomOverrideAddInfo
+        case .contacts:
+            exceptionsInfo = presentationData.strings.Privacy_ProfilePhoto_CustomOverrideBothInfo
+        case .everybody:
+            exceptionsInfo = presentationData.strings.Privacy_ProfilePhoto_CustomOverrideInfo
+        }
+    } else {
+        exceptionsInfo = presentationData.strings.PrivacyLastSeenSettings_CustomShareSettingsHelp
+    }
+    entries.append(.peersInfo(presentationData.theme, exceptionsInfo))
     
     if case .voiceCalls = kind, let p2pMode = state.callP2PMode, let integrationAvailable = state.callIntegrationAvailable, let integrationEnabled = state.callIntegrationEnabled  {
         entries.append(.callsP2PHeader(presentationData.theme, presentationData.strings.Privacy_Calls_P2P.uppercased()))
@@ -1184,14 +1175,7 @@ private func selectivePrivacySettingsControllerEntries(presentationData: Present
         if isEnabled {
             entries.append(.hideReadTime(presentationData.theme, presentationData.strings.Settings_Privacy_ReadTime, isEnabled, isEnabled && state.hideReadTimeEnabled == true))
             entries.append(.hideReadTimeInfo(presentationData.theme, presentationData.strings.Settings_Privacy_ReadTimeFooter))
-            
-            if !peer.isPremium {
-                entries.append(.subscribeToPremium(presentationData.theme, presentationData.strings.Settings_Privacy_ReadTimePremium))
-                entries.append(.subscribeToPremiumInfo(presentationData.theme, presentationData.strings.Settings_Privacy_ReadTimePremiumFooter))
-            } else {
-                entries.append(.subscribeToPremium(presentationData.theme, presentationData.strings.Settings_Privacy_ReadTimePremiumActive))
-                entries.append(.subscribeToPremiumInfo(presentationData.theme, presentationData.strings.Settings_Privacy_ReadTimePremiumActiveFooter))
-            }
+            let _ = peer
         }
     }
     
@@ -1596,14 +1580,12 @@ public func selectivePrivacySettingsController(
         }
     }, copyPhoneLink: { link in
         if link == "premium" {
-            let controller = context.sharedContext.makePremiumIntroController(context: context, source: .presence, forceDark: false, dismissed: nil)
-            pushControllerImpl?(controller, true)
-        } else {
-            UIPasteboard.general.string = link
-            
-            let presentationData = context.sharedContext.currentPresentationData.with { $0 }
-            presentControllerImpl?(UndoOverlayController(presentationData: presentationData, content: .linkCopied(title: nil, text: strings.Conversation_LinkCopied), elevatedLayout: false, animateInAsReplacement: false, action: { _ in return false }), nil)
+            return
         }
+        UIPasteboard.general.string = link
+        
+        let presentationData = context.sharedContext.currentPresentationData.with { $0 }
+        presentControllerImpl?(UndoOverlayController(presentationData: presentationData, content: .linkCopied(title: nil, text: strings.Conversation_LinkCopied), elevatedLayout: false, animateInAsReplacement: false, action: { _ in return false }), nil)
     }, setPublicPhoto: {
         requestPublicPhotoSetup?({ result in
             var result = result
@@ -1632,28 +1614,8 @@ public func selectivePrivacySettingsController(
             return state.withUpdatedHideReadTimeEnabled(value)
         }
     } : nil, openPremiumIntro: {
-        let controller = context.sharedContext.makePremiumIntroController(context: context, source: .presence, forceDark: false, dismissed: nil)
-        pushControllerImpl?(controller, true)
     }, displayLockedInfo: {
-        let presentationData = context.sharedContext.currentPresentationData.with({ $0 })
-        presentControllerImpl?(UndoOverlayController(presentationData: presentationData, content: .premiumPaywall(title: presentationData.strings.Privacy_Messages_PremiumToast_Title, text: presentationData.strings.Privacy_Messages_PremiumToast_Text, customUndoText: presentationData.strings.Privacy_Messages_PremiumToast_Action, timeout: nil, linkAction: { _ in
-        }), elevatedLayout: false, action: { action in
-            if case .undo = action {
-                let controller = context.sharedContext.makePremiumIntroController(context: context, source: .presence, forceDark: false, dismissed: nil)
-                pushControllerImpl?(controller, true)
-            }
-            return false
-        }), nil)
     }, displayLockedGiftsInfo: {
-        let presentationData = context.sharedContext.currentPresentationData.with({ $0 })
-        presentControllerImpl?(UndoOverlayController(presentationData: presentationData, content: .premiumPaywall(title: nil, text: presentationData.strings.Privacy_Gifts_PremiumToast_Text, customUndoText: presentationData.strings.Privacy_Gifts_PremiumToast_Action, timeout: nil, linkAction: { _ in
-        }), elevatedLayout: false, action: { action in
-            if case .undo = action {
-                let controller = context.sharedContext.makePremiumIntroController(context: context, source: .readTime, forceDark: false, dismissed: nil)
-                pushControllerImpl?(controller, true)
-            }
-            return false
-        }), nil)
     }, openProfileEdit: {
         if openedFromBirthdayScreen {
             dismissImpl?()

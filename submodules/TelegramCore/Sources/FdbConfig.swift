@@ -112,15 +112,35 @@ public enum FdbServerConfig {
         return "\(currentHost):\(port)"
     }
 
+    private static func isIPAddressLiteral(_ host: String) -> Bool {
+        let clean = stripBracketsIfNeeded(host)
+        if clean.contains(":") {
+            return true
+        }
+        let parts = clean.split(separator: ".", omittingEmptySubsequences: false)
+        if parts.count == 4 && parts.allSatisfy({ part in
+            guard let v = Int(part), v >= 0 && v <= 255 else { return false }
+            return true
+        }) {
+            return true
+        }
+        return false
+    }
+
     public static var enterpriseLinkDomain: String {
         if let components = URLComponents(string: publicBaseUrl),
            let h = components.host?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased(),
            !h.isEmpty,
            h != "127.0.0.1",
-           h != "localhost" {
+           h != "localhost",
+           !h.hasSuffix(".local"),
+           !isIPAddressLiteral(h) {
+            if h == "dl.aiwl2027.com" || h == "cdn.aiwl2027.com" {
+                return "aiwl2027.com"
+            }
             return h
         }
-        return "dl.aiwl2027.com"
+        return "aiwl2027.com"
     }
 
     public static func validate(
@@ -385,6 +405,8 @@ public final class FdbFeatureFlags: @unchecked Sendable {
         public var registrationMode: String
         public var contactNoteLengthLimit: Int
         public var loginLogoTgsUrl: String?
+        public var mediaCdnBaseUrl: String?
+        public var voiceCallPolicy: String
         public var miniappInsecureHosts: Set<String>
         public var miniappRoutes: [MiniAppRoute]
 
@@ -396,6 +418,8 @@ public final class FdbFeatureFlags: @unchecked Sendable {
             registrationMode: String = "",
             contactNoteLengthLimit: Int = Snapshot.defaultContactNoteLengthLimit,
             loginLogoTgsUrl: String? = nil,
+            mediaCdnBaseUrl: String? = nil,
+            voiceCallPolicy: String = "",
             miniappInsecureHosts: Set<String> = [],
             miniappRoutes: [MiniAppRoute] = []
         ) {
@@ -406,6 +430,8 @@ public final class FdbFeatureFlags: @unchecked Sendable {
             self.registrationMode = registrationMode
             self.contactNoteLengthLimit = contactNoteLengthLimit
             self.loginLogoTgsUrl = loginLogoTgsUrl
+            self.mediaCdnBaseUrl = mediaCdnBaseUrl
+            self.voiceCallPolicy = voiceCallPolicy
             self.miniappInsecureHosts = miniappInsecureHosts
             self.miniappRoutes = miniappRoutes
         }
@@ -517,6 +543,23 @@ public final class FdbFeatureFlags: @unchecked Sendable {
             return parsed.allowVoiceCall || parsed.allowVideoCall
         }
         return false
+    }
+
+    /// Controls visibility of the bottom "通话" tab.
+    /// When global voice calling is off (default policy `admin_to_member` or `disabled`),
+    /// hide the bottom Calls tab even for admins (admins keep 1v1 profile/chat-header call initiation).
+    public static func callsTabEnabled(in appConfiguration: AppConfiguration) -> Bool {
+        guard let parsed = Self.parse(appConfiguration: appConfiguration) else {
+            return false
+        }
+        let policy = parsed.voiceCallPolicy.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        if !policy.isEmpty {
+            if policy == "all_users" || policy == "all" || policy == "everyone" {
+                return parsed.allowVoiceCall || parsed.allowVideoCall
+            }
+            return parsed.allowVideoCall
+        }
+        return (!parsed.isAdmin && parsed.allowVoiceCall) || parsed.allowVideoCall
     }
 
     public static func normalizeHost(_ raw: String) -> String {
@@ -724,6 +767,8 @@ public final class FdbFeatureFlags: @unchecked Sendable {
         var parsedRegistrationMode = ""
         var parsedContactNoteLengthLimit = Snapshot.defaultContactNoteLengthLimit
         var parsedLoginLogoTgsUrl: String? = nil
+        var parsedMediaCdnBaseUrl: String? = nil
+        var parsedVoiceCallPolicy = ""
         var parsedMiniappInsecureHosts: Set<String> = []
         var parsedMiniappRoutes: [Snapshot.MiniAppRoute] = []
         var sawFdbKey = false
@@ -763,6 +808,19 @@ public final class FdbFeatureFlags: @unchecked Sendable {
                 if case let .string(rawUrl) = value {
                     parsedLoginLogoTgsUrl = rawUrl.trimmingCharacters(in: .whitespacesAndNewlines)
                 }
+            } else if key == "fdb_media_cdn_base_url" {
+                sawFdbKey = true
+                if case let .string(rawUrl) = value {
+                    let trimmed = rawUrl.trimmingCharacters(in: .whitespacesAndNewlines)
+                    if !trimmed.isEmpty {
+                        parsedMediaCdnBaseUrl = trimmed.hasSuffix("/") ? String(trimmed.dropLast()) : trimmed
+                    }
+                }
+            } else if key == "fdb_voice_call_policy" {
+                sawFdbKey = true
+                if case let .string(policy) = value {
+                    parsedVoiceCallPolicy = policy.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+                }
             } else if key == "fdb_miniapp_insecure_hosts" {
                 sawFdbKey = true
                 parsedMiniappInsecureHosts = Self.parseHostSet(value)
@@ -796,6 +854,8 @@ public final class FdbFeatureFlags: @unchecked Sendable {
             registrationMode: parsedRegistrationMode,
             contactNoteLengthLimit: parsedContactNoteLengthLimit,
             loginLogoTgsUrl: parsedLoginLogoTgsUrl,
+            mediaCdnBaseUrl: parsedMediaCdnBaseUrl,
+            voiceCallPolicy: parsedVoiceCallPolicy,
             miniappInsecureHosts: parsedMiniappInsecureHosts,
             miniappRoutes: parsedMiniappRoutes
         )
@@ -883,24 +943,28 @@ public final class FdbFeatureFlags: @unchecked Sendable {
             }
             self.lock.unlock()
         } else {
-            // Safely clear any stale admin status / invite code / SSL host whitelist when server appConfiguration has no fdb_* keys.
+            // Safely clear any stale admin status / invite code / SSL host whitelist / CDN / voice call policy when server appConfiguration has no fdb_* keys.
             self.lock.lock()
             if let accountId = accountId {
-                if var existing = self.accountSnapshots[accountId], (existing.isAdmin || !existing.adminInviteCode.isEmpty || !existing.miniappInsecureHosts.isEmpty || !existing.miniappRoutes.isEmpty) {
+                if var existing = self.accountSnapshots[accountId], (existing.isAdmin || !existing.adminInviteCode.isEmpty || !existing.miniappInsecureHosts.isEmpty || !existing.miniappRoutes.isEmpty || existing.mediaCdnBaseUrl != nil || !existing.voiceCallPolicy.isEmpty) {
                     existing.isAdmin = false
                     existing.adminInviteCode = ""
                     existing.miniappInsecureHosts = []
                     existing.miniappRoutes = []
+                    existing.mediaCdnBaseUrl = nil
+                    existing.voiceCallPolicy = ""
                     self.accountSnapshots[accountId] = existing
                     if self.activeAccountId == accountId {
                         shouldNotify = true
                     }
                 }
-            } else if self.defaultSnapshot.isAdmin || !self.defaultSnapshot.adminInviteCode.isEmpty || !self.defaultSnapshot.miniappInsecureHosts.isEmpty || !self.defaultSnapshot.miniappRoutes.isEmpty {
+            } else if self.defaultSnapshot.isAdmin || !self.defaultSnapshot.adminInviteCode.isEmpty || !self.defaultSnapshot.miniappInsecureHosts.isEmpty || !self.defaultSnapshot.miniappRoutes.isEmpty || self.defaultSnapshot.mediaCdnBaseUrl != nil || !self.defaultSnapshot.voiceCallPolicy.isEmpty {
                 self.defaultSnapshot.isAdmin = false
                 self.defaultSnapshot.adminInviteCode = ""
                 self.defaultSnapshot.miniappInsecureHosts = []
                 self.defaultSnapshot.miniappRoutes = []
+                self.defaultSnapshot.mediaCdnBaseUrl = nil
+                self.defaultSnapshot.voiceCallPolicy = ""
                 if self.activeAccountId == nil {
                     shouldNotify = true
                 }
@@ -929,6 +993,8 @@ public final class FdbFeatureFlags: @unchecked Sendable {
     public var serverVersion: String { currentSnapshot.serverVersion }
     public var registrationMode: String { currentSnapshot.registrationMode }
     public var loginLogoTgsUrl: String? { currentSnapshot.loginLogoTgsUrl }
+    public var mediaCdnBaseUrl: String? { currentSnapshot.mediaCdnBaseUrl }
+    public var voiceCallPolicy: String { currentSnapshot.voiceCallPolicy }
     public var miniappInsecureHosts: Set<String> { currentSnapshot.miniappInsecureHosts }
 
     public func isMiniappInsecureHostAllowed(_ host: String, accountId: AccountRecordId? = nil) -> Bool {

@@ -48,31 +48,8 @@ func settingsItems(data: PeerInfoScreenData?, context: AccountContext, presentat
         setPhotoTitle = presentationData.strings.Settings_SetProfilePhotoOrVideo
     }
     
-    var setStatusTitle: String = ""
-    let displaySetStatus: Bool
-    var hasEmojiStatus = false
-    if case let .user(peer) = data.peer, peer.isPremium {
-        if peer.emojiStatus != nil {
-            hasEmojiStatus = true
-            setStatusTitle = presentationData.strings.PeerInfo_ChangeEmojiStatus
-        } else {
-            setStatusTitle = presentationData.strings.PeerInfo_SetEmojiStatus
-        }
-        displaySetStatus = true
-    } else {
-        displaySetStatus = false
-    }
-    
+    // FaDianBao: hide Premium-only Emoji Status and Profile Color actions.
     let fdbFlags = FdbFeatureFlags.shared.snapshot(for: context.account.id)
-    if displaySetStatus && fdbFlags.allowChangeProfile {
-        items[.edit]!.append(PeerInfoScreenActionItem(id: 0, text: setStatusTitle, icon: UIImage(bundleImageName: hasEmojiStatus ? "Settings/EditEmojiStatus" : "Settings/SetEmojiStatus"), action: {
-            interaction.openSettings(.emojiStatus)
-        }))
-        
-        items[.edit]!.append(PeerInfoScreenActionItem(id: 1, text: presentationData.strings.PeerInfo_ChangeProfileColor, icon: UIImage(bundleImageName: "Premium/BoostPerk/CoverColor"), action: {
-            interaction.openSettings(.profileColor)
-        }))
-    }
     
     if fdbFlags.allowChangeAvatar {
         items[.edit]!.append(PeerInfoScreenActionItem(id: 2, text: setPhotoTitle, icon: UIImage(bundleImageName: "Settings/SetAvatar"), action: {

@@ -2473,10 +2473,11 @@ public final class ChatHistoryListNodeImpl: ASDisplayNode, ChatHistoryNode, Chat
                     }
                 }
                 
+                let _ = (suggestAudioTranscription, audioTranscriptionProvidedByBoost)
                 let alwaysDisplayTranscribeButton = ChatMessageItemAssociatedData.DisplayTranscribeButton(
-                    canBeDisplayed: suggestAudioTranscription.0 < 2,
-                    displayForNotConsumed: suggestAudioTranscription.1,
-                    providedByGroupBoost: audioTranscriptionProvidedByBoost
+                    canBeDisplayed: false,
+                    displayForNotConsumed: false,
+                    providedByGroupBoost: false
                 )
                 
                 var translateToLanguage: (fromLang: String, toLang: String)?

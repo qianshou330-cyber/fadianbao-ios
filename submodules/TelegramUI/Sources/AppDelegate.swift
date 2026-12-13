@@ -229,12 +229,18 @@ private func extractAccountManagerState(records: AccountRecordsView<TelegramAcco
 }
 
 @objc(AppDelegate) class AppDelegate: UIResponder, UIApplicationDelegate, PKPushRegistryDelegate, UNUserNotificationCenterDelegate, URLSessionDelegate, URLSessionTaskDelegate {
+    static weak var sharedInstance: AppDelegate?
+
     @objc var window: UIWindow?
     var nativeWindow: (UIWindow & WindowHost)?
     var mainWindow: Window1!
     private var statusBarHost: ApplicationStatusBarHost?
     private var dataImportSplash: LegacyDataImportSplash?
     private var memoryUsageOverlayView: UILabel?
+    private var didAttachWindowToScene: Bool = false
+    private var startupBrandSplashView: UIView?
+    private var hasPresentedInitialScreen: Bool = false
+    private var startupRootPath: String?
     
     private let crashReportPromptDisposable = MetaDisposable()
     private var buildConfig: BuildConfig?
@@ -320,10 +326,10 @@ private func extractAccountManagerState(records: AccountRecordsView<TelegramAcco
     }
 
     private func presentStartupAlert(_ alertController: UIAlertController) {
-        let usesScenes = Bundle.main.object(forInfoDictionaryKey: "UIApplicationSceneManifest") != nil
-        if !usesScenes {
+        if !self.usesSceneLifecycle {
             self.window?.frame = UIScreen.main.bounds
             self.mainWindow?.updateDeviceMetrics()
+            self.mainWindow?.synchronizeLayoutToHostBounds()
             self.window?.makeKeyAndVisible()
             self.mainWindow?.presentNative(alertController)
         } else if self.window?.windowScene != nil {
@@ -331,6 +337,91 @@ private func extractAccountManagerState(records: AccountRecordsView<TelegramAcco
         } else {
             self.pendingStartupAlert = alertController
         }
+    }
+
+    private func makeStartupBrandSplashView(isDark: Bool) -> UIView {
+        let splashView = UIView()
+        splashView.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+        splashView.isUserInteractionEnabled = false
+        splashView.backgroundColor = isDark
+            ? UIColor(red: 0.09, green: 0.11, blue: 0.15, alpha: 1.0)
+            : UIColor.white
+
+        let stack = UIStackView()
+        stack.axis = .vertical
+        stack.alignment = .center
+        stack.spacing = 14.0
+        stack.translatesAutoresizingMaskIntoConstraints = false
+
+        let iconContainer = UIView()
+        iconContainer.translatesAutoresizingMaskIntoConstraints = false
+        iconContainer.backgroundColor = UIColor(red: 0.16, green: 0.54, blue: 0.96, alpha: 1.0)
+        iconContainer.layer.cornerRadius = 20.0
+        iconContainer.clipsToBounds = true
+
+        let iconImageView = UIImageView()
+        iconImageView.translatesAutoresizingMaskIntoConstraints = false
+        if let appIcon = UIImage(bundleImageName: "BlueIcon") ?? UIImage(named: "AppIcon") {
+            iconImageView.image = appIcon
+            iconImageView.contentMode = .scaleAspectFill
+            iconContainer.addSubview(iconImageView)
+            NSLayoutConstraint.activate([
+                iconImageView.topAnchor.constraint(equalTo: iconContainer.topAnchor),
+                iconImageView.bottomAnchor.constraint(equalTo: iconContainer.bottomAnchor),
+                iconImageView.leadingAnchor.constraint(equalTo: iconContainer.leadingAnchor),
+                iconImageView.trailingAnchor.constraint(equalTo: iconContainer.trailingAnchor)
+            ])
+        } else {
+            if #available(iOS 13.0, *) {
+                iconImageView.image = UIImage(systemName: "paperplane.fill")
+            }
+            iconImageView.tintColor = .white
+            iconImageView.contentMode = .scaleAspectFit
+            iconContainer.addSubview(iconImageView)
+            NSLayoutConstraint.activate([
+                iconImageView.centerXAnchor.constraint(equalTo: iconContainer.centerXAnchor),
+                iconImageView.centerYAnchor.constraint(equalTo: iconContainer.centerYAnchor),
+                iconImageView.widthAnchor.constraint(equalToConstant: 40.0),
+                iconImageView.heightAnchor.constraint(equalToConstant: 40.0)
+            ])
+        }
+
+        let titleLabel = UILabel()
+        titleLabel.text = "发电报"
+        titleLabel.font = Font.semibold(22.0)
+        titleLabel.textColor = isDark ? UIColor(white: 0.96, alpha: 1.0) : UIColor(white: 0.12, alpha: 1.0)
+
+        let subtitleLabel = UILabel()
+        subtitleLabel.text = "正在启动…"
+        subtitleLabel.font = Font.regular(13.0)
+        subtitleLabel.textColor = isDark ? UIColor(white: 0.65, alpha: 1.0) : UIColor(white: 0.50, alpha: 1.0)
+
+        stack.addArrangedSubview(iconContainer)
+        stack.addArrangedSubview(titleLabel)
+        stack.addArrangedSubview(subtitleLabel)
+        splashView.addSubview(stack)
+
+        NSLayoutConstraint.activate([
+            iconContainer.widthAnchor.constraint(equalToConstant: 76.0),
+            iconContainer.heightAnchor.constraint(equalToConstant: 76.0),
+            stack.centerXAnchor.constraint(equalTo: splashView.centerXAnchor),
+            stack.centerYAnchor.constraint(equalTo: splashView.centerYAnchor, constant: -16.0)
+        ])
+
+        return splashView
+    }
+
+    private func dismissStartupBrandSplash() {
+        self.hasPresentedInitialScreen = true
+        guard let splashView = self.startupBrandSplashView else {
+            return
+        }
+        self.startupBrandSplashView = nil
+        UIView.animate(withDuration: 0.22, animations: {
+            splashView.alpha = 0.0
+        }, completion: { _ in
+            splashView.removeFromSuperview()
+        })
     }
     
     private var pendingUrlSessionBackgroundEventsCompletion: (() -> Void)?
@@ -358,6 +449,7 @@ private func extractAccountManagerState(records: AccountRecordsView<TelegramAcco
     private var recaptchaClientsBySiteKey: [String: Promise<RecaptchaClient>] = [:]
         
     func application(_ application: UIApplication, didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]? = nil) -> Bool {
+        AppDelegate.sharedInstance = self
         precondition(!testIsLaunched)
         testIsLaunched = true
         CrashReportCollector.shared.start()
@@ -443,20 +535,24 @@ private func extractAccountManagerState(records: AccountRecordsView<TelegramAcco
         let statusBarHost = ApplicationStatusBarHost(scene: window.windowScene)
         self.statusBarHost = statusBarHost
         self.mainWindow = Window1(hostView: hostView, statusBarHost: statusBarHost)
+        var initialLaunchIsDark = false
         if let traitCollection = window.rootViewController?.traitCollection {
             if #available(iOS 13.0, *) {
                 switch traitCollection.userInterfaceStyle {
                 case .light, .unspecified:
-                    hostView.containerView.backgroundColor = UIColor.white
+                    initialLaunchIsDark = false
                 default:
-                    hostView.containerView.backgroundColor = UIColor.black
+                    initialLaunchIsDark = true
                 }
-            } else {
-                hostView.containerView.backgroundColor = UIColor.white
             }
-        } else {
-            hostView.containerView.backgroundColor = UIColor.white
         }
+        hostView.containerView.backgroundColor = initialLaunchIsDark
+            ? UIColor(red: 0.09, green: 0.11, blue: 0.15, alpha: 1.0)
+            : UIColor.white
+        let splashView = self.makeStartupBrandSplashView(isDark: initialLaunchIsDark)
+        splashView.frame = hostView.containerView.bounds
+        hostView.containerView.addSubview(splashView)
+        self.startupBrandSplashView = splashView
         self.window = window
         self.nativeWindow = window
         
@@ -582,7 +678,27 @@ private func extractAccountManagerState(records: AccountRecordsView<TelegramAcco
         try! PasscodeEnvironment.shared.configure(PasscodeConfiguration(appGroupIdentifier: appGroupName, processRole: .mainApp, biometricKeychainService: walletBiometricKeychainService), privateAccessGroup: {
             BuildConfig.keychainAccessGroup(baseAppBundleId: baseAppBundleId)
         })
-        let entitledAppGroupUrl = FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: appGroupName)
+        func probeWritableDirectory(_ url: URL) -> Bool {
+            do {
+                try FileManager.default.createDirectory(at: url, withIntermediateDirectories: true, attributes: nil)
+                let probeUrl = url.appendingPathComponent(".write_probe")
+                try Data("ok".utf8).write(to: probeUrl, options: .atomic)
+                try? FileManager.default.removeItem(at: probeUrl)
+                return true
+            } catch {
+                return false
+            }
+        }
+        let rawEntitledAppGroupUrl = FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: appGroupName)
+        let entitledAppGroupUrl: URL?
+        if let candidate = rawEntitledAppGroupUrl, probeWritableDirectory(candidate) {
+            entitledAppGroupUrl = candidate
+        } else {
+            if let candidate = rawEntitledAppGroupUrl {
+                NSLog("[FdbStartup] App Group %@ returned non-writable container at %@; falling back to isolated Application Support container", appGroupName, candidate.path)
+            }
+            entitledAppGroupUrl = nil
+        }
         let hasEntitledAppGroup = entitledAppGroupUrl != nil
         self.hasEntitledAppGroup = hasEntitledAppGroup
         let maybeAppGroupUrl: URL?
@@ -590,8 +706,8 @@ private func extractAccountManagerState(records: AccountRecordsView<TelegramAcco
             maybeAppGroupUrl = entitledAppGroupUrl
         } else if let appSupportUrl = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first {
             // Re-signed real-device IPAs (enterprise/super/personal/ESign/Sideloadly/TrollStore) often lack
-            // an exact group.<BundleID> entitlement. Fall back to an isolated sandbox directory under
-            // Application Support so performAppGroupUpgrades never touches NSHomeDirectory() or Documents/.
+            // an exact group.<BundleID> entitlement or return a non-writable container. Fall back to an isolated
+            // sandbox directory under Application Support so performAppGroupUpgrades never touches NSHomeDirectory() or Documents/.
             var fallbackGroupUrl = appSupportUrl.appendingPathComponent("fdb-group-container", isDirectory: true)
             do {
                 try FileManager.default.createDirectory(at: fallbackGroupUrl, withIntermediateDirectories: true, attributes: nil)
@@ -610,7 +726,8 @@ private func extractAccountManagerState(records: AccountRecordsView<TelegramAcco
         
         let buildConfig = BuildConfig(baseAppBundleId: baseAppBundleId)
         self.buildConfig = buildConfig
-        let signatureDict = BuildConfigExtra.signatureDict()
+        // FaDianBao: skip raw main-thread Mach-O LC_CODE_SIGNATURE parsing (BuildConfigExtra.signatureDict()),
+        // which always returns empty under BoringSSL and can crash on third-party resigned Mach-O binaries.
         
         let apiId: Int32 = buildConfig.apiId
         let apiHash: String = buildConfig.apiHash
@@ -646,7 +763,7 @@ private func extractAccountManagerState(records: AccountRecordsView<TelegramAcco
                 tokenEnvironment = "production"
                 #endif
                 
-                let data = buildConfig.bundleData(withAppToken: token, tokenType: "apns", tokenEnvironment: tokenEnvironment, signatureDict: signatureDict)
+                let data = buildConfig.bundleData(withAppToken: token, tokenType: "apns", tokenEnvironment: tokenEnvironment, signatureDict: [:])
                 if let data = data, let _ = String(data: data, encoding: .utf8) {
                 } else {
                     Logger.shared.log("data", "can't deserialize")
@@ -759,6 +876,7 @@ private func extractAccountManagerState(records: AccountRecordsView<TelegramAcco
         } else {
             rootPath = rootPathForBasePath(appGroupUrl.path)
         }
+        self.startupRootPath = rootPath
         // Synchronously ensure rootPath exists before .tempkey creation and backup exclusion
         // so cold-start encryption initialization never races with async performAppGroupUpgrades.
         let _ = try? FileManager.default.createDirectory(atPath: rootPath, withIntermediateDirectories: true, attributes: nil)
@@ -1462,7 +1580,7 @@ private func extractAccountManagerState(records: AccountRecordsView<TelegramAcco
             |> deliverOnMainQueue
             |> map { accountAndSettings -> AuthorizedApplicationContext? in
                 return accountAndSettings.flatMap { context, callListSettings in
-                    let initialShowCallsTab = FdbFeatureFlags.callsEnabled(in: context.currentAppConfiguration.with { $0 }) && (callListSettings._showTab ?? true)
+                    let initialShowCallsTab = FdbFeatureFlags.callsTabEnabled(in: context.currentAppConfiguration.with { $0 }) && (callListSettings._showTab ?? true)
                     return AuthorizedApplicationContext(sharedApplicationContext: sharedApplicationContext, mainWindow: self.mainWindow, context: context as! AccountContextImpl, accountManager: sharedApplicationContext.sharedContext.accountManager, showCallsTab: initialShowCallsTab, reinitializedNotificationSettings: {
                         let _ = (self.context.get()
                         |> take(1)
@@ -1567,6 +1685,7 @@ private func extractAccountManagerState(records: AccountRecordsView<TelegramAcco
 
                     self.mainWindow.debugAction = nil
                     self.mainWindow.viewController = context.rootController
+                    self.dismissStartupBrandSplash()
                     
                     #if DEBUG
                     if firstTime {
@@ -1665,6 +1784,7 @@ private func extractAccountManagerState(records: AccountRecordsView<TelegramAcco
                 |> deliverOnMainQueue).start(next: { _ in
                     progressDisposable.dispose()
                     self.mainWindow.present(context.rootController, on: .root)
+                    self.dismissStartupBrandSplash()
                 }))
             } else {
                 authContextReadyDisposable.set(nil)
@@ -1895,6 +2015,7 @@ private func extractAccountManagerState(records: AccountRecordsView<TelegramAcco
         if !self.usesSceneLifecycle {
             self.window?.frame = UIScreen.main.bounds
             self.mainWindow?.updateDeviceMetrics()
+            self.mainWindow?.synchronizeLayoutToHostBounds()
             self.window?.makeKeyAndVisible()
             if let pendingStartupAlert = self.pendingStartupAlert {
                 self.pendingStartupAlert = nil
@@ -1902,13 +2023,125 @@ private func extractAccountManagerState(records: AccountRecordsView<TelegramAcco
                     self?.mainWindow?.presentNative(pendingStartupAlert)
                 }
             }
+        } else {
+            // Layer 1 watchdog: if a third-party resigning dylib hijacks UIApplication.shared.delegate
+            // or drops the initial SceneDelegate callback, proactively attach any active UIWindowScene
+            // after 0.6s or fall back to non-scene key window presentation.
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) { [weak self] in
+                guard let self, !self.didAttachWindowToScene else {
+                    return
+                }
+                if let windowScene = UIApplication.shared.connectedScenes
+                    .compactMap({ $0 as? UIWindowScene })
+                    .first(where: { $0.session.role == .windowApplication }) {
+                    NSLog("[FdbStartup] 0.6s scene watchdog attaching missed UIWindowScene")
+                    self.attach(scene: windowScene, connectionOptions: nil)
+                } else {
+                    NSLog("[FdbStartup] 0.6s scene watchdog found no UIWindowScene; forcing non-scene window presentation")
+                    self.window?.frame = UIScreen.main.bounds
+                    self.mainWindow?.updateDeviceMetrics()
+                    self.mainWindow?.synchronizeLayoutToHostBounds()
+                    self.window?.makeKeyAndVisible()
+                    if let pendingStartupAlert = self.pendingStartupAlert {
+                        self.pendingStartupAlert = nil
+                        DispatchQueue.main.async { [weak self] in
+                            self?.mainWindow?.presentNative(pendingStartupAlert)
+                        }
+                    }
+                }
+            }
+        }
+
+        // Layer 5 startup self-healing watchdog: recover cleanly if neither authorized nor auth screen
+        // has presented within 4s (and offer interactive local reset at 7s).
+        if !isUITest {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 4.0) { [weak self] in
+                guard let self, !self.hasPresentedInitialScreen else {
+                    return
+                }
+                NSLog("[FdbStartup] 4.0s startup watchdog fired (context=\(self.contextValue != nil), authContext=\(self.authContextValue != nil)); attempting auth recovery")
+                if self.contextValue == nil && self.authContextValue == nil {
+                    let _ = (self.sharedContextPromise.get()
+                    |> take(1)
+                    |> deliverOnMainQueue).start(next: { sharedAppContext in
+                        let testingEnv = sharedAppContext.sharedContext.testingEnvironment
+                        let _ = (sharedAppContext.sharedContext.accountManager.transaction { transaction in
+                            transaction.removeAuth()
+                        }
+                        |> deliverOnMainQueue).start(completed: {
+                            sharedAppContext.sharedContext.beginNewAuth(testingEnvironment: testingEnv)
+                        })
+                    })
+                }
+            }
+
+            DispatchQueue.main.asyncAfter(deadline: .now() + 7.0) { [weak self] in
+                guard let self, !self.hasPresentedInitialScreen else {
+                    return
+                }
+                NSLog("[FdbStartup] 7.0s startup watchdog fired; presenting startup recovery alert")
+                self.dismissStartupBrandSplash()
+                let alertController = UIAlertController(
+                    title: "正在修复本地启动数据",
+                    message: "检测到本地启动数据加载异常，点击下方按钮可重置本地启动缓存并直接进入登录页面。",
+                    preferredStyle: .alert
+                )
+                alertController.addAction(UIAlertAction(title: "重置并进入登录", style: .destructive, handler: { [weak self] _ in
+                    guard let self else {
+                        return
+                    }
+                    let rootPath = self.startupRootPath
+                    if let rootPath = rootPath, let items = try? FileManager.default.contentsOfDirectory(atPath: rootPath) {
+                        for item in items where item.hasPrefix("account-") {
+                            let _ = try? FileManager.default.removeItem(atPath: rootPath + "/" + item)
+                        }
+                    }
+                    let _ = (self.sharedContextPromise.get()
+                    |> map(Optional.init)
+                    |> take(1)
+                    |> timeout(0.5, queue: .mainQueue(), alternate: .single(nil))
+                    |> deliverOnMainQueue).start(next: { [weak self] maybeSharedAppContext in
+                        if let sharedAppContext = maybeSharedAppContext {
+                            let testingEnv = sharedAppContext.sharedContext.testingEnvironment
+                            let _ = (sharedAppContext.sharedContext.accountManager.transaction { transaction in
+                                for record in transaction.getRecords() {
+                                    transaction.updateRecord(record.id, { _ in return nil })
+                                }
+                                transaction.removeAuth()
+                            }
+                            |> deliverOnMainQueue).start(completed: {
+                                sharedAppContext.sharedContext.beginNewAuth(testingEnvironment: testingEnv)
+                            })
+                        } else {
+                            if let rootPath = rootPath {
+                                let _ = try? FileManager.default.removeItem(atPath: rootPath + "/accounts-metadata")
+                            }
+                            let restartAlert = UIAlertController(
+                                title: "本地数据已重置",
+                                message: "请重新打开发电报以进入登录页面。",
+                                preferredStyle: .alert
+                            )
+                            restartAlert.addAction(UIAlertAction(title: "确定", style: .default, handler: nil))
+                            self?.presentStartupAlert(restartAlert)
+                        }
+                    })
+                }))
+                alertController.addAction(UIAlertAction(title: "继续等待", style: .cancel, handler: nil))
+                self.presentStartupAlert(alertController)
+            }
         }
                 
         return true
     }
 
     private var usesSceneLifecycle: Bool {
-        return Bundle.main.object(forInfoDictionaryKey: "UIApplicationSceneManifest") != nil
+        guard let manifest = Bundle.main.object(forInfoDictionaryKey: "UIApplicationSceneManifest") as? [String: Any],
+              let configs = manifest["UISceneConfigurations"] as? [String: Any],
+              let appScenes = configs["UIWindowSceneSessionRoleApplication"] as? [[String: Any]],
+              !appScenes.isEmpty else {
+            return false
+        }
+        return true
     }
 
     func applicationWillResignActive(_ application: UIApplication) {
@@ -1958,7 +2191,17 @@ private func extractAccountManagerState(records: AccountRecordsView<TelegramAcco
         return configuration
     }
 
-    func attach(scene: UIWindowScene, connectionOptions: UIScene.ConnectionOptions) {
+    func attach(scene: UIWindowScene, connectionOptions: UIScene.ConnectionOptions? = nil) {
+        if self.didAttachWindowToScene && self.window?.windowScene === scene && connectionOptions == nil {
+            self.mainWindow?.updateDeviceMetrics()
+            self.mainWindow?.synchronizeLayoutToHostBounds()
+            if let splashView = self.startupBrandSplashView, let containerBounds = self.mainWindow?.hostView.containerView.bounds, !containerBounds.isEmpty {
+                splashView.frame = containerBounds
+            }
+            self.window?.makeKeyAndVisible()
+            return
+        }
+        self.didAttachWindowToScene = true
         self.statusBarHost?.scene = scene
         self.window?.windowScene = scene
         if let window = self.window {
@@ -1989,6 +2232,10 @@ private func extractAccountManagerState(records: AccountRecordsView<TelegramAcco
         }
 
         self.mainWindow?.updateDeviceMetrics()
+        self.mainWindow?.synchronizeLayoutToHostBounds()
+        if let splashView = self.startupBrandSplashView, let containerBounds = self.mainWindow?.hostView.containerView.bounds, !containerBounds.isEmpty {
+            splashView.frame = containerBounds
+        }
         self.window?.makeKeyAndVisible()
 
         if let pendingStartupAlert = self.pendingStartupAlert {
@@ -1998,21 +2245,23 @@ private func extractAccountManagerState(records: AccountRecordsView<TelegramAcco
             }
         }
 
-        for context in connectionOptions.urlContexts {
-            let url = context.url
-            if let buildConfig = self.buildConfig, url.scheme == "tg" || url.scheme == "fdb" || url.scheme == "ton" || url.scheme == buildConfig.appSpecificUrlScheme || WalletContext.isTonConnectUrl(url.absoluteString) {
-                self.openUrlWhenReady(url: url, external: true)
-            } else {
-                self.handleOpenURL(url)
+        if let connectionOptions = connectionOptions {
+            for context in connectionOptions.urlContexts {
+                let url = context.url
+                if let buildConfig = self.buildConfig, url.scheme == "tg" || url.scheme == "fdb" || url.scheme == "ton" || url.scheme == buildConfig.appSpecificUrlScheme || WalletContext.isTonConnectUrl(url.absoluteString) {
+                    self.openUrlWhenReady(url: url, external: true)
+                } else {
+                    self.handleOpenURL(url)
+                }
             }
-        }
 
-        for userActivity in connectionOptions.userActivities {
-            self.handleUserActivity(userActivity)
-        }
+            for userActivity in connectionOptions.userActivities {
+                self.handleUserActivity(userActivity)
+            }
 
-        if let shortcutItem = connectionOptions.shortcutItem {
-            self.handleShortcutItem(shortcutItem, completionHandler: { _ in })
+            if let shortcutItem = connectionOptions.shortcutItem {
+                self.handleShortcutItem(shortcutItem, completionHandler: { _ in })
+            }
         }
     }
     

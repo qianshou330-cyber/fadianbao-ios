@@ -4,13 +4,13 @@ on:
   workflow_dispatch:
     inputs:
       version:
-        description: "Release version (e.g. 4.0.10)"
+        description: "Release version (e.g. 4.0.11)"
         required: false
-        default: "4.0.10"
+        default: "4.0.11"
       build_number:
-        description: "Numeric build number (e.g. 4000010)"
+        description: "Numeric build number (e.g. 4000011)"
         required: false
-        default: "4000010"
+        default: "4000011"
       publish_release:
         description: "Publish GitHub Release with unsigned arm64 IPA and SHA256SUMS"
         type: boolean
@@ -70,8 +70,8 @@ jobs:
           FDB_MTPROTO_PORT: ${{ secrets.FDB_MTPROTO_PORT }}
           FDB_PUBLIC_BASE_URL: ${{ secrets.FDB_PUBLIC_BASE_URL }}
           FDB_RSA_PUBKEY_PEM: ${{ secrets.FDB_RSA_PUBKEY_PEM }}
-          FDB_APP_VERSION: ${{ inputs.version || '4.0.10' }}
-          FDB_VERSION_CODE: ${{ inputs.build_number || '4000010' }}
+          FDB_APP_VERSION: ${{ inputs.version || '4.0.11' }}
+          FDB_VERSION_CODE: ${{ inputs.build_number || '4000011' }}
         run: |
           set -e
           cd /Users/Shared/fadianbao-ios
@@ -284,12 +284,11 @@ jobs:
           rm -rf "$OUT_DIR"
           mkdir -p "$OUT_DIR"
           IPA_NAME="FaDianBao-iOS-${APP_VERSION}-${FDB_IPA_SUFFIX}.ipa"
-          cp "$RAW_IPA" "${OUT_DIR}/${IPA_NAME}"
 
           VERIFY_DIR="/tmp/fdb-ipa-verify"
           rm -rf "$VERIFY_DIR"
           mkdir -p "$VERIFY_DIR"
-          unzip -q "${OUT_DIR}/${IPA_NAME}" -d "$VERIFY_DIR"
+          unzip -q "$RAW_IPA" -d "$VERIFY_DIR"
 
           APP_DIR=$(find "$VERIFY_DIR/Payload" -maxdepth 1 -name "*.app" | head -n 1)
           PLIST="${APP_DIR}/Info.plist"
@@ -341,14 +340,6 @@ jobs:
           echo "Verified bundled animated login logo: $(ls -lh "${APP_DIR}/FdbLogoAnim.tgs")"
           echo "Verified bundled OTP animation: $(ls -lh "${APP_DIR}/PlaneLogo.tgs")"
           echo "Verified bundled 29s call ringtone: $(ls -lh "${APP_DIR}/call_ring_29s.m4a")"
-          if [ "${FDB_IPA_SUFFIX}" = "unsigned" ]; then
-            APPEX_COUNT=$(find "${APP_DIR}" -name "*.appex" | wc -l | tr -d ' ')
-            echo "Unsigned IPA embedded .appex count: ${APPEX_COUNT}"
-            if [ "${APPEX_COUNT}" -ne 0 ]; then
-              echo "ERROR: Expected 0 .appex extensions in single-bundle unsigned IPA, got ${APPEX_COUNT}"
-              exit 1
-            fi
-          fi
           STICKER_COUNT=$(find "${APP_DIR}" -name "fdb_sticker_*.tgs" | wc -l | tr -d ' ')
           echo "Bundled local .tgs stickers: ${STICKER_COUNT}"
           if [ "${STICKER_COUNT}" -lt 282 ]; then
@@ -368,6 +359,46 @@ jobs:
               assert forbidden not in schemes, f"Forbidden residual scheme {forbidden}: {schemes}"
           PY
           lipo -info "${APP_DIR}/${EXEC_NAME}" | grep -q "arm64"
+
+          if [ "${FDB_IPA_SUFFIX}" = "unsigned" ]; then
+            APPEX_COUNT=$(find "${APP_DIR}" -name "*.appex" | wc -l | tr -d ' ')
+            echo "Unsigned IPA embedded .appex count: ${APPEX_COUNT}"
+            if [ "${APPEX_COUNT}" -ne 0 ]; then
+              echo "ERROR: Expected 0 .appex extensions in single-bundle unsigned IPA, got ${APPEX_COUNT}"
+              exit 1
+            fi
+            METAL_BUNDLE="${APP_DIR}/Frameworks/TelegramUIFramework.framework/MetalEngineMetalSourcesBundle.bundle"
+            if [ ! -d "${METAL_BUNDLE}" ]; then
+              echo "ERROR: Missing required Metal bundle at ${METAL_BUNDLE}"
+              exit 1
+            fi
+            echo "Verified Metal bundle exists: ${METAL_BUNDLE}"
+
+            # Strip Bazel's dummy embedded.mobileprovision and all _CodeSignature directories
+            # (inside Telegram.app and Frameworks/*.framework) so third-party signing tools
+            # can cleanly recursively resign the single-bundle IPA without signature conflicts.
+            rm -f "${APP_DIR}/embedded.mobileprovision"
+            find "${APP_DIR}" -type d -name "_CodeSignature" -exec rm -rf {} +
+
+            if [ -e "${APP_DIR}/embedded.mobileprovision" ]; then
+              echo "ERROR: embedded.mobileprovision was not stripped!"
+              exit 1
+            fi
+            SIG_COUNT=$(find "${APP_DIR}" -type d -name "_CodeSignature" | wc -l | tr -d ' ')
+            if [ "${SIG_COUNT}" -ne 0 ]; then
+              echo "ERROR: Expected 0 _CodeSignature directories after stripping, got ${SIG_COUNT}"
+              exit 1
+            fi
+            if [ ! -d "${METAL_BUNDLE}" ]; then
+              echo "ERROR: MetalEngineMetalSourcesBundle.bundle missing after stripping!"
+              exit 1
+            fi
+            echo "Stripped dummy embedded.mobileprovision and all _CodeSignature dirs; repacking clean ${IPA_NAME}..."
+            rm -f "${OUT_DIR}/${IPA_NAME}"
+            (cd "$VERIFY_DIR" && zip -qry -X "${OUT_DIR}/${IPA_NAME}" Payload)
+          else
+            cp "$RAW_IPA" "${OUT_DIR}/${IPA_NAME}"
+          fi
 
           cd "$OUT_DIR"
           shasum -a 256 "${IPA_NAME}" > SHA256SUMS.txt
@@ -403,13 +434,12 @@ jobs:
             "## 发电报 (FaDianBao) iOS 原生开源版 ${TAG}" \
             "" \
             "- **应用标识**：\`com.fadianbao.im\`（发电报 · 仅注册 \`fdb://\` 协议，与官方 Telegram 零冲突共存）" \
-            "- **架构**：原生 Swift/ObjC \`arm64\`（\`${FDB_IPA_SUFFIX}\` 纯净单主包 IPA，兼容企业签 / 超级签 / 个人证书 / 轻松签 / Sideloadly / AltStore / TrollStore 任意重签名安装）" \
+            "- **架构**：原生 Swift/ObjC \`arm64\`（\`${FDB_IPA_SUFFIX}\` 纯净单主包 IPA，已剥离占位 \`embedded.mobileprovision\` 与 \`_CodeSignature\`，保留 \`MetalEngineMetalSourcesBundle.bundle\` 与 \`0 .appex\`，兼容企业签 / 超级签 / 轻松签 / 全能签 / zsign 递归重签名）" \
             "- **核心升级特性 (${TAG})**：" \
-            "  - **大视频（>100MB）分片下载稳健重试**：\`FetchV2\` 与 \`MultipartFetch\` 均接入按波次合并指数退避重试（0.5s/1s/2s/4s）及文件引用刷新失败恢复，杜绝单次网络抖动导致下载中断或卡死" \
-            "  - **抗攻击 Ed25519 多线路由保护 + 国内 DoH 修复**：\`ManagedConfigurationUpdates\` 保护手动覆盖与已验签容灾线路不被回写；修复 DNSPod DoH 为 \`/resolve\` 并校验缓存有效期" \
-            "  - **中国大陆 PushKit 合规防强杀 + 29 秒来电铃声**：仅在 CallKit 可用地区注册 VoIP Push；内置 28.8s \`call_ring_29s.m4a\` 时效性来电通知并支持点击直达通话界面" \
-            "  - **重签 IPA 全量 Keychain \`-34018\` 兜底 + 无 Scene 生命周期转发**：补齐 Wallet/LocalAuth/BuildConfig 4 处 Keychain 无组回退与经典 AppDelegate 生命周期转发" \
-            "  - **头像零空白零串图 + 282 款最新本地动态贴纸同步 + 小程序路由回退/防白屏保活 + 反撤回/连发语音/二维码/话题权限修复 + UI 细节与全量中文化打磨**" \
+            "  - **第三方重签名 IPA 五重防黑屏铁甲**：免疫重签 dylib \`NSProxy\` 劫持 \`AppDelegate\` + 0.6s Scene 绑定看门狗；打破 \`openPostbox\` \`.error\` → \`authRecord\` \`.complete()\` 永久死锁并自动清理重试；\`attach(scene:)\` 强制同步 \`Window1\` 布局尺寸；移除不安全主线程 Mach-O \`BuildConfigExtra.signatureDict()\` 裸解析；App Group 实写探针自动降级 + 品牌首屏过渡占位 + 4s/7s 启动自愈看门狗" \
+            "  - **原生阿里云 ESA CDN 媒体高速下载**：>64KB 签名媒体优先走 HTTPS 高速直拉，任意异常秒级透明回退 MTProto" \
+            "  - **全员动态视频头像 + 界面纯净对齐**：聊天列表移除动态视频头像 \`isPremium\` 门控；彻底隐藏蓝星 ⭐、无效 \`->A\` 语音转文字、Emoji Status/Profile Color 与付费「帖子 新」搜索标签；全局关闭通话时管理员同步隐藏底部「通话」Tab（保留资料页/聊天顶栏呼出）" \
+            "  - **跨端统一 \`https://aiwl2027.com/...\` 分享/二维码链接 + 用户名响应式锁定**：普通成员已有用户名彻底只读锁定，四端链接统一为 \`https://aiwl2027.com/u/...\` / \`/join/...\` / \`/contact/...\` 并向下兼容 \`fdb://\` 与 \`fdb.im\`；解除待办清单与隐私项 Premium 门控，清除全端残余 \`t.me\` / \`telegram.org\` 与漏译英文" \
             "- **安装包体积**：${SIZE}" \
             "- **SHA-256**：\`${SHA}\`" \
             > /tmp/ios_release_notes.md
@@ -474,8 +504,8 @@ jobs:
           FDB_MTPROTO_PORT: ${{ secrets.FDB_MTPROTO_PORT }}
           FDB_PUBLIC_BASE_URL: ${{ secrets.FDB_PUBLIC_BASE_URL }}
           FDB_RSA_PUBKEY_PEM: ${{ secrets.FDB_RSA_PUBKEY_PEM }}
-          FDB_APP_VERSION: ${{ inputs.version || '4.0.10' }}
-          FDB_VERSION_CODE: ${{ inputs.build_number || '4000010' }}
+          FDB_APP_VERSION: ${{ inputs.version || '4.0.11' }}
+          FDB_VERSION_CODE: ${{ inputs.build_number || '4000011' }}
         run: |
           set -e
           cd /Users/Shared/fadianbao-ios-sim
@@ -901,7 +931,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: ios-v${{ env.APP_VERSION || inputs.version || '4.0.10' }}-screenshots
+          name: ios-v${{ env.APP_VERSION || inputs.version || '4.0.11' }}-screenshots
           path: /Users/Shared/fdb-ios-screenshots/*.png
           retention-days: 30
           if-no-files-found: warn

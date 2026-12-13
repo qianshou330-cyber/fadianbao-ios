@@ -86,14 +86,12 @@ enum SettingsRowBuilder {
             var cardRows: [ProfileInfoCardView.Row] = []
             for row in rows {
                 switch row {
-                case let .setEmojiStatus(hasStatus):
-                    if fdbFlags.allowChangeProfile {
-                        cardRows.append(action("edit.emojiStatus", title: hasStatus ? strings.PeerInfo_ChangeEmojiStatus : strings.PeerInfo_SetEmojiStatus, image: UIImage(bundleImageName: hasStatus ? "Settings/EditEmojiStatus" : "Settings/SetEmojiStatus"), destination: .emojiStatus))
-                    }
+                case .setEmojiStatus:
+                    // FaDianBao: hide Premium-only Emoji Status row.
+                    break
                 case .profileColor:
-                    if fdbFlags.allowChangeProfile {
-                        cardRows.append(action("edit.profileColor", title: strings.PeerInfo_ChangeProfileColor, image: UIImage(bundleImageName: "Premium/BoostPerk/CoverColor"), destination: .profileColor))
-                    }
+                    // FaDianBao: hide Premium-only Profile Color row.
+                    break
                 case let .photo(hasPhoto):
                     if fdbFlags.allowChangeAvatar {
                         cardRows.append(action("edit.photo", title: hasPhoto ? strings.Settings_ChangeProfilePhoto : strings.Settings_SetProfilePhotoOrVideo, image: UIImage(bundleImageName: "Settings/SetAvatar"), destination: .avatar))

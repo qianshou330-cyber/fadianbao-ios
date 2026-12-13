@@ -1130,6 +1130,26 @@ public class Window1 {
         self.deviceMetrics = DeviceMetrics(screenSize: UIScreen.main.bounds.size, scale: UIScreen.main.scale, statusBarHeight: self.statusBarHost?.statusBarFrame.height ?? 0.0, onScreenNavigationHeight: self.hostView.onScreenNavigationHeight)
     }
 
+    /// Synchronizes `Window1`'s layout and container views to the host view's current bounds and orientation.
+    /// Prevents a 0x0 or stale pre-scene layout freeze when a window is attached to a `UIWindowScene` after launch.
+    public func synchronizeLayoutToHostBounds() {
+        let hostBoundsSize = self.hostView.eventView.bounds.size
+        let resolvedSize: CGSize
+        if hostBoundsSize.width > 0.0 && hostBoundsSize.height > 0.0 {
+            resolvedSize = hostBoundsSize
+        } else {
+            resolvedSize = UIScreen.main.bounds.size
+        }
+        guard resolvedSize.width > 0.0 && resolvedSize.height > 0.0 else {
+            return
+        }
+        self.hostView.containerView.frame = CGRect(origin: CGPoint(), size: resolvedSize)
+        let orientation = self.hostView.currentInterfaceOrientation()
+        self.updateSize(resolvedSize, duration: 0.0, orientation: orientation)
+        self.reapplyContainerLayout(transition: .immediate)
+        self.layoutSubviews(force: true)
+    }
+
     private var forceBadgeHidden = true
     public func setForceBadgeHidden(_ hidden: Bool) {
         guard hidden != self.forceBadgeHidden else {

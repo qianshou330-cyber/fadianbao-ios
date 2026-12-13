@@ -2323,19 +2323,19 @@ public class ChatListItemNode: ItemListRevealOptionsItemNode {
                 self.avatarNode.setPeer(context: item.context, theme: item.baseTheme ?? item.presentationData.theme, peer: avatarPeer, overrideImage: overrideImage, emptyColor: item.presentationData.theme.list.mediaPlaceholderColor, clipStyle: avatarClipStyle, synchronousLoad: synchronousLoads, displayDimensions: CGSize(width: 60.0, height: 60.0))
             }
             
-            if peer.isPremium && peer.id != item.context.account.peerId {
+            let hasVideoProfilePhoto = (peer.largeProfileImage?.hasVideo == true) || (peer.smallProfileImage?.hasVideo == true)
+            if hasVideoProfilePhoto && peer.id != item.context.account.peerId {
                 let context = item.context
                 self.cachedDataDisposable.set((context.account.postbox.peerView(id: peer.id)
                 |> deliverOnMainQueue).startStrict(next: { [weak self] peerView in
                     guard let strongSelf = self else {
                         return
                     }
-                    let cachedPeerData = peerView.cachedData as? CachedUserData
                     var personalPhoto: TelegramMediaImage?
                     var profilePhoto: TelegramMediaImage?
                     var isKnown = false
                     
-                    if let cachedPeerData = cachedPeerData {
+                    if let cachedPeerData = peerView.cachedData as? CachedUserData {
                         if case let .known(maybePersonalPhoto) = cachedPeerData.personalPhoto {
                             personalPhoto = maybePersonalPhoto
                             isKnown = true
@@ -2348,11 +2348,17 @@ public class ChatListItemNode: ItemListRevealOptionsItemNode {
                             profilePhoto = maybePhoto
                             isKnown = true
                         }
+                    } else if let cachedGroupData = peerView.cachedData as? CachedGroupData {
+                        profilePhoto = cachedGroupData.photo
+                        isKnown = profilePhoto != nil
+                    } else if let cachedChannelData = peerView.cachedData as? CachedChannelData {
+                        profilePhoto = cachedChannelData.photo
+                        isKnown = profilePhoto != nil
                     }
                     
                     if isKnown {
                         let photo = personalPhoto ?? profilePhoto
-                        if let photo = photo, item.context.sharedContext.energyUsageSettings.loopEmoji, (!photo.videoRepresentations.isEmpty || photo.emojiMarkup != nil) {
+                        if let photo = photo, item.context.sharedContext.energyUsageSettings.loopEmoji, (smallestVideoRepresentation(photo.videoRepresentations) != nil || photo.emojiMarkup != nil) {
                             let videoNode: AvatarVideoNode
                             if let current = strongSelf.avatarVideoNode {
                                 videoNode = current
@@ -2391,9 +2397,7 @@ public class ChatListItemNode: ItemListRevealOptionsItemNode {
                         }                 
                         strongSelf.updateVideoVisibility()
                     } else {
-                        if let photo = peer.largeProfileImage, photo.hasVideo {
-                            let _ = context.engine.peers.fetchAndUpdateCachedPeerData(peerId: peer.id).startStandalone()
-                        }
+                        let _ = context.engine.peers.fetchAndUpdateCachedPeerData(peerId: peer.id).startStandalone()
                     }
                 }))
             } else {

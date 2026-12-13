@@ -1005,27 +1005,11 @@ extension ChatControllerImpl {
                         }
                         return true
                     case .todo:
-                        if strongSelf.context.isPremium {
-                            if let controller = strongSelf.configureTodoCreation() as? AttachmentContainable {
-                                completion(controller, controller.mediaPickerContext)
-                                strongSelf.controllerNavigationDisposable.set(nil)
-                            }
-                            return true
-                        } else {
-                            var replaceImpl: ((ViewController) -> Void)?
-                            let demoController = strongSelf.context.sharedContext.makePremiumDemoController(context: strongSelf.context, subject: .todo, forceDark: false, action: {
-                                let controller = context.sharedContext.makePremiumIntroController(context: context, source: .todo, forceDark: false, dismissed: nil)
-                                replaceImpl?(controller)
-                            }, dismissed: nil)
-                            replaceImpl = { [weak self, weak demoController] c in
-                                Queue.mainQueue().after(0.4) {
-                                    self?.attachmentController?.dismiss(animated: false)
-                                }
-                                demoController?.replace(with: c)
-                            }
-                            strongSelf.push(demoController)
-                            return false
+                        if let controller = strongSelf.configureTodoCreation() as? AttachmentContainable {
+                            completion(controller, controller.mediaPickerContext)
+                            strongSelf.controllerNavigationDisposable.set(nil)
                         }
+                        return true
                     case .gift:
                         if let peer = strongSelf.presentationInterfaceState.renderedPeer?.peer, let starsContext = context.starsContext {
                             let premiumGiftOptions = strongSelf.presentationInterfaceState.premiumGiftOptions
@@ -2599,20 +2583,7 @@ extension ChatControllerImpl {
             return
         }
 
-        guard self.context.isPremium else {
-            let context = self.context
-            var replaceImpl: ((ViewController) -> Void)?
-            let demoController = context.sharedContext.makePremiumDemoController(context: context, subject: .todo, forceDark: false, action: {
-                let controller = context.sharedContext.makePremiumIntroController(context: context, source: .todo, forceDark: false, dismissed: nil)
-                replaceImpl?(controller)
-            }, dismissed: nil)
-            replaceImpl = { [weak demoController] c in
-                demoController?.replace(with: c)
-            }
-            self.push(demoController)
-            return
-        }
-
+        // FaDianBao: TodoList editing is unlocked for all enterprise users without Premium.
         let canEdit = canEditMessage(context: self.context, limitsConfiguration: self.context.currentLimitsConfiguration.with { EngineConfiguration.Limits($0) }, message: message)
 
         let controller = ComposeTodoScreen(

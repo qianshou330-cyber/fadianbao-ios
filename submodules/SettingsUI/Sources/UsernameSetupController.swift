@@ -363,7 +363,12 @@ private func usernameSetupControllerEntries(presentationData: PresentationData, 
             }
             entries.append(.publicLinkInfo(presentationData.theme, infoText))
         } else if isAccountLocked {
-            entries.append(.publicLinkInfo(presentationData.theme, fdbUsernameLockedText))
+            var lockedInfo = fdbUsernameLockedText
+            if !currentUsername.isEmpty {
+                let sanitized = currentUsername.replacingOccurrences(of: "[", with: "").replacingOccurrences(of: "]", with: "")
+                lockedInfo += "\n\n通过此链接可以与您聊天：[https://\(FdbServerConfig.enterpriseLinkDomain)/u/\(sanitized)]()"
+            }
+            entries.append(.publicLinkInfo(presentationData.theme, lockedInfo))
         } else {
             var infoText = presentationData.strings.Username_Help
             if usernameOneTimeOnly && mode == .account {
@@ -371,8 +376,8 @@ private func usernameSetupControllerEntries(presentationData: PresentationData, 
             }
             if otherUsernames.isEmpty {
                 infoText += "\n\n"
-                let hintText = presentationData.strings.Username_LinkHint(currentUsername.replacingOccurrences(of: "[", with: "").replacingOccurrences(of: "]", with: "")).string.replacingOccurrences(of: "]", with: "]()")
-                infoText += hintText
+                let sanitized = currentUsername.replacingOccurrences(of: "[", with: "").replacingOccurrences(of: "]", with: "")
+                infoText += "通过此链接可以与您聊天：\n[https://\(FdbServerConfig.enterpriseLinkDomain)/u/\(sanitized)]()"
             }
             entries.append(.publicLinkInfo(presentationData.theme, infoText))
         }
@@ -499,7 +504,8 @@ public func usernameSetupController(context: AccountContext, mode: UsernameSetup
                 }
                 if !currentAddressName.isEmpty {
                     dismissInputImpl?()
-                    let shareController = context.sharedContext.makeShareScreen(context: context, params: ShareControllerParams(subject: .url("fdb://resolve?domain=\(currentAddressName)"), actionCompleted: {
+                    let shareUrl = "https://\(FdbServerConfig.enterpriseLinkDomain)/u/\(currentAddressName)"
+                    let shareController = context.sharedContext.makeShareScreen(context: context, params: ShareControllerParams(subject: .url(shareUrl), actionCompleted: {
                         let presentationData = context.sharedContext.currentPresentationData.with { $0 }
                         presentControllerImpl?(UndoOverlayController(presentationData: presentationData, content: .linkCopied(title: nil, text: presentationData.strings.Conversation_LinkCopied), elevatedLayout: false, animateInAsReplacement: false, action: { _ in return false }), nil)
                     }))
@@ -551,16 +557,28 @@ public func usernameSetupController(context: AccountContext, mode: UsernameSetup
     
     let temporaryOrder = Promise<[String]?>(nil)
     
-    // FDB Round 5: one-time username lock. Seeded from appConfig (`fdb_username_locked`),
-    // kept live via `FdbFeatureFlags.didUpdateNotification` (so server sync or admin unlock
-    // updates immediately), and flipped locally on `USERNAME_CHANGE_LOCKED` or first change.
+    // FDB Round 5 / Round 12: reactive one-time username lock. Both `usernameLocked` and
+    // `usernameOneTimeOnly` update live via `FdbFeatureFlags.didUpdateNotification` and
+    // `refreshedAppConfiguration()`, so non-admin accounts that already have a username are
+    // immediately locked (hiding the clear `×` button and save checkmark) while admins remain unlocked.
+    struct FdbUsernameLockState: Equatable {
+        let locked: Bool
+        let oneTimeOnly: Bool
+        let isAdmin: Bool
+    }
+    func currentLockState(from snap: FdbFeatureFlags.Snapshot) -> FdbUsernameLockState {
+        return FdbUsernameLockState(
+            locked: mode == .account && snap.usernameLocked,
+            oneTimeOnly: mode == .account && snap.usernameOneTimeOnly,
+            isAdmin: snap.isAdmin
+        )
+    }
     let initialFdbFlags = FdbFeatureFlags.shared.snapshot(for: context.account.id)
-    let usernameOneTimeOnly = mode == .account && initialFdbFlags.usernameOneTimeOnly
-    let usernameLockedPromise = ValuePromise<Bool>(mode == .account && initialFdbFlags.usernameLocked, ignoreRepeated: true)
+    let lockStatePromise = ValuePromise<FdbUsernameLockState>(currentLockState(from: initialFdbFlags), ignoreRepeated: true)
     let fdbFlagsObserver = NotificationCenter.default.addObserver(forName: FdbFeatureFlags.didUpdateNotification, object: nil, queue: .main) { _ in
         if mode == .account {
             let latest = FdbFeatureFlags.shared.snapshot(for: context.account.id)
-            usernameLockedPromise.set(latest.usernameLocked)
+            lockStatePromise.set(currentLockState(from: latest))
         }
     }
     if mode == .account {
@@ -568,7 +586,7 @@ public func usernameSetupController(context: AccountContext, mode: UsernameSetup
         |> deliverOnMainQueue).start(next: { appConfig in
             FdbFeatureFlags.shared.apply(appConfiguration: appConfig, accountId: context.account.id)
             let latest = FdbFeatureFlags.shared.snapshot(for: context.account.id)
-            usernameLockedPromise.set(latest.usernameLocked)
+            lockStatePromise.set(currentLockState(from: latest))
         }))
     }
         
@@ -580,9 +598,18 @@ public func usernameSetupController(context: AccountContext, mode: UsernameSetup
         statePromise.get() |> deliverOnMainQueue,
         peerSignal,
         temporaryOrder.get(),
-        usernameLockedPromise.get()
+        lockStatePromise.get()
     )
-    |> map { presentationData, state, peer, temporaryOrder, usernameLocked -> (ItemListControllerState, (ItemListNodeState, Any)) in
+    |> map { presentationData, state, peer, temporaryOrder, lockState -> (ItemListControllerState, (ItemListNodeState, Any)) in
+        let hasExistingUsername: Bool
+        if case let .user(user) = peer {
+            hasExistingUsername = !(user.editableUsername ?? user.addressName ?? "").isEmpty
+        } else {
+            hasExistingUsername = false
+        }
+        let usernameOneTimeOnly = mode == .account && !lockState.isAdmin && lockState.oneTimeOnly
+        let usernameLocked = mode == .account && !lockState.isAdmin && (lockState.locked || (lockState.oneTimeOnly && hasExistingUsername))
+
         var rightNavigationButton: ItemListNavigationButton?
         if usernameLocked {
             // Locked: read-only screen, no "done" button.
@@ -624,7 +651,7 @@ public func usernameSetupController(context: AccountContext, mode: UsernameSetup
                             switch error {
                             case .locked:
                                 FdbFeatureFlags.shared.setUsernameLocked(true, for: context.account.id)
-                                usernameLockedPromise.set(true)
+                                lockStatePromise.set(FdbUsernameLockState(locked: true, oneTimeOnly: lockState.oneTimeOnly, isAdmin: lockState.isAdmin))
                                 errorText = fdbUsernameLockedText
                             case .occupied:
                                 errorText = presentationData.strings.Username_InvalidTaken
@@ -641,7 +668,7 @@ public func usernameSetupController(context: AccountContext, mode: UsernameSetup
                             }
                             if usernameOneTimeOnly {
                                 FdbFeatureFlags.shared.setUsernameLocked(true, for: context.account.id)
-                                usernameLockedPromise.set(true)
+                                lockStatePromise.set(FdbUsernameLockState(locked: true, oneTimeOnly: lockState.oneTimeOnly, isAdmin: lockState.isAdmin))
                             }
                             
                             dismissImpl?()

@@ -3866,7 +3866,7 @@ final class PeerInfoScreenNode: ViewControllerTracingNode, PeerInfoScreenNodePro
                 return
             }
             if case let .user(peer) = peer, let username = peer.addressName {
-                strongSelf.openShareLink(url: "fdb://resolve?domain=\(username)")
+                strongSelf.openShareLink(url: "https://\(FdbServerConfig.enterpriseLinkDomain)/u/\(username)")
             }
         })
     }

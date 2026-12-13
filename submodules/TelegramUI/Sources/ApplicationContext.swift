@@ -822,7 +822,7 @@ final class AuthorizedApplicationContext {
         }
         let showCallsTabSignal = combineLatest(callListSettingsSignal, context.appConfiguration)
         |> map { settings, appConfiguration -> Bool in
-            guard FdbFeatureFlags.callsEnabled(in: appConfiguration) else {
+            guard FdbFeatureFlags.callsTabEnabled(in: appConfiguration) else {
                 return false
             }
             return settings._showTab ?? true

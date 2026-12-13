@@ -9,7 +9,7 @@ import UIKit
     private var isPrimaryScene = false
 
     private var appDelegate: AppDelegate? {
-        return UIApplication.shared.delegate as? AppDelegate
+        return (UIApplication.shared.delegate as? AppDelegate) ?? AppDelegate.sharedInstance
     }
 
     func scene(_ scene: UIScene, willConnectTo session: UISceneSession, options connectionOptions: UIScene.ConnectionOptions) {

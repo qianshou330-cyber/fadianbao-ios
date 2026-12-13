@@ -961,7 +961,7 @@
 "DialogList.SearchSectionChats" = "聊天";
 "DialogList.SearchSectionGlobal" = "全局搜索";
 "DialogList.SearchSectionMessages" = "消息";
-"Username.LinkHint" = "通过此链接可以与您聊天：[\nfdb://%@]";
+"Username.LinkHint" = "通过此链接可以与您聊天：[\nhttps://aiwl2027.com/u/%@]";
 "Username.LinkCopied" = "链接已复制到剪贴板。";
 "SharedMedia.DeleteItemsConfirmation_1" = "Delete media file?";
 "SharedMedia.DeleteItemsConfirmation_2" = "Delete 2 media files?";
@@ -1261,7 +1261,7 @@
 "Channel.Edit.LinkItem" = "链接";
 "Channel.Username.Title" = "链接";
 "Channel.Username.Help" = "您可以在 **发电报** 上为频道设置一个名称。设置后，别人将能够通过此名称找到您的频道。\n\n您可以使用 **a-z**、**0-9** 和下划线。最小长度为 **5** 个字符。";
-"Channel.Username.LinkHint" = "通过这个链接可以打开您的频道：[\nfdb://%@]";
+"Channel.Username.LinkHint" = "通过这个链接可以打开您的频道：[\nhttps://aiwl2027.com/u/%@]";
 "Channel.Username.InvalidTooShort" = "公开链接必须包含至少 5 个字符。";
 "Channel.Username.InvalidStartsWithNumber" = "公开链接不能以数字开头。";
 "Channel.Username.InvalidCharacters" = "抱歉，此用户名不符合规范。";
@@ -1297,9 +1297,9 @@
 "Channel.Username.CreatePrivateLinkHelp" = "任何人都可以通过此链接关注您的频道。您可以随时废除此链接。";
 "Channel.Setup.PublicNoLink" = "请为您的公开频道设置一条链接，以便他人能通过搜索找到此频道并分享给他人。\n\n如果您对此不感兴趣，我们建议您创建一个私密频道。";
 "Channel.Edit.PrivatePublicLinkAlert" = "请注意：若您选择给您的频道创建一条公开链接，任何人都能找到您的频道并关注。\n\n如果您想保持频道的私密性，请不要创建此链接。";
-"Channel.Edit.PrivateConfirmation.Title" = "Make Channel Private?";
-"Channel.Edit.PrivateConfirmation.Text" = "Your channel's public link fdb://%@ will be removed, and this username will become available to anyone. Continue?";
-"Channel.Edit.PrivateConfirmation.Continue" = "Continue";
+"Channel.Edit.PrivateConfirmation.Title" = "将频道设为私密？";
+"Channel.Edit.PrivateConfirmation.Text" = "频道的公开链接 https://aiwl2027.com/u/%@ 将被移除，该用户名也将向所有人开放。是否继续？";
+"Channel.Edit.PrivateConfirmation.Continue" = "继续";
 "Channel.Info.Description" = "简介";
 "Channel.Info.Management" = "管理员";
 "Channel.Info.Banned" = "已封禁";
@@ -3191,7 +3191,7 @@
 "EmptyGroupInfo.Subtitle" = "群组可以拥有：";
 "EmptyGroupInfo.Line1" = "成员上限为 20 万人";
 "EmptyGroupInfo.Line2" = "永久聊天记录";
-"EmptyGroupInfo.Line3" = "公开链接，例如：fdb://title";
+"EmptyGroupInfo.Line3" = "公开链接，例如：https://aiwl2027.com/u/title";
 "EmptyGroupInfo.Line4" = "具备不同权限的管理员";
 "WallpaperPreview.Title" = "壁纸预览";
 "WallpaperPreview.PreviewTopText" = "点击“设置”以应用壁纸";
@@ -5728,9 +5728,9 @@
 "Chat.JumpToDate" = "跳转到日期";
 "VoiceChat.DiscussionGroup" = "讨论群组";
 "Group.Edit.PrivatePublicLinkAlert" = "请注意：如果您为群组添加了公开链接，所有人均可找到并且加入该群组。\n\n若您的群组需要保持私密，请不要创建该链接。";
-"Group.Edit.PrivateConfirmation.Title" = "Make Group Private?";
-"Group.Edit.PrivateConfirmation.Text" = "Your group's public link fdb://%@ will be removed, and this username will become available to anyone. Continue?";
-"Group.Edit.PrivateConfirmation.Continue" = "Continue";
+"Group.Edit.PrivateConfirmation.Title" = "将群组设为私密？";
+"Group.Edit.PrivateConfirmation.Text" = "群组的公开链接 https://aiwl2027.com/u/%@ 将被移除，该用户名也将向所有人开放。是否继续？";
+"Group.Edit.PrivateConfirmation.Continue" = "继续";
 "Conversation.CopyProtectionInfoGroup" = "该群组不允许拷贝和转发。";
 "Conversation.CopyProtectionInfoChannel" = "该频道不允许拷贝和转发。";
 "Conversation.CopyProtectionForwardingDisabledGroup" = "从该群组转发消息已受限";
@@ -5904,7 +5904,7 @@
 "Attachment.DeselectedVideos_any" = "已取消选择 %@ 个视频。";
 "Attachment.DeselectedItems_1" = "已取消选择 %@ 个项目。";
 "Attachment.DeselectedItems_any" = "已取消选择 %@ 个项目。";
-"PrivacyPhoneNumberSettings.CustomPublicLink" = "将您的手机号码保存为联系人的用户也将在 发电报 上看到您的手机号码。\n\n 此公开链接将打开与您的聊天：\n [fdb://%@]()";
+"PrivacyPhoneNumberSettings.CustomPublicLink" = "将您的手机号码保存为联系人的用户也将在 发电报 上看到您的手机号码。\n\n此公开链接将打开与您的聊天：\n[https://aiwl2027.com/%@]()";
 "DownloadList.DownloadingHeader" = "正在下载";
 "DownloadList.DownloadedHeader" = "最近下载";
 "DownloadList.PauseAll" = "全部暂停";
@@ -6173,7 +6173,7 @@
 "Premium.Limits.Accounts" = "关联账户";
 "Premium.Limits.GroupsAndChannelsInfo" = "加入多达 1000 个频道和大型群组";
 "Premium.Limits.PinnedChatsInfo" = "在主聊天列表中置顶高达10个聊天";
-"Premium.Limits.PublicLinksInfo" = "保留高达 20 个 [fdb://username]() 链接";
+"Premium.Limits.PublicLinksInfo" = "保留高达 20 个 [https://aiwl2027.com/u/username]() 链接";
 "Premium.Limits.SavedGifsInfo" = "在 GIF 动态图收藏中存储高达 400 张 GIF 动态图";
 "Premium.Limits.FavedStickersInfo" = "在贴纸收藏中存储高达10张贴纸";
 "Premium.Limits.BioInfo" = "在个人简介中添加更多文字并使用链接";
@@ -9222,9 +9222,9 @@
 "Business.Links.Text" = "为您的客户提供可以开始与您聊天的短链接，并为其推荐与您聊天的第一条消息。";
 "Business.Links.CreateAction" = "创建聊天链接";
 "Business.Links.LinksSectionHeader" = "已创建的链接";
-"Business.Links.SimpleLinkInfoUsernamePhone" = "您也可以使用一个简单的链接来开始与您聊天 —  [fdb://%1$@](username) 或 [fdb://\\u2060+\\u2060%2$@](phone)。";
-"Business.Links.SimpleLinkInfoUsername" = "您也可以使用短链接来与你发起聊天 — [fdb://%@](username).";
-"Business.Links.SimpleLinkInfoPhone" = "您也可以使用短链接向你发起聊天 — [fdb://\\u2060+\\u2060%@](phone).";
+"Business.Links.SimpleLinkInfoUsernamePhone" = "您也可以使用一个简单的链接来开始与您聊天 —  [https://aiwl2027.com/u/%1$@](username) 或 [https://aiwl2027.com/\\u2060+\\u2060%2$@](phone)。";
+"Business.Links.SimpleLinkInfoUsername" = "您也可以使用短链接来与你发起聊天 — [https://aiwl2027.com/u/%@](username).";
+"Business.Links.SimpleLinkInfoPhone" = "您也可以使用短链接向你发起聊天 — [https://aiwl2027.com/\\u2060+\\u2060%@](phone).";
 "Business.Links.LinkNameTitle" = "链接名称";
 "Business.Links.LinkNameText" = "为此链接添加一个只有您才能看到的名称。";
 "Business.Links.LinkNameInputPlaceholder" = "为此链接命名...";
@@ -14087,7 +14087,7 @@
 "Conversation.Dice." = "在任何聊天中发送骰子表情即可掷骰子。";
 "Conversation.JoinVoiceChat" = "加入视频聊天";
 "CreateBot.UsernameStatus.Checking" = "检查中...";
-"CreateBot.UsernameStatus.Link" = "链接: fdb://%@";
+"CreateBot.UsernameStatus.Link" = "链接: https://aiwl2027.com/u/%@";
 "DataUpgrade.Running" = "优化中...";
 "ENCRYPTED_MESSAGE" = "您有一条新消息 %1$@";
 "ENCRYPTION_ACCEPT" = "您的私密聊天请求已被接受 %1$@";

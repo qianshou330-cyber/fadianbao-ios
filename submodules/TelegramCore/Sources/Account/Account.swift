@@ -310,19 +310,33 @@ public enum AccountResult {
 
 public func accountWithId(accountManager: AccountManager<TelegramAccountManagerTypes>, networkArguments: NetworkInitializationArguments, id: AccountRecordId, encryptionParameters: ValueBoxEncryptionParameters, supplementary: Bool, isSupportUser: Bool, rootPath: String, beginWithTestingEnvironment: Bool, backupData: AccountBackupData?, auxiliaryMethods: AccountAuxiliaryMethods, shouldKeepAutoConnection: Bool = true) -> Signal<AccountResult, NoError> {
     let path = "\(rootPath)/\(accountRecordIdPathName(id))"
+    let postboxPath = path + "/postbox"
     
-    let postbox = openPostbox(
-        basePath: path + "/postbox",
-        seedConfiguration: telegramPostboxSeedConfiguration,
-        encryptionParameters: encryptionParameters,
-        timestampForAbsoluteTimeBasedOperations: Int32(CFAbsoluteTimeGetCurrent() + NSTimeIntervalSince1970),
-        isMainProcess: !supplementary,
-        isTemporary: false,
-        isReadOnly: false,
-        useCopy: false,
-        useCaches: !supplementary,
-        removeDatabaseOnError: !supplementary
-    )
+    func makeOpenPostboxSignal() -> Signal<PostboxResult, NoError> {
+        return openPostbox(
+            basePath: postboxPath,
+            seedConfiguration: telegramPostboxSeedConfiguration,
+            encryptionParameters: encryptionParameters,
+            timestampForAbsoluteTimeBasedOperations: Int32(CFAbsoluteTimeGetCurrent() + NSTimeIntervalSince1970),
+            isMainProcess: !supplementary,
+            isTemporary: false,
+            isReadOnly: false,
+            useCopy: false,
+            useCaches: !supplementary,
+            removeDatabaseOnError: !supplementary
+        )
+    }
+    
+    let postbox: Signal<PostboxResult, NoError> = makeOpenPostboxSignal()
+    |> mapToSignal { result -> Signal<PostboxResult, NoError> in
+        if case .error = result, !supplementary {
+            Logger.shared.log("Account", "openPostbox failed at \(postboxPath); removing corrupted postbox directory and retrying once")
+            let _ = try? FileManager.default.removeItem(atPath: postboxPath)
+            let _ = try? FileManager.default.createDirectory(atPath: postboxPath, withIntermediateDirectories: true, attributes: nil)
+            return makeOpenPostboxSignal()
+        }
+        return .single(result)
+    }
     
     return postbox
     |> mapToSignal { result -> Signal<AccountResult, NoError> in

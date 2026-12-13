@@ -250,6 +250,7 @@ public final class SharedAccountContextImpl: SharedAccountContext {
     public var callManager: PresentationCallManager?
     let hasInAppPurchases: Bool
     let testingEnvironment: Bool
+    private var authRecordRecoveryAttempts: Int = 0
 
     private var callStateDisposable: Disposable?
 
@@ -774,7 +775,10 @@ public final class SharedAccountContextImpl: SharedAccountContext {
                         case let .unauthorized(account):
                             return .single(account)
                         case .upgrading:
-                            return .complete()
+                            // Never map an authRecord failure/upgrading to .complete(), which permanently
+                            // stalls combineLatest and traps the app on a black screen. Emit nil so the
+                            // main-queue handler below can delete the broken authRecord and recover.
+                            return .single(nil)
                         default:
                             return .single(nil)
                     }
@@ -952,6 +956,7 @@ public final class SharedAccountContextImpl: SharedAccountContext {
                 }
                 if let authAccount = authAccount {
                     hadUpdates = true
+                    self.authRecordRecoveryAttempts = 0
                     self.activeAccountsValue!.currentAuth = authAccount
                 }
                 if case .primary = stage {
@@ -976,7 +981,26 @@ public final class SharedAccountContextImpl: SharedAccountContext {
                 }
                 
                 if self.activeAccountsValue!.primary == nil && self.activeAccountsValue!.currentAuth == nil {
-                    self.beginNewAuth(testingEnvironment: self.testingEnvironment)
+                    if let failedAuthRecord = authRecord {
+                        if self.authRecordRecoveryAttempts < 2 {
+                            self.authRecordRecoveryAttempts += 1
+                            let attempt = self.authRecordRecoveryAttempts
+                            let failedPath = "\(rootPath)/\(accountRecordIdPathName(failedAuthRecord.0))"
+                            Logger.shared.log("SharedAccountContext", "authRecord \(failedAuthRecord.0) failed to open; deleting \(failedPath) and retrying beginNewAuth (\(attempt)/2)")
+                            let _ = try? FileManager.default.removeItem(atPath: failedPath)
+                            let testingEnv = self.testingEnvironment
+                            let _ = (self.accountManager.transaction { transaction in
+                                transaction.removeAuth()
+                            }
+                            |> deliverOnMainQueue).start(completed: { [weak self] in
+                                self?.beginNewAuth(testingEnvironment: testingEnv)
+                            })
+                        } else {
+                            Logger.shared.log("SharedAccountContext", "authRecord \(failedAuthRecord.0) failed to open after 2 recovery attempts")
+                        }
+                    } else {
+                        self.beginNewAuth(testingEnvironment: self.testingEnvironment)
+                    }
                 }
             }))
         })

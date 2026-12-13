@@ -618,14 +618,20 @@ private final class QrCodeScanScreenNode: ViewControllerTracingNode, ASScrollVie
                 case .peer:
                     filteredCodes = codes.filter {
                         let lower = $0.message.lowercased()
-                        return lower.hasPrefix("https://t.me/")
-                            || lower.hasPrefix("t.me/")
-                            || lower.hasPrefix("fdb://")
-                            || lower.hasPrefix("tg://")
-                            || lower.hasPrefix("https://\(enterpriseDomain)/")
+                        return lower.hasPrefix("https://\(enterpriseDomain)/")
                             || lower.hasPrefix("\(enterpriseDomain)/")
+                            || lower.hasPrefix("https://aiwl2027.com/")
+                            || lower.hasPrefix("aiwl2027.com/")
+                            || lower.hasPrefix("https://fdb.im/")
+                            || lower.hasPrefix("fdb.im/")
+                            || lower.hasPrefix("https://fadianbao.im/")
+                            || lower.hasPrefix("fadianbao.im/")
                             || lower.hasPrefix("https://dl.aiwl2027.com/")
                             || lower.hasPrefix("dl.aiwl2027.com/")
+                            || lower.hasPrefix("fdb://")
+                            || lower.hasPrefix("https://t.me/")
+                            || lower.hasPrefix("t.me/")
+                            || lower.hasPrefix("tg://")
                     }
                 case .cryptoAddress:
                     filteredCodes = codes.filter { normalizedTonQrValue($0.message) != nil }
