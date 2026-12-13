@@ -992,8 +992,8 @@ public final class SharedAccountContextImpl: SharedAccountContext {
                             let _ = (self.accountManager.transaction { transaction in
                                 transaction.removeAuth()
                             }
-                            |> deliverOnMainQueue).start(completed: { [weak self] in
-                                self?.beginNewAuth(testingEnvironment: testingEnv)
+                            |> deliverOnMainQueue).start(completed: {
+                                self.beginNewAuth(testingEnvironment: testingEnv)
                             })
                         } else {
                             Logger.shared.log("SharedAccountContext", "authRecord \(failedAuthRecord.0) failed to open after 2 recovery attempts")
