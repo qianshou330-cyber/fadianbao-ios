@@ -60,8 +60,8 @@
         _success = [success copy];
         
         NSArray *hosts = @[
-            @"google.com",
-            @"8.8.8.8"
+            @"223.5.5.5",
+            @"119.29.29.29"
         ];
         
         NSString *host = hosts[(int)(arc4random_uniform((uint32_t)hosts.count))];

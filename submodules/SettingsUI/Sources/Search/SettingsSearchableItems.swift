@@ -207,27 +207,7 @@ private func profileSearchableItems(
         )
     )
     
-    items.append(
-        SettingsSearchableItem(
-            id: "edit/change-number",
-            title: strings.Settings_PhoneNumber,
-            alternate: synonyms(strings.SettingsSearch_Synonyms_EditProfile_PhoneNumber),
-            icon: icon,
-            breadcrumbs: [strings.EditProfile_Title],
-            present: { context, _, present in
-                let _ = (context.engine.data.get(TelegramEngine.EngineData.Item.Peer.Peer(id: context.account.peerId))
-                |> deliverOnMainQueue).start(next: { peer in
-                    var phoneNumber: String?
-                    if case let .user(user) = peer {
-                        phoneNumber = user.phone
-                    }
-                    present(.push, PrivacyIntroController(context: context, mode: .changePhoneNumber(phoneNumber ?? ""), proceedAction: {
-                        present(.push, ChangePhoneNumberController(context: context))
-                    }))
-                })
-            }
-        )
-    )
+    // FaDianBao: omit edit/change-number and edit/your-color from Settings search.
     items.append(
         SettingsSearchableItem(
             id: "edit/username",
@@ -238,20 +218,6 @@ private func profileSearchableItems(
             present: { context, _, present in
                 let controller = usernameSetupController(context: context)
                 present(.modal, controller)
-            }
-        )
-    )
-    
-    items.append(
-        SettingsSearchableItem(
-            id: "edit/your-color",
-            title: strings.Settings_YourColor,
-            alternate: [],
-            icon: icon,
-            breadcrumbs: [strings.EditProfile_Title],
-            present: { context, _, present in
-                let controller = UserAppearanceScreen(context: context)
-                present(.push, controller)
             }
         )
     )
@@ -309,23 +275,7 @@ private func profileSearchableItems(
         )
     )
     
-    items.append(
-        SettingsSearchableItem(
-            id: "emoji-status",
-            icon: icon,
-            isVisible: false,
-            present: { context, _, present in
-                if let rootController = context.sharedContext.mainWindow?.viewController as? TelegramRootControllerInterface {
-                    rootController.openSettings(edit: false)
-                    Queue.mainQueue().justDispatch {
-                        if let settingsScreen = rootController.getSettingsController() as? PeerInfoScreen {
-                            settingsScreen.openEmojiStatusSetup()
-                        }
-                    }
-                }
-            }
-        )
-    )
+    // FaDianBao: omit Premium-only emoji-status from Settings search.
 
     items.append(
         SettingsSearchableItem(
@@ -403,77 +353,7 @@ private func profileSearchableItems(
         )
     )
     
-    items.append(
-        SettingsSearchableItem(
-            id: "profile-color",
-            isVisible: false,
-            present: { context, _, present in
-                let controller = UserAppearanceScreen(context: context)
-                present(.push, controller)
-            }
-        )
-    )
-    items.append(
-        SettingsSearchableItem(
-            id: "profile-color/profile",
-            isVisible: false,
-            present: { context, _, present in
-                let controller = UserAppearanceScreen(context: context)
-                present(.push, controller)
-            }
-        )
-    )
-    items.append(
-        SettingsSearchableItem(
-            id: "profile-color/profile/add-icons",
-            isVisible: false,
-            present: { context, _, present in
-                let controller = UserAppearanceScreen(context: context, focusOnItemTag: .profileAddIcons)
-                present(.push, controller)
-            }
-        )
-    )
-    items.append(
-        SettingsSearchableItem(
-            id: "profile-color/profile/use-gift",
-            isVisible: false,
-            present: { context, _, present in
-                let controller = UserAppearanceScreen(context: context, focusOnItemTag: .profileUseGift)
-                present(.push, controller)
-            }
-        )
-    )
-    items.append(
-        SettingsSearchableItem(
-            id: "profile-color/name",
-            isVisible: false,
-            present: { context, _, present in
-                let controller = UserAppearanceScreen(context: context, focusOnItemTag: .name)
-                present(.push, controller)
-            }
-        )
-    )
-    items.append(
-        SettingsSearchableItem(
-            id: "profile-color/name/add-icons",
-            isVisible: false,
-            present: { context, _, present in
-                let controller = UserAppearanceScreen(context: context, focusOnItemTag: .nameAddIcons)
-                present(.push, controller)
-            }
-        )
-    )
-    items.append(
-        SettingsSearchableItem(
-            id: "profile-color/name/use-gift",
-            isVisible: false,
-            present: { context, _, present in
-                let controller = UserAppearanceScreen(context: context, focusOnItemTag: .nameUseGift)
-                present(.push, controller)
-            }
-        )
-    )
-    
+    // FaDianBao: omit Premium-only profile-color/* entries from Settings search.
     return items
 }
 
@@ -4384,16 +4264,7 @@ func settingsSearchableItems(
         
         var allItems: [SettingsSearchableItem] = []
 
-        allItems.append(SettingsSearchableItem(
-            id: "debug/crash_reports",
-            title: "Crash Logs",
-            icon: .support,
-            breadcrumbs: ["Debug Settings"],
-            present: { context, _, present in
-                present(.push, crashReportsController(sharedContext: context.sharedContext, context: context))
-            }
-        ))
-        
+        // FaDianBao: omit English debug/crash_reports entry from user Settings search.
         let profileItems = profileSearchableItems(context: context, canAddAccount: canAddAccount)
         allItems.append(contentsOf: profileItems)
         
@@ -4442,29 +4313,9 @@ func settingsSearchableItems(
         let languageItems = languageSearchableItems(context: context, localizations: localizations)
         allItems.append(contentsOf: languageItems)
         
-        let premiumItems = premiumSearchableItems(context: context)
-        allItems.append(contentsOf: premiumItems)
-        
+        // FaDianBao: omit Premium, Passport, and official Telegram Help/FAQ search entries.
         let storiesItems = myProfileSearchableItems(context: context)
         allItems.append(contentsOf: storiesItems)
-        
-        if let hasTwoStepAuth = hasTwoStepAuth,
-           hasTwoStepAuth {
-            let passport = SettingsSearchableItem(
-                id: "passport",
-                title: strings.Settings_Passport,
-                alternate: synonyms(strings.SettingsSearch_Synonyms_Passport),
-                icon: .passport,
-                breadcrumbs: [],
-                present: { context, _, present in
-                    present(.modal, SecureIdAuthController(context: context, mode: .list))
-                }
-            )
-            allItems.append(passport)
-        }
-        
-        let helpItems = helpSearchableItems(context: context)
-        allItems.append(contentsOf: helpItems)
                 
         let deleteAccount = SettingsSearchableItem(
             id: "delete-account",

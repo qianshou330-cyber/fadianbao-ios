@@ -326,7 +326,7 @@ public final class WebAppController: ViewController, AttachmentContainable {
             if self.presentationData.theme.overallDarkAppearance {
                 webView.overrideUserInterfaceStyle = .dark
             } else {
-                webView.overrideUserInterfaceStyle = .unspecified
+                webView.overrideUserInterfaceStyle = .light
             }
             
             self.webView = webView
@@ -569,7 +569,7 @@ public final class WebAppController: ViewController, AttachmentContainable {
             self.cancelRouteFallbackTimer()
             self.didFallbackToAlternateRoute = true
             self.pendingFallbackUrl = nil
-            Logger.shared.log("WebAppController", "enterprise_first fallback (\(reason)) -> \(fallbackUrl.host ?? fallbackUrl.absoluteString)")
+            Logger.shared.log("WebAppController", "enterprise_first fallback (\(reason)) -> \(fallbackUrl.host ?? "unknown")")
             self.webView?.stopLoading()
             self.load(url: fallbackUrl, isFallbackAttempt: true)
             return true
@@ -577,6 +577,11 @@ public final class WebAppController: ViewController, AttachmentContainable {
         
         private func load(url: URL, isFallbackAttempt: Bool = false) {
             self.cancelRouteFallbackTimer()
+
+            guard let rawScheme = url.scheme?.lowercased(), rawScheme == "https" || rawScheme == "http" else {
+                Logger.shared.log("WebAppController", "Blocked disallowed mini-app scheme: \(url.scheme ?? "nil")")
+                return
+            }
 
             var effectiveUrl = url
             if !isFallbackAttempt {
@@ -603,6 +608,11 @@ public final class WebAppController: ViewController, AttachmentContainable {
                 }
             }
 
+            guard let effectiveScheme = effectiveUrl.scheme?.lowercased(), effectiveScheme == "https" || effectiveScheme == "http" else {
+                Logger.shared.log("WebAppController", "Blocked disallowed resolved mini-app scheme: \(effectiveUrl.scheme ?? "nil")")
+                return
+            }
+
             self.lastRequestedUrl = effectiveUrl
             self.lastFailedUrl = nil
             self.hideLoadErrorOverlay()
@@ -624,7 +634,9 @@ public final class WebAppController: ViewController, AttachmentContainable {
         }
         
         fileprivate func loadExternal(url: String) {
-            guard let parsedUrl = URL(string: url) else {
+            guard let parsedUrl = URL(string: url),
+                  let scheme = parsedUrl.scheme?.lowercased(),
+                  scheme == "https" || scheme == "http" else {
                 return
             }
             self.load(url: parsedUrl)
@@ -849,15 +861,20 @@ public final class WebAppController: ViewController, AttachmentContainable {
         }
         
         func webView(_ webView: WKWebView, decidePolicyFor navigationAction: WKNavigationAction, decisionHandler: @escaping (WKNavigationActionPolicy) -> Void) {
-            if let url = navigationAction.request.url?.absoluteString {
-                if isTelegramMeLink(url) || isTelegraPhLink(url) {
+            if let requestUrl = navigationAction.request.url {
+                let url = requestUrl.absoluteString
+                let scheme = requestUrl.scheme?.lowercased() ?? ""
+                if isTelegramMeLink(url) || isTelegraPhLink(url) || scheme == "tg" || scheme == "fdb" {
                     decisionHandler(.cancel)
                     self.controller?.openUrl(url, true, false, {})
-                } else {
+                } else if scheme == "https" || scheme == "http" || scheme == "about" || scheme == "blob" {
                     decisionHandler(.allow)
+                } else {
+                    Logger.shared.log("WebAppController", "Cancelled disallowed navigation scheme: \(scheme.isEmpty ? "empty" : scheme)")
+                    decisionHandler(.cancel)
                 }
             } else {
-                decisionHandler(.allow)
+                decisionHandler(.cancel)
             }
         }
         
@@ -2513,7 +2530,7 @@ public final class WebAppController: ViewController, AttachmentContainable {
             if self.presentationData.theme.overallDarkAppearance {
                 self.webView?.overrideUserInterfaceStyle = .dark
             } else {
-                self.webView?.overrideUserInterfaceStyle = .unspecified
+                self.webView?.overrideUserInterfaceStyle = .light
             }
             self.loadErrorView?.updateTheme(presentationData.theme)
         }

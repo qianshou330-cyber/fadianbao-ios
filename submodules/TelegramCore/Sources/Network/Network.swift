@@ -1288,9 +1288,9 @@ public final class Network: NSObject {
                 }
                 let isStalled: Bool
                 switch status {
-                case .connecting, .waitingForNetwork:
+                case .connecting:
                     isStalled = keepConnection
-                case .updating, .online:
+                case .waitingForNetwork, .updating, .online:
                     isStalled = false
                 }
                 if isStalled {

@@ -339,13 +339,24 @@ private func extractAccountManagerState(records: AccountRecordsView<TelegramAcco
         }
     }
 
-    private func makeStartupBrandSplashView(isDark: Bool) -> UIView {
+    private static func dynamicStartupBackgroundColor() -> UIColor {
+        if #available(iOS 13.0, *) {
+            return UIColor { traitCollection in
+                if traitCollection.userInterfaceStyle == .dark {
+                    return UIColor(red: 0.05, green: 0.06, blue: 0.08, alpha: 1.0)
+                } else {
+                    return UIColor(red: 0.98, green: 0.985, blue: 0.992, alpha: 1.0)
+                }
+            }
+        }
+        return UIColor.white
+    }
+
+    private func makeStartupBrandSplashView() -> UIView {
         let splashView = UIView()
         splashView.autoresizingMask = [.flexibleWidth, .flexibleHeight]
         splashView.isUserInteractionEnabled = false
-        splashView.backgroundColor = isDark
-            ? UIColor(red: 0.09, green: 0.11, blue: 0.15, alpha: 1.0)
-            : UIColor.white
+        splashView.backgroundColor = AppDelegate.dynamicStartupBackgroundColor()
 
         let stack = UIStackView()
         stack.axis = .vertical
@@ -387,12 +398,28 @@ private func extractAccountManagerState(records: AccountRecordsView<TelegramAcco
         let titleLabel = UILabel()
         titleLabel.text = "发电报"
         titleLabel.font = Font.semibold(22.0)
-        titleLabel.textColor = isDark ? UIColor(white: 0.96, alpha: 1.0) : UIColor(white: 0.12, alpha: 1.0)
+        if #available(iOS 13.0, *) {
+            titleLabel.textColor = UIColor { traitCollection in
+                traitCollection.userInterfaceStyle == .dark
+                    ? UIColor(white: 0.96, alpha: 1.0)
+                    : UIColor(white: 0.12, alpha: 1.0)
+            }
+        } else {
+            titleLabel.textColor = UIColor(white: 0.12, alpha: 1.0)
+        }
 
         let subtitleLabel = UILabel()
         subtitleLabel.text = "正在启动…"
         subtitleLabel.font = Font.regular(13.0)
-        subtitleLabel.textColor = isDark ? UIColor(white: 0.65, alpha: 1.0) : UIColor(white: 0.50, alpha: 1.0)
+        if #available(iOS 13.0, *) {
+            subtitleLabel.textColor = UIColor { traitCollection in
+                traitCollection.userInterfaceStyle == .dark
+                    ? UIColor(white: 0.65, alpha: 1.0)
+                    : UIColor(white: 0.50, alpha: 1.0)
+            }
+        } else {
+            subtitleLabel.textColor = UIColor(white: 0.50, alpha: 1.0)
+        }
 
         stack.addArrangedSubview(iconContainer)
         stack.addArrangedSubview(titleLabel)
@@ -533,26 +560,15 @@ private func extractAccountManagerState(records: AccountRecordsView<TelegramAcco
         let statusBarHost = ApplicationStatusBarHost(scene: window.windowScene)
         self.statusBarHost = statusBarHost
         self.mainWindow = Window1(hostView: hostView, statusBarHost: statusBarHost)
-        var initialLaunchIsDark = false
-        if let traitCollection = window.rootViewController?.traitCollection {
-            if #available(iOS 13.0, *) {
-                switch traitCollection.userInterfaceStyle {
-                case .light, .unspecified:
-                    initialLaunchIsDark = false
-                default:
-                    initialLaunchIsDark = true
-                }
-            }
-        }
-        hostView.containerView.backgroundColor = initialLaunchIsDark
-            ? UIColor(red: 0.09, green: 0.11, blue: 0.15, alpha: 1.0)
-            : UIColor.white
-        let splashView = self.makeStartupBrandSplashView(isDark: initialLaunchIsDark)
+        hostView.containerView.backgroundColor = AppDelegate.dynamicStartupBackgroundColor()
+        let splashView = self.makeStartupBrandSplashView()
         splashView.frame = hostView.containerView.bounds
         hostView.containerView.addSubview(splashView)
         self.startupBrandSplashView = splashView
         self.window = window
         self.nativeWindow = window
+        FdbDiagnostics.markDidFinishLaunching()
+        FdbServerConfig.preloadFileOverrideAsync()
         
         hostView.containerView.layer.addSublayer(MetalEngine.shared.rootLayer)
         // On the first start after an update, compile the pipelines that would otherwise stall their first use.
@@ -673,9 +689,13 @@ private func extractAccountManagerState(records: AccountRecordsView<TelegramAcco
         
         let baseAppBundleId = Bundle.main.bundleIdentifier!
         let appGroupName = "group.\(baseAppBundleId)"
-        try! PasscodeEnvironment.shared.configure(PasscodeConfiguration(appGroupIdentifier: appGroupName, processRole: .mainApp, biometricKeychainService: walletBiometricKeychainService), privateAccessGroup: {
-            BuildConfig.keychainAccessGroup(baseAppBundleId: baseAppBundleId)
-        })
+        do {
+            try PasscodeEnvironment.shared.configure(PasscodeConfiguration(appGroupIdentifier: appGroupName, processRole: .mainApp, biometricKeychainService: walletBiometricKeychainService), privateAccessGroup: {
+                BuildConfig.keychainAccessGroup(baseAppBundleId: baseAppBundleId)
+            })
+        } catch {
+            NSLog("[FdbStartup] PasscodeEnvironment.configure failed (continuing safely): %@", "\(error)")
+        }
         func probeWritableDirectory(_ url: URL) -> Bool {
             do {
                 try FileManager.default.createDirectory(at: url, withIntermediateDirectories: true, attributes: nil)
@@ -1776,12 +1796,15 @@ private func extractAccountManagerState(records: AccountRecordsView<TelegramAcco
                 let progressDisposable = progressSignal.start()
                 
                 let isReady: Signal<Bool, NoError> = context.isReady.get()
-                authContextReadyDisposable.set((isReady
                 |> filter { $0 }
                 |> take(1)
+                |> timeout(1.5, queue: Queue.mainQueue(), alternate: .single(true))
+                authContextReadyDisposable.set((isReady
                 |> deliverOnMainQueue).start(next: { _ in
                     progressDisposable.dispose()
+                    context.rootController.ensureDefaultAuthScreenVisible()
                     self.mainWindow.present(context.rootController, on: .root)
+                    self.mainWindow.synchronizeLayoutToHostBounds()
                     self.dismissStartupBrandSplash()
                 }))
             } else {
@@ -2050,15 +2073,24 @@ private func extractAccountManagerState(records: AccountRecordsView<TelegramAcco
             }
         }
 
-        // Layer 5 startup self-healing watchdog: recover cleanly if neither authorized nor auth screen
-        // has presented within 4s (and offer interactive local reset at 7s).
+        // Layer 5 + Layer 7 startup self-healing watchdog: recover cleanly if neither authorized nor auth screen
+        // has presented within 4s (including when authContextValue != nil but stalled), and offer interactive local reset at 7s.
         if !isUITest {
             DispatchQueue.main.asyncAfter(deadline: .now() + 4.0) { [weak self] in
                 guard let self, !self.hasPresentedInitialScreen else {
                     return
                 }
                 NSLog("[FdbStartup] 4.0s startup watchdog fired (context=\(self.contextValue != nil), authContext=\(self.authContextValue != nil)); attempting auth recovery")
-                if self.contextValue == nil && self.authContextValue == nil {
+                if let authContext = self.authContextValue {
+                    authContext.rootController.ensureDefaultAuthScreenVisible()
+                    self.mainWindow.present(authContext.rootController, on: .root)
+                    self.mainWindow.synchronizeLayoutToHostBounds()
+                    self.dismissStartupBrandSplash()
+                } else if let authorizedContext = self.contextValue {
+                    self.mainWindow.present(authorizedContext.rootController, on: .root)
+                    self.mainWindow.synchronizeLayoutToHostBounds()
+                    self.dismissStartupBrandSplash()
+                } else {
                     let _ = (self.sharedContextPromise.get()
                     |> take(1)
                     |> deliverOnMainQueue).start(next: { sharedAppContext in

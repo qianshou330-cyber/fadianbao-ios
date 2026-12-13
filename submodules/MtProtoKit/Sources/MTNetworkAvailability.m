@@ -39,6 +39,7 @@ static void MTNetworkAvailabilityContextRelease(const void *info)
 @interface MTNetworkAvailability ()
 {
     SCNetworkReachabilityRef _reachability;
+    SCNetworkReachabilityRef _reachabilityV6;
     MTTimer *_timer;
     
     NSString *_lastReachabilityState;
@@ -62,8 +63,15 @@ static void MTNetworkAvailabilityContextRelease(const void *info)
              zeroAddress.sin_len = sizeof(zeroAddress);
              zeroAddress.sin_family = AF_INET;
              
+             struct sockaddr_in6 zeroAddress6;
+             bzero(&zeroAddress6, sizeof(zeroAddress6));
+             zeroAddress6.sin6_len = sizeof(zeroAddress6);
+             zeroAddress6.sin6_family = AF_INET6;
+             zeroAddress6.sin6_addr = in6addr_any;
+             
              _reachability = SCNetworkReachabilityCreateWithAddress(kCFAllocatorDefault, (const struct sockaddr *)&zeroAddress);
-             if (_reachability != NULL)
+             _reachabilityV6 = SCNetworkReachabilityCreateWithAddress(kCFAllocatorDefault, (const struct sockaddr *)&zeroAddress6);
+             if (_reachability != NULL || _reachabilityV6 != NULL)
              {
                  MTNetworkAvailabilityContext *availabilityContext = [[MTNetworkAvailabilityContext alloc] init];
                  availabilityContext.context = self;
@@ -82,8 +90,14 @@ static void MTNetworkAvailabilityContextRelease(const void *info)
                            } queue:[MTNetworkAvailability networkAvailabilityQueue].nativeQueue];
                  [_timer start];
                  
-                 if (SCNetworkReachabilitySetCallback(_reachability, &MTAvailabilityCallback, &context))
-                     SCNetworkReachabilitySetDispatchQueue(_reachability, [MTNetworkAvailability networkAvailabilityQueue].nativeQueue);
+                 if (_reachability != NULL) {
+                     if (SCNetworkReachabilitySetCallback(_reachability, &MTAvailabilityCallback, &context))
+                         SCNetworkReachabilitySetDispatchQueue(_reachability, [MTNetworkAvailability networkAvailabilityQueue].nativeQueue);
+                 }
+                 if (_reachabilityV6 != NULL) {
+                     if (SCNetworkReachabilitySetCallback(_reachabilityV6, &MTAvailabilityCallback, &context))
+                         SCNetworkReachabilitySetDispatchQueue(_reachabilityV6, [MTNetworkAvailability networkAvailabilityQueue].nativeQueue);
+                 }
              }
          }];
     }
@@ -93,7 +107,9 @@ static void MTNetworkAvailabilityContextRelease(const void *info)
 - (void)dealloc
 {
     SCNetworkReachabilityRef reachability = _reachability;
-    _reachability = nil;
+    _reachability = NULL;
+    SCNetworkReachabilityRef reachabilityV6 = _reachabilityV6;
+    _reachabilityV6 = NULL;
     
     MTTimer *timer = _timer;
     _timer = nil;
@@ -101,9 +117,16 @@ static void MTNetworkAvailabilityContextRelease(const void *info)
     [[MTNetworkAvailability networkAvailabilityQueue] dispatchOnQueue:^{
         [timer invalidate];
         
-        SCNetworkReachabilitySetCallback(reachability, NULL, NULL);
-        SCNetworkReachabilitySetDispatchQueue(reachability, NULL);
-        CFRelease(reachability);
+        if (reachability != NULL) {
+            SCNetworkReachabilitySetCallback(reachability, NULL, NULL);
+            SCNetworkReachabilitySetDispatchQueue(reachability, NULL);
+            CFRelease(reachability);
+        }
+        if (reachabilityV6 != NULL) {
+            SCNetworkReachabilitySetCallback(reachabilityV6, NULL, NULL);
+            SCNetworkReachabilitySetDispatchQueue(reachabilityV6, NULL);
+            CFRelease(reachabilityV6);
+        }
     }];
 }
 
@@ -122,12 +145,23 @@ static void MTNetworkAvailabilityContextRelease(const void *info)
 {
     [[MTNetworkAvailability networkAvailabilityQueue] dispatchOnQueue:^
      {
-         
-         if (_reachability != nil)
+         SCNetworkReachabilityFlags flagsV4 = 0;
+         SCNetworkReachabilityFlags flagsV6 = 0;
+         bool hasV4 = (_reachability != NULL && SCNetworkReachabilityGetFlags(_reachability, &flagsV4));
+         bool hasV6 = (_reachabilityV6 != NULL && SCNetworkReachabilityGetFlags(_reachabilityV6, &flagsV6));
+         if (hasV4 || hasV6)
          {
-             SCNetworkReachabilityFlags currentFlags = 0;
-             if (SCNetworkReachabilityGetFlags(_reachability, &currentFlags))
-                 [self updateReachability:currentFlags notify:notify];
+             SCNetworkReachabilityFlags combinedFlags = 0;
+             if (hasV4 && (flagsV4 & kSCNetworkReachabilityFlagsReachable) != 0) {
+                 combinedFlags |= flagsV4;
+             }
+             if (hasV6 && (flagsV6 & kSCNetworkReachabilityFlagsReachable) != 0) {
+                 combinedFlags |= flagsV6;
+             }
+             if (combinedFlags == 0) {
+                 combinedFlags = hasV6 ? flagsV6 : flagsV4;
+             }
+             [self updateReachability:combinedFlags notify:notify];
          }
      }];
 }
@@ -145,7 +179,7 @@ static void MTNetworkAvailabilityContextRelease(const void *info)
          
          bool isWWAN = false;
 #if TARGET_OS_IPHONE
-         isWWAN = (flags & kSCNetworkReachabilityFlagsIsWWAN);
+         isWWAN = (flags & kSCNetworkReachabilityFlagsIsWWAN) != 0;
 #endif
          NSString *currentReachabilityState = [[NSString alloc] initWithFormat:@"%s_%s_%s", isWWAN ? "M" : "L", canConnectWithoutUserInteraction ? "+U" : "-U", isNetworkReachable ? "+" : "-"];
          if (![currentReachabilityState isEqualToString:_lastReachabilityState])
@@ -167,9 +201,9 @@ static void MTNetworkAvailabilityContextRelease(const void *info)
 
 @end
 
-static void MTAvailabilityCallback(__unused SCNetworkReachabilityRef target, SCNetworkReachabilityFlags flags, void *info)
+static void MTAvailabilityCallback(__unused SCNetworkReachabilityRef target, __unused SCNetworkReachabilityFlags flags, void *info)
 {
     MTNetworkAvailabilityContext *availabilityContext = ((__bridge MTNetworkAvailabilityContext *)info);
     MTNetworkAvailability *availability = availabilityContext.context;
-    [availability updateReachability:flags notify:true];
+    [availability updateFlags:true];
 }

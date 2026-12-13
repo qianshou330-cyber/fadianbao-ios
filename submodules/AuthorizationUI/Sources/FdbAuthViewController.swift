@@ -7,6 +7,20 @@ import SwiftSignalKit
 import TelegramPresentationData
 import AnimatedStickerNode
 import TelegramAnimatedStickerNode
+import AccountContext
+
+private final class FdbTraitObserverView: UIView {
+    var onInterfaceStyleChanged: ((UIUserInterfaceStyle) -> Void)?
+
+    override func traitCollectionDidChange(_ previousTraitCollection: UITraitCollection?) {
+        super.traitCollectionDidChange(previousTraitCollection)
+        if #available(iOS 13.0, *) {
+            if previousTraitCollection?.userInterfaceStyle != self.traitCollection.userInterfaceStyle {
+                self.onInterfaceStyleChanged?(self.traitCollection.userInterfaceStyle)
+            }
+        }
+    }
+}
 
 public final class FdbAuthViewController: ViewController, UITextFieldDelegate {
     private enum AuthStep: Equatable {
@@ -30,14 +44,17 @@ public final class FdbAuthViewController: ViewController, UITextFieldDelegate {
         }
     }
 
+    private let sharedContext: SharedAccountContext?
     private let accountManager: AccountManager<TelegramAccountManagerTypes>
     private let account: UnauthorizedAccount
-    private let presentationData: PresentationData
+    private var presentationData: PresentationData
     private let hasOtherAccounts: Bool
 
     private let actionDisposable = MetaDisposable()
     private let smsDisposable = MetaDisposable()
     private let preLoginConfigDisposable = MetaDisposable()
+    private let presentationDataDisposable = MetaDisposable()
+    private let traitObserverView = FdbTraitObserverView(frame: .zero)
     private var smsCountdownTimer: SwiftSignalKit.Timer?
     private var smsCountdownRemaining: Int = 0
     private var isSendingSms = false
@@ -127,11 +144,13 @@ public final class FdbAuthViewController: ViewController, UITextFieldDelegate {
     private let backToPhoneLinkButton = UIButton(type: .system)
 
     public init(
+        sharedContext: SharedAccountContext? = nil,
         accountManager: AccountManager<TelegramAccountManagerTypes>,
         account: UnauthorizedAccount,
         presentationData: PresentationData,
         hasOtherAccounts: Bool = false
     ) {
+        self.sharedContext = sharedContext
         self.accountManager = accountManager
         self.account = account
         self.presentationData = presentationData
@@ -150,6 +169,7 @@ public final class FdbAuthViewController: ViewController, UITextFieldDelegate {
         self.smsCountdownTimer = nil
         self.smsDisposable.dispose()
         self.preLoginConfigDisposable.dispose()
+        self.presentationDataDisposable.dispose()
         self.actionDisposable.dispose()
         for slot in self.logoAnimationSlots {
             slot.animationNode?.visibility = false
@@ -282,15 +302,68 @@ public final class FdbAuthViewController: ViewController, UITextFieldDelegate {
         self.otpAnimationNode?.visibility = self.isViewVisible && (self.currentStep == .otpStep2)
     }
 
+    private func currentResolvedIsDark(explicitStyle: UIUserInterfaceStyle? = nil) -> Bool {
+        if let style = explicitStyle {
+            if style == .dark {
+                return true
+            }
+            if style == .light {
+                return false
+            }
+        }
+        if #available(iOS 13.0, *) {
+            let viewStyle = self.displayNode.view.window?.traitCollection.userInterfaceStyle
+                ?? self.traitObserverView.traitCollection.userInterfaceStyle
+            if viewStyle == .dark {
+                return true
+            }
+            if viewStyle == .light {
+                return self.presentationData.theme.overallDarkAppearance
+            }
+            if self.traitCollection.userInterfaceStyle == .dark {
+                return true
+            }
+        }
+        return self.presentationData.theme.overallDarkAppearance
+    }
+
+    private func applyResolvedAppearanceIfNeeded(isDark: Bool) {
+        if isDark != self.isDarkAppearance {
+            self.computePalette(isDark: isDark)
+            self.applyAppearancePalette()
+        }
+    }
+
+    @objc private func appDidBecomeActiveForAppearance() {
+        if #available(iOS 13.0, *) {
+            let style = self.displayNode.view.window?.traitCollection.userInterfaceStyle
+                ?? self.traitObserverView.traitCollection.userInterfaceStyle
+            if style == .dark || style == .light {
+                self.applyResolvedAppearanceIfNeeded(isDark: style == .dark)
+                return
+            }
+        }
+        self.applyResolvedAppearanceIfNeeded(isDark: self.currentResolvedIsDark())
+    }
+
     override public func displayNodeDidLoad() {
         super.displayNodeDidLoad()
 
-        let isDark: Bool
-        if #available(iOS 13.0, *) {
-            isDark = self.presentationData.theme.overallDarkAppearance || self.traitCollection.userInterfaceStyle == .dark
-        } else {
-            isDark = self.presentationData.theme.overallDarkAppearance
+        self.traitObserverView.isUserInteractionEnabled = false
+        self.traitObserverView.isHidden = true
+        self.traitObserverView.onInterfaceStyleChanged = { [weak self] style in
+            guard let self else {
+                return
+            }
+            if style == .dark || style == .light {
+                self.applyResolvedAppearanceIfNeeded(isDark: style == .dark)
+            } else {
+                self.applyResolvedAppearanceIfNeeded(isDark: self.currentResolvedIsDark())
+            }
         }
+        self.displayNode.view.addSubview(self.traitObserverView)
+
+        let isDark = self.currentResolvedIsDark()
         self.computePalette(isDark: isDark)
         self.displayNode.backgroundColor = self.bgColor
 
@@ -325,6 +398,29 @@ public final class FdbAuthViewController: ViewController, UITextFieldDelegate {
         self.fetchPreLoginAppConfig()
         FdbLoginLogoCache.shared.refreshFromPublicConfig()
 
+        if let sharedContext = self.sharedContext {
+            self.presentationDataDisposable.set((sharedContext.presentationData
+            |> deliverOnMainQueue).start(next: { [weak self] presentationData in
+                guard let self else {
+                    return
+                }
+                let previousDark = self.presentationData.theme.overallDarkAppearance
+                self.presentationData = presentationData
+                let updatedDark = presentationData.theme.overallDarkAppearance
+                if updatedDark != previousDark {
+                    self.applyResolvedAppearanceIfNeeded(isDark: updatedDark)
+                } else {
+                    self.applyResolvedAppearanceIfNeeded(isDark: self.currentResolvedIsDark())
+                }
+            }))
+        }
+
+        NotificationCenter.default.addObserver(
+            self,
+            selector: #selector(self.appDidBecomeActiveForAppearance),
+            name: UIApplication.didBecomeActiveNotification,
+            object: nil
+        )
         NotificationCenter.default.addObserver(
             self,
             selector: #selector(self.serverConfigChanged),
@@ -350,19 +446,30 @@ public final class FdbAuthViewController: ViewController, UITextFieldDelegate {
         if #available(iOS 13.0, *),
            let previous = previousTraitCollection,
            previous.userInterfaceStyle != self.traitCollection.userInterfaceStyle {
-            let isDark = self.traitCollection.userInterfaceStyle == .dark
-            if isDark != self.isDarkAppearance {
-                self.computePalette(isDark: isDark)
-                self.applyAppearancePalette()
+            let style = self.traitCollection.userInterfaceStyle
+            if style == .dark || style == .light {
+                self.applyResolvedAppearanceIfNeeded(isDark: style == .dark)
             }
         }
+    }
+
+    override public func viewWillAppear(_ animated: Bool) {
+        super.viewWillAppear(animated)
+        self.applyResolvedAppearanceIfNeeded(isDark: self.currentResolvedIsDark())
     }
 
     override public func viewDidAppear(_ animated: Bool) {
         super.viewDidAppear(animated)
         self.isViewVisible = true
+        self.applyResolvedAppearanceIfNeeded(isDark: self.currentResolvedIsDark())
         self.updateActiveStepAnimations()
         #if targetEnvironment(simulator)
+        if let screen = ProcessInfo.processInfo.environment["FDB_SIM_DEMO_SCREEN"], !screen.isEmpty {
+            let token = ProcessInfo.processInfo.environment["FDB_SIM_READY_TOKEN"] ?? screen
+            let elapsedMs = FdbDiagnostics.elapsedSinceLaunchMs()
+            let visiblePath = (NSTemporaryDirectory() as NSString).appendingPathComponent("fdb_sim_login_visible.txt")
+            try? "\(token)|\(elapsedMs)".write(toFile: visiblePath, atomically: true, encoding: .utf8)
+        }
         self.runSimulatorDemoHookIfNeeded()
         #endif
     }
@@ -1880,7 +1987,7 @@ public final class FdbAuthViewController: ViewController, UITextFieldDelegate {
         }
         self.didRunSimulatorAutomation = true
         switch screen {
-        case "cold_launch_zh":
+        case "cold_launch_zh", "cold_launch_dark", "cold_launch_fault":
             self.fdbSimSignalReady(screen: screen, settle: 1.8)
         case "otp_step2", "otp_step2_animated":
             let previewPhone = env["FDB_SIM_PREFILL_PHONE"].flatMap { $0.isEmpty ? nil : $0 } ?? "13800138000"

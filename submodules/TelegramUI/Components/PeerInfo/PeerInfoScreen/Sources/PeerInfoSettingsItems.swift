@@ -245,6 +245,9 @@ func settingsItems(data: PeerInfoScreenData?, context: AccountContext, presentat
         }))
     }
     // FaDianBao: private server settings row intentionally hidden from regular Settings UI.
+    items[.support]!.append(PeerInfoScreenDisclosureItem(id: 9004, label: .text("已脱敏"), text: "导出诊断日志", icon: PresentationResourcesSettings.support, action: {
+        fdbExportDiagnostics(accountId: context.account.id)
+    }))
     items[.support]!.append(PeerInfoScreenDisclosureItem(id: 9003, label: .text("v\(FdbUpdater.normalizeVersion(FdbBuildConfig.appVersion))"), text: "检查更新", icon: PresentationResourcesSettings.checkUpdate, action: {
         fdbCheckForAppUpdate()
     }))
@@ -279,6 +282,47 @@ private func fdbPresentSettingsAlert(title: String, message: String, delay: Time
         DispatchQueue.main.asyncAfter(deadline: .now() + delay, execute: show)
     } else {
         DispatchQueue.main.async(execute: show)
+    }
+}
+
+private func fdbExportDiagnostics(accountId: AccountRecordId) {
+    DispatchQueue.global(qos: .userInitiated).async {
+        let json = FdbDiagnostics.buildRedactedJson(accountId: accountId)
+        let version = FdbUpdater.normalizeVersion(FdbBuildConfig.appVersion)
+        let fileName = "FaDianBao-iOS-Diagnostics-v\(version).json"
+        let fileUrl = FileManager.default.temporaryDirectory.appendingPathComponent(fileName)
+        let wroteFile: Bool
+        do {
+            try json.write(to: fileUrl, atomically: true, encoding: .utf8)
+            wroteFile = true
+        } catch {
+            wroteFile = false
+        }
+        DispatchQueue.main.async {
+            guard let vc = fdbTopViewController() else {
+                return
+            }
+            if wroteFile {
+                let activity = UIActivityViewController(activityItems: [fileUrl], applicationActivities: nil)
+                if let popover = activity.popoverPresentationController {
+                    popover.sourceView = vc.view
+                    popover.sourceRect = CGRect(x: vc.view.bounds.midX, y: vc.view.bounds.midY, width: 1.0, height: 1.0)
+                    popover.permittedArrowDirections = []
+                }
+                vc.present(activity, animated: true, completion: nil)
+            } else {
+                let alert = UIAlertController(
+                    title: "诊断日志（已脱敏）",
+                    message: json,
+                    preferredStyle: .alert
+                )
+                alert.addAction(UIAlertAction(title: "复制 JSON", style: .default, handler: { _ in
+                    UIPasteboard.general.string = json
+                }))
+                alert.addAction(UIAlertAction(title: "关闭", style: .cancel, handler: nil))
+                vc.present(alert, animated: true, completion: nil)
+            }
+        }
     }
 }
 

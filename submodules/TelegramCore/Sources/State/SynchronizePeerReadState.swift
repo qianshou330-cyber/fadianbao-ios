@@ -317,9 +317,6 @@ private func pushPeerReadState(network: Network, postbox: Postbox, stateManager:
     } else {
         return inputPeer(postbox: postbox, peerId: peerId)
         |> mapToSignal { inputPeer -> Signal<PeerReadState, PeerReadStateValidationError> in
-            if !FdbFeatureFlags.shared.snapshot(for: network.accountId).allowReadReceipts {
-                return .single(readState)
-            }
             guard let inputPeer = inputPeer else {
                 return .single(readState)
             }

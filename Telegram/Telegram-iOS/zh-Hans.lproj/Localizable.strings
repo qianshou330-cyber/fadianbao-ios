@@ -315,7 +315,7 @@
 "Login.CallRequestState2" = "正在请求 发电报 呼叫…";
 "Login.CallRequestState3" = "发电报 已拨打您的电话\n[仍未收到验证码？]";
 "Login.EmailNotConfiguredError" = "需要设置电子邮箱才能向我们发送详细错误信息。\n\n请前往设备的设置 > 邮件， 然后点击帐号 > 添加帐号并设置电子邮箱。";
-"Login.EmailCodeSubject" = "%@, no code";
+"Login.EmailCodeSubject" = "%@，未收到验证码";
 "Login.EmailCodeBody" = "My phone number is:\n%@\nI can't get an activation code for 发电报.";
 "Login.UnknownError" = "发生错误，请稍后再试。";
 "Login.InvalidCodeError" = "验证码无效，请重试。";
@@ -325,7 +325,7 @@
 "Login.InvalidPhoneError" = "手机号码无效，请重新输入。";
 "Login.InvalidFirstNameError" = "不符合规范的名字，请重新输入。";
 "Login.InvalidLastNameError" = "抱歉，此姓氏不可用。";
-"Login.InvalidPhoneEmailSubject" = "Invalid phone number: %@";
+"Login.InvalidPhoneEmailSubject" = "无效的手机号：%@";
 "Login.InvalidPhoneEmailBody" = "I'm trying to use my mobile phone number: %1$@\nBut 发电报 says it's invalid. Please help.\n\nApp version: %2$@\nOS version: %3$@\nLocale: %4$@\nMNC: %5$@";
 "Login.PhoneBannedEmailSubject" = "被封禁的手机号码: %@";
 "Login.PhoneBannedEmailBody" = "I'm trying to use my mobile phone number: %1$@\nBut 发电报 says it's banned. Please help.\n\nApp version: %2$@\nOS version: %3$@\nLocale: %4$@\nMNC: %5$@";
@@ -402,7 +402,7 @@
 "Conversation.Contact" = "联系人信息";
 "Conversation.BlockUser" = "屏蔽此用户";
 "Conversation.UnblockUser" = "将此用户移出黑名单";
-"Conversation.UnsupportedMedia" = "此消息不支持您当前版本的 发电报。更新应用即可查看：fadianbao";
+"Conversation.UnsupportedMedia" = "此消息不支持您当前版本的 发电报。更新应用即可查看：https://dl.aiwl2027.com";
 "Conversation.EncryptionWaiting" = "等待 %@ 上线…";
 "Conversation.EncryptionProcessing" = "交换加密密钥中…";
 "Conversation.EmptyPlaceholder" = "暂无消息…";
@@ -580,7 +580,7 @@
 "Settings.ChatBackground" = "聊天壁纸";
 "Settings.Support" = "向我们提问";
 "Settings.FAQ" = "发电报 常见问题";
-"Settings.FAQ_URL" = "fadianbao";
+"Settings.FAQ_URL" = "https://aiwl2027.com";
 "Settings.FAQ_Intro" = "请注意：发电报 的技术支持由志愿者提供。我们会尽快回复，但仍可能需要等待一段时间。\n\n请前往“常见问题”看看：那里有各种常见问题和故障排除指南。";
 "Settings.FAQ_Button" = "常见问题";
 "Settings.SaveIncomingPhotos" = "自动保存图片";
@@ -2265,7 +2265,7 @@
 "Conversation.ContextMenuBan" = "限制";
 "SocksProxySetup.UseForCalls" = "对通话启用代理";
 "SocksProxySetup.UseForCallsHelp" = "使用代理服务器可能降低通话质量。";
-"InviteText.URL" = "fadianbao";
+"InviteText.URL" = "https://dl.aiwl2027.com";
 "InviteText.SingleContact" = "嗨，我在使用 发电报 聊天。加入我们吧！从这里下载：%@";
 "InviteText.ContactsCountText_1" = "Hey, I'm using FaDianBao to chat. Join me! Download it here: {url}";
 "InviteText.ContactsCountText_2" = "Hey, I'm using FaDianBao to chat – and so are 2 of our other contacts. Join us! Download it here: {url}";
@@ -2379,8 +2379,8 @@
 "LiveLocation.MenuChatsCount_0" = "您正在 %@ 个聊天中共享实时位置。";
 "LiveLocation.MenuStopAll" = "全部停止";
 "DialogList.LiveLocationSharingTo" = "与 %@ 共享";
-"DialogList.LiveLocationChatsCount_1" = "sharing with 1 chat";
-"DialogList.LiveLocationChatsCount_2" = "sharing with 2 chats";
+"DialogList.LiveLocationChatsCount_1" = "正在 1 个聊天中共享";
+"DialogList.LiveLocationChatsCount_2" = "正在 2 个聊天中共享";
 "DialogList.LiveLocationChatsCount_3_10" = "在 %@ 个聊天中共享";
 "DialogList.LiveLocationChatsCount_any" = "在 %@ 个聊天中共享";
 "DialogList.LiveLocationChatsCount_many" = "在 %@ 个聊天中共享";
@@ -2390,7 +2390,7 @@
 "NotificationSettings.ContactJoined" = "新联系人";
 "AccessDenied.LocationAlwaysDenied" = "如果您想要和朋友共享实时位置信息，只有授予 发电报 定位服务权限才能在应用处于后台时依旧能保持共享。\n\n请前往「设置 - 隐私 - 定位服务」中将 发电报 设置为“总是”。";
 "UserInfo.UnblockConfirmation" = "要将“%@”移出黑名单吗？";
-"Login.BannedPhoneSubject" = "Banned phone number: %@";
+"Login.BannedPhoneSubject" = "受限的手机号：%@";
 "Login.BannedPhoneBody" = "我正在尝试使用我的手机号码：%@\n但 发电报 称该号码已被封禁，请帮助我。";
 "Conversation.StopLiveLocation" = "停止共享";
 "Settings.SavedMessages" = "我的收藏";
@@ -4083,7 +4083,7 @@
 "AuthSessions.AddDevice.ScanTitle" = "通过二维码登录";
 "AuthSessions.AddDevice.InvalidQRCode" = "无效的二维码";
 "AuthSessions.AddDeviceIntro.Title" = "扫描二维码登录";
-"AuthSessions.AddDeviceIntro.Text1" = "从 [desktop.fadianbao]() 下载 发电报 电脑版";
+"AuthSessions.AddDeviceIntro.Text1" = "从 [dl.aiwl2027.com]() 下载 发电报 电脑版";
 "AuthSessions.AddDeviceIntro.Text2" = "启动 发电报 电脑版获取二维码";
 "AuthSessions.AddDeviceIntro.Text3" = "扫描二维码以便登录您的帐号";
 "AuthSessions.AddDeviceIntro.Action" = "扫描二维码";
@@ -5760,7 +5760,7 @@
 "Conversation.InviteRequestInfoConfirm" = "我已知晓";
 "AuthSessions.HeaderInfo" = "通过扫描二维码登录 [发电报 桌面版](desktop)或 [发电报 网页版](web)。";
 "AuthSessions.LinkDesktopDevice" = "添加设备";
-"AuthSessions.AddDevice.ScanInstallInfo" = "前往 [getdesktop.fadianbao](desktop) 或 [web.fadianbao](web) 获取二维码";
+"AuthSessions.AddDevice.ScanInstallInfo" = "前往 [dl.aiwl2027.com](desktop) 或 [aiwl2027.com](web) 获取二维码";
 "Channel.AdminLog.MessageSent" = "%@ 发送了这条消息：";
 "ChatList.ClearSearchHistory" = "您确定要清空搜索历史记录吗？";
 "AuthSessions.TerminateSessionText" = "您确定要登出此设备吗？";
@@ -6153,8 +6153,8 @@
 "Premium.Terms" = "购买高级版订阅，即表示你同意 发电报 的 [服务条款](terms) 和 [隐私政策](privacy)。";
 "Conversation.CopyProtectionSavingDisabledSecret" = "不可保存消息";
 "Conversation.CopyProtectionForwardingDisabledSecret" = "不可转发消息";
-"Settings.Terms_URL" = "fadianbao";
-"Settings.PrivacyPolicy_URL" = "fadianbao";
+"Settings.Terms_URL" = "https://aiwl2027.com/terms";
+"Settings.PrivacyPolicy_URL" = "https://aiwl2027.com/privacy";
 "Stickers.PremiumPackInfoText" = "该贴纸包包含高级版贴纸，譬如该贴纸。";
 "Stickers.PremiumPackView" = "查看";
 "Conversation.PremiumUploadFileTooLarge" = "无法发送文件，因为它大于 4 GB。\n\n您可以发送任意数量的文件，但每个文件必须小于 4 GB。";
@@ -7248,7 +7248,7 @@
 "WebApp.LaunchMoreInfo" = "本机器人的更多信息";
 "WebApp.LaunchConfirmation" = "您将连接到该机器人的网站以启动其 Web 应用。";
 "WebApp.LaunchTermsConfirmation" = "此小程序即表示您同意 [小程序服务条款]()。";
-"WebApp.LaunchTermsConfirmation_URL" = "fadianbao";
+"WebApp.LaunchTermsConfirmation_URL" = "https://aiwl2027.com/terms";
 "WebApp.LaunchOpenApp" = "打开应用";
 "WallpaperPreview.PreviewInNightMode" = "在深色模式下预览此壁纸。";
 "WallpaperPreview.PreviewInDayMode" = "以浅色模式预览此壁纸。";
@@ -7799,7 +7799,7 @@
 "WebApp.DisclaimerText" = "您即将使用一个 **不属于 发电报** 的独立第三方小程序。您必须同意小程序使用条款后才能继续。";
 "WebApp.DisclaimerAgree" = "我同意 [使用条款]()";
 "WebApp.DisclaimerContinue" = "继续";
-"WebApp.Disclaimer_URL" = "fadianbao";
+"WebApp.Disclaimer_URL" = "https://aiwl2027.com/terms";
 "WebApp.ShortcutsAdded" = "**%@** 快捷方式已添加到附件菜单中。";
 "WebApp.ShortcutsSettingsAdded" = "**%@** 快捷方式已添加至附件菜单和设置中。";
 "Notification.BotWriteAllowedMenu" = "当您将其加入到附件菜单时，即已允许此机器人向您发送信息。";
@@ -9056,7 +9056,7 @@
 "ChannelBoost.NoAds" = "关闭广告";
 "ChannelBoost.EnableNoAdsLevelText" = "您的频道需要达到 **等级 %1$@** 才能关闭广告。";
 "WebApp.TermsOfUse" = "使用条款";
-"WebApp.TermsOfUse_URL" = "fadianbao";
+"WebApp.TermsOfUse_URL" = "https://aiwl2027.com/terms";
 "Privacy.Birthday" = "出生日期";
 "Privacy.Birthday.WhoCanSeeMyBio" = "谁能看到我的生日";
 "Privacy.Birthday.CustomHelp" = "您可以精确限制谁能看到您的出生日期。";
@@ -9958,7 +9958,7 @@
 "InviteLink.Create.FeeInfo" = "向通过此链接加入您频道的用户收取订阅费用。 [了解更多 >]()";
 "InviteLink.Create.FeeEditInfo" = "如需更改订阅费用，请创建具有不同价格的新邀请链接。";
 "InviteLink.Create.RequestApprovalFeeUnavailable" = "您无法对需要按月付费的链接启用管理员批准。";
-"WebApp.PrivacyPolicy_URL" = "fadianbao";
+"WebApp.PrivacyPolicy_URL" = "https://aiwl2027.com/privacy";
 "ChatList.SubscriptionsLowBalance.Stars_1" = "需要 %@ 颗星星";
 "ChatList.SubscriptionsLowBalance.Stars_any" = "需要 %@ 颗星星";
 "ChatList.SubscriptionsLowBalance.Single.Title" = "%1$@ 用于 %2$@";
@@ -12879,7 +12879,7 @@
 "Community.PrivateChat.Info" = "This group is invite-only.\nOnly its members can view it.";
 "Community.PrivateChat.MessageOwner" = "Message Group Owner";
 "Community.CommunityAdded.View" = "View";
-"Privacy.GroupsAndChannels.InviteToCommunityError" = "Sorry, you cannot add %@ to the community because of %@'s privacy settings.";
+"Privacy.GroupsAndChannels.InviteToCommunityError" = "抱歉，根据 %@ 的隐私设置，您无法将 %@ 添加到社区。";
 "Notification.CommunityAddedGroup" = "%1$@ added this group to %2$@ community";
 "Notification.CommunityAddedGroupUnknown" = "This group was added to %1$@ community";
 "Notification.CommunityAddedGroupYou" = "You added this group to %1$@ community";
@@ -14107,7 +14107,7 @@
 "Invitation.JoinVoiceChat" = "加入视频聊天";
 "LOCKED_MESSAGE" = "您有一条新消息 %1$@";
 "Login.CallRequestState1" = "发电报 会在 %d:%.2d 后使用电话呼叫您播放验证码";
-"Login.PRIVACY_URL" = "fadianbao";
+"Login.PRIVACY_URL" = "https://aiwl2027.com/privacy";
 "Login.SmsRequestState1" = "我们会在 %d:%.2d 后给您发送短信";
 "MESSAGES" = "%1$@ 给您发送了 %2$@ 条消息";
 "MESSAGES_SEPARATED" = "%1$@|给您发送了 %2$@ 条消息";

@@ -402,7 +402,7 @@
 "Conversation.Contact" = "Contact";
 "Conversation.BlockUser" = "Block User";
 "Conversation.UnblockUser" = "Unblock User";
-"Conversation.UnsupportedMedia" = "This message is not supported on your version of FaDianBao. Update the app to view:\nfadianbao";
+"Conversation.UnsupportedMedia" = "This message is not supported on your version of FaDianBao. Update the app to view:\nhttps://dl.aiwl2027.com";
 "Conversation.EncryptionWaiting" = "Waiting for %@ to get online...";
 "Conversation.EncryptionProcessing" = "Exchanging encryption keys...";
 "Conversation.EmptyPlaceholder" = "No messages here yet...";
@@ -580,7 +580,7 @@
 "Settings.ChatBackground" = "Chat Background";
 "Settings.Support" = "Ask a Question";
 "Settings.FAQ" = "FaDianBao FAQ";
-"Settings.FAQ_URL" = "fadianbao";
+"Settings.FAQ_URL" = "https://aiwl2027.com";
 "Settings.FAQ_Intro" = "Please note that FaDianBao Support is done by volunteers. We try to respond as quickly as possible, but it may take a while.\n\nPlease take a look at the FaDianBao FAQ: it has important troubleshooting tips and answers to most questions.";
 "Settings.FAQ_Button" = "FAQ";
 "Settings.SaveIncomingPhotos" = "Save Incoming Photos";
@@ -2265,7 +2265,7 @@
 "Conversation.ContextMenuBan" = "Restrict";
 "SocksProxySetup.UseForCalls" = "Use for calls";
 "SocksProxySetup.UseForCallsHelp" = "Proxy servers may degrade the quality of your calls.";
-"InviteText.URL" = "fadianbao";
+"InviteText.URL" = "https://dl.aiwl2027.com";
 "InviteText.SingleContact" = "Hey, I'm using FaDianBao to chat. Join me! Download it here: %@";
 "InviteText.ContactsCountText_1" = "Hey, I'm using FaDianBao to chat. Join me! Download it here: {url}";
 "InviteText.ContactsCountText_2" = "Hey, I'm using FaDianBao to chat – and so are 2 of our other contacts. Join us! Download it here: {url}";
@@ -4083,7 +4083,7 @@
 "AuthSessions.AddDevice.ScanTitle" = "Scan QR Code";
 "AuthSessions.AddDevice.InvalidQRCode" = "Invalid QR Code";
 "AuthSessions.AddDeviceIntro.Title" = "Log in by QR Code";
-"AuthSessions.AddDeviceIntro.Text1" = "Download FaDianBao on your computer from [desktop.fadianbao]()";
+"AuthSessions.AddDeviceIntro.Text1" = "Download FaDianBao on your computer from [dl.aiwl2027.com]()";
 "AuthSessions.AddDeviceIntro.Text2" = "Run FaDianBao on your computer to get the QR code";
 "AuthSessions.AddDeviceIntro.Text3" = "Scan the QR code to connect your account";
 "AuthSessions.AddDeviceIntro.Action" = "Scan QR Code";
@@ -5760,7 +5760,7 @@
 "Conversation.InviteRequestInfoConfirm" = "I understand";
 "AuthSessions.HeaderInfo" = "Link [FaDianBao Desktop](desktop) or [FaDianBao Web](web) by scanning a QR code.";
 "AuthSessions.LinkDesktopDevice" = "Link Desktop Device";
-"AuthSessions.AddDevice.ScanInstallInfo" = "Go to [getdesktop.fadianbao](desktop) or [web.fadianbao](web) to get the QR code";
+"AuthSessions.AddDevice.ScanInstallInfo" = "Go to [dl.aiwl2027.com](desktop) or [aiwl2027.com](web) to get the QR code";
 "Channel.AdminLog.MessageSent" = "%@ sent message:";
 "ChatList.ClearSearchHistory" = "Are you sure you want to clear your search history?";
 "AuthSessions.TerminateSessionText" = "Are you sure you want to terminate this session?";
@@ -6153,8 +6153,8 @@
 "Premium.Terms" = "By purchasing a Premium subscription, you agree to the FaDianBao [Terms of Service](terms) and [Privacy Policy](privacy).";
 "Conversation.CopyProtectionSavingDisabledSecret" = "Saving is restricted";
 "Conversation.CopyProtectionForwardingDisabledSecret" = "Forwarding is restricted";
-"Settings.Terms_URL" = "fadianbao";
-"Settings.PrivacyPolicy_URL" = "fadianbao";
+"Settings.Terms_URL" = "https://aiwl2027.com/terms";
+"Settings.PrivacyPolicy_URL" = "https://aiwl2027.com/privacy";
 "Stickers.PremiumPackInfoText" = "This pack contains premium stickers like this one.";
 "Stickers.PremiumPackView" = "View";
 "Conversation.PremiumUploadFileTooLarge" = "File could not be sent because it is larger than 4 GB.\n\nYou can send as many files as you like, but each must be smaller than 4 GB.";
@@ -7248,7 +7248,7 @@
 "WebApp.LaunchMoreInfo" = "More about this bot";
 "WebApp.LaunchConfirmation" = "To launch this web app, you will connect to its website.";
 "WebApp.LaunchTermsConfirmation" = "By launching this mini app, you agree to the [Terms of Service for Mini Apps]().";
-"WebApp.LaunchTermsConfirmation_URL" = "fadianbao";
+"WebApp.LaunchTermsConfirmation_URL" = "https://aiwl2027.com/terms";
 "WebApp.LaunchOpenApp" = "Open App";
 "WallpaperPreview.PreviewInNightMode" = "Preview this wallpaper in night mode.";
 "WallpaperPreview.PreviewInDayMode" = "Preview this wallpaper in day mode.";
@@ -7799,7 +7799,7 @@
 "WebApp.DisclaimerText" = "You are about to use a mini app operated by an independent party not affiliated with FaDianBao. You must agree to the Terms of Use of mini apps to continue.";
 "WebApp.DisclaimerAgree" = "I agree to the [Terms of Use]()";
 "WebApp.DisclaimerContinue" = "Continue";
-"WebApp.Disclaimer_URL" = "fadianbao";
+"WebApp.Disclaimer_URL" = "https://aiwl2027.com/terms";
 "WebApp.ShortcutsAdded" = "**%@** shortcut added in attachment menu.";
 "WebApp.ShortcutsSettingsAdded" = "**%@** shortcut added in attachment menu and Settings.";
 "Notification.BotWriteAllowedMenu" = "You allowed this bot to message you when you added it to your attachment menu.";
@@ -9056,7 +9056,7 @@
 "ChannelBoost.NoAds" = "Switch Off Ads";
 "ChannelBoost.EnableNoAdsLevelText" = "Your channel needs **Level %1$@** to switch off ads.";
 "WebApp.TermsOfUse" = "Terms of Use";
-"WebApp.TermsOfUse_URL" = "fadianbao";
+"WebApp.TermsOfUse_URL" = "https://aiwl2027.com/terms";
 "Privacy.Birthday" = "Date of Birth";
 "Privacy.Birthday.WhoCanSeeMyBio" = "WHO CAN SEE MY DATE OF BIRTH";
 "Privacy.Birthday.CustomHelp" = "You can restrict who can see your date of birth with granular precision.";
@@ -9958,7 +9958,7 @@
 "InviteLink.Create.FeeInfo" = "Charge a subscription fee from people joining your channel via this link. [Learn More >]()";
 "InviteLink.Create.FeeEditInfo" = "If you need to change the subscription fee, create a new invite link with a different price.";
 "InviteLink.Create.RequestApprovalFeeUnavailable" = "You can't enable admin approval for links that require a monthly fee.";
-"WebApp.PrivacyPolicy_URL" = "fadianbao";
+"WebApp.PrivacyPolicy_URL" = "https://aiwl2027.com/privacy";
 "ChatList.SubscriptionsLowBalance.Stars_1" = "%@ Star needed";
 "ChatList.SubscriptionsLowBalance.Stars_any" = "%@ Stars needed";
 "ChatList.SubscriptionsLowBalance.Single.Title" = "%1$@ for %2$@";

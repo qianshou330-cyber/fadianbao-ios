@@ -800,11 +800,46 @@ public final class MetalEngine {
             let library: MTLLibrary?
             
             #if os(iOS)
-            let mainBundle = Bundle(for: Impl.self)
-            guard let path = mainBundle.path(forResource: "MetalEngineMetalSourcesBundle", ofType: "bundle") else {
+            func locateMetalSourcesBundle() -> Bundle? {
+                let bundleName = "MetalEngineMetalSourcesBundle"
+                let implBundle = Bundle(for: Impl.self)
+                if let path = implBundle.path(forResource: bundleName, ofType: "bundle"),
+                   let bundle = Bundle(path: path) {
+                    return bundle
+                }
+                if let frameworksUrl = Bundle.main.privateFrameworksURL {
+                    let directFrameworkBundleUrl = frameworksUrl
+                        .appendingPathComponent("TelegramUIFramework.framework", isDirectory: true)
+                        .appendingPathComponent("\(bundleName).bundle", isDirectory: true)
+                    if let bundle = Bundle(url: directFrameworkBundleUrl) {
+                        return bundle
+                    }
+                    if let frameworkEntries = try? FileManager.default.contentsOfDirectory(
+                        at: frameworksUrl,
+                        includingPropertiesForKeys: nil,
+                        options: [.skipsHiddenFiles]
+                    ) {
+                        for entry in frameworkEntries where entry.pathExtension == "framework" {
+                            let candidate = entry.appendingPathComponent("\(bundleName).bundle", isDirectory: true)
+                            if let bundle = Bundle(url: candidate) {
+                                return bundle
+                            }
+                        }
+                    }
+                }
+                if let mainPath = Bundle.main.path(forResource: bundleName, ofType: "bundle"),
+                   let bundle = Bundle(path: mainPath) {
+                    return bundle
+                }
+                for fw in Bundle.allFrameworks {
+                    if let fwPath = fw.path(forResource: bundleName, ofType: "bundle"),
+                       let bundle = Bundle(path: fwPath) {
+                        return bundle
+                    }
+                }
                 return nil
             }
-            guard let bundle = Bundle(path: path) else {
+            guard let bundle = locateMetalSourcesBundle() else {
                 return nil
             }
             library = try? device.makeDefaultLibrary(bundle: bundle)

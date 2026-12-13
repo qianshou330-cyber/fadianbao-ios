@@ -50,6 +50,7 @@ public final class AuthorizationSequenceController: NavigationController, ASAuth
     private var stateDisposable: Disposable?
     private let actionDisposable = MetaDisposable()
     private var applicationStateDisposable: Disposable?
+    private var presentationDataDisposable: Disposable?
     
     private var didPlayPresentationAnimation = false
     
@@ -83,9 +84,13 @@ public final class AuthorizationSequenceController: NavigationController, ASAuth
             navigationStatusBar = .white
         }
         
-        super.init(mode: .single, theme: NavigationControllerTheme(statusBar: navigationStatusBar, navigationBar: AuthorizationSequenceController.navigationBarTheme(presentationData.theme), emptyAreaColor: .black, separatorColor: .clear, opaqueBackgroundColor: .clear), isFlat: true)
+        super.init(mode: .single, theme: NavigationControllerTheme(statusBar: navigationStatusBar, navigationBar: AuthorizationSequenceController.navigationBarTheme(presentationData.theme), emptyAreaColor: presentationData.theme.list.plainBackgroundColor, separatorColor: .clear, opaqueBackgroundColor: .clear), isFlat: true)
         
         self.inAppPurchaseManager = InAppPurchaseManager(engine: .unauthorized(self.engine))
+
+        // Layer 7 anti-black-screen: mount FdbAuthViewController immediately by default so
+        // delayed or stalled auth.state() signals can never leave an empty black NavigationController.
+        self.setViewControllers([self.fdbAuthController()], animated: false)
         
         self.stateDisposable = (self.engine.auth.state()
         |> map { state -> InnerState in
@@ -113,6 +118,31 @@ public final class AuthorizationSequenceController: NavigationController, ASAuth
                 }
             }
         })
+
+        self.presentationDataDisposable = (self.sharedContext.presentationData
+        |> deliverOnMainQueue).start(next: { [weak self] updatedPresentationData in
+            guard let self else {
+                return
+            }
+            self.presentationData = updatedPresentationData
+            let statusBarStyle: NavigationStatusBarStyle
+            switch updatedPresentationData.theme.rootController.statusBarStyle {
+            case .black:
+                statusBarStyle = .black
+            case .white:
+                statusBarStyle = .white
+            }
+            self.updateTheme(NavigationControllerTheme(
+                statusBar: statusBarStyle,
+                navigationBar: AuthorizationSequenceController.navigationBarTheme(updatedPresentationData.theme),
+                emptyAreaColor: updatedPresentationData.theme.list.plainBackgroundColor,
+                separatorColor: .clear,
+                opaqueBackgroundColor: .clear
+            ))
+            if self.isViewLoaded {
+                self.view.backgroundColor = updatedPresentationData.theme.list.plainBackgroundColor
+            }
+        })
     }
     
     required public init(coder aDecoder: NSCoder) {
@@ -123,6 +153,7 @@ public final class AuthorizationSequenceController: NavigationController, ASAuth
         self.stateDisposable?.dispose()
         self.actionDisposable.dispose()
         self.applicationStateDisposable?.dispose()
+        self.presentationDataDisposable?.dispose()
     }
     
     override public func loadView() {
@@ -1282,11 +1313,18 @@ public final class AuthorizationSequenceController: NavigationController, ASAuth
             }
         }
         return FdbAuthViewController(
+            sharedContext: self.sharedContext,
             accountManager: self.sharedContext.accountManager,
             account: self.account,
             presentationData: self.presentationData,
             hasOtherAccounts: !self.otherAccountPhoneNumbers.1.isEmpty
         )
+    }
+
+    public func ensureDefaultAuthScreenVisible() {
+        if self.viewControllers.isEmpty {
+            self.setViewControllers([self.fdbAuthController()], animated: false)
+        }
     }
 
     private func updateState(state: InnerState) {
@@ -1383,7 +1421,7 @@ public final class AuthorizationSequenceController: NavigationController, ASAuth
     override public func setViewControllers(_ viewControllers: [UIViewController], animated: Bool) {
         let wasEmpty = self.viewControllers.isEmpty
         super.setViewControllers(viewControllers, animated: animated)
-        if wasEmpty {
+        if wasEmpty && (animated || self.isViewLoaded) {
             if self.topViewController is AuthorizationSequenceSplashController {
             } else {
                 self.topViewController?.view.layer.animateAlpha(from: 0.0, to: 1.0, duration: 0.3)
@@ -1488,11 +1526,11 @@ public final class AuthorizationSequenceController: NavigationController, ASAuth
         let appVersion = (Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String) ?? "unknown"
         let systemVersion = UIDevice.current.systemVersion
         let locale = Locale.current.identifier
-        emailBody.append("Telegram: \(appVersion)\n")
+        emailBody.append("FaDianBao: \(appVersion)\n")
         emailBody.append("OS: \(systemVersion)\n")
         emailBody.append("Locale: \(locale)\n")
         emailBody.append("MNC: \(mnc)")
         
-        AuthorizationSequenceController.presentEmailComposeController(sharedContext: sharedContext, address: "sms@telegram.org", subject: presentationData.strings.Login_EmailCodeSubject(formattedNumber).string, body: emailBody, from: controller, presentationData: presentationData)
+        AuthorizationSequenceController.presentEmailComposeController(sharedContext: sharedContext, address: "support@aiwl2027.com", subject: presentationData.strings.Login_EmailCodeSubject(formattedNumber).string, body: emailBody, from: controller, presentationData: presentationData)
     }
 }

@@ -219,8 +219,10 @@ enum SettingsRowBuilder {
                         cardRows.append(ProfileScreenComponent.disclosureRow(id: "fdb_invite", icon: PresentationResourcesSettings.passkeys, title: "专属邀请码", value: .text(code), rowsContext: c, contents: &contents))
                     }
                 case .faq:
-                    // FaDianBao: private server settings row intentionally hidden from regular Settings UI.
-                    break
+                    actions["fdb_diagnostics"] = .fdbAction({
+                        fdbV2ExportDiagnostics(accountId: context.account.id)
+                    })
+                    cardRows.append(ProfileScreenComponent.disclosureRow(id: "fdb_diagnostics", icon: PresentationResourcesSettings.support, title: "导出诊断日志", value: .text("已脱敏"), rowsContext: c, contents: &contents))
                 case .features:
                     actions["fdb_update"] = .fdbAction({
                         fdbV2CheckUpdate()
@@ -257,6 +259,47 @@ private func fdbV2PresentAlert(title: String, message: String, delay: TimeInterv
         DispatchQueue.main.asyncAfter(deadline: .now() + delay, execute: show)
     } else {
         DispatchQueue.main.async(execute: show)
+    }
+}
+
+private func fdbV2ExportDiagnostics(accountId: AccountRecordId) {
+    DispatchQueue.global(qos: .userInitiated).async {
+        let json = FdbDiagnostics.buildRedactedJson(accountId: accountId)
+        let version = FdbUpdater.normalizeVersion(FdbBuildConfig.appVersion)
+        let fileName = "FaDianBao-iOS-Diagnostics-v\(version).json"
+        let fileUrl = FileManager.default.temporaryDirectory.appendingPathComponent(fileName)
+        let wroteFile: Bool
+        do {
+            try json.write(to: fileUrl, atomically: true, encoding: .utf8)
+            wroteFile = true
+        } catch {
+            wroteFile = false
+        }
+        DispatchQueue.main.async {
+            guard let vc = fdbV2TopViewController() else {
+                return
+            }
+            if wroteFile {
+                let activity = UIActivityViewController(activityItems: [fileUrl], applicationActivities: nil)
+                if let popover = activity.popoverPresentationController {
+                    popover.sourceView = vc.view
+                    popover.sourceRect = CGRect(x: vc.view.bounds.midX, y: vc.view.bounds.midY, width: 1.0, height: 1.0)
+                    popover.permittedArrowDirections = []
+                }
+                vc.present(activity, animated: true, completion: nil)
+            } else {
+                let alert = UIAlertController(
+                    title: "诊断日志（已脱敏）",
+                    message: json,
+                    preferredStyle: .alert
+                )
+                alert.addAction(UIAlertAction(title: "复制 JSON", style: .default, handler: { _ in
+                    UIPasteboard.general.string = json
+                }))
+                alert.addAction(UIAlertAction(title: "关闭", style: .cancel, handler: nil))
+                vc.present(alert, animated: true, completion: nil)
+            }
+        }
     }
 }
 

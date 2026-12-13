@@ -333,23 +333,18 @@ public final class SettingsSearchContainerNode: SearchDisplayControllerContentNo
             webSessionsContext: webSessionsContext
         ))
         
+        // FaDianBao: disable official Telegram FAQ entries in Settings search.
+        let _ = resolvedFaqUrl
         let faqItems = Promise<[SettingsSearchableItem]>()
-        faqItems.set(faqSearchableItems(context: context, resolvedUrl: resolvedFaqUrl, suggestAccountDeletion: false))
+        faqItems.set(.single([]))
         
-        let queryAndFoundItems = combineLatest(searchableItems.get(), faqSearchableItems(context: context, resolvedUrl: resolvedFaqUrl, suggestAccountDeletion: true))
-        |> mapToSignal { searchableItems, faqSearchableItems -> Signal<(String, [SettingsSearchableItem])?, NoError> in
+        let queryAndFoundItems = searchableItems.get()
+        |> mapToSignal { searchableItems -> Signal<(String, [SettingsSearchableItem])?, NoError> in
             return self.searchQuery.get()
             |> mapToSignal { query -> Signal<(String, [SettingsSearchableItem])?, NoError> in
                 if let query = query, !query.isEmpty {
                     let results = searchSettingsItems(items: searchableItems, query: query)
-                    let faqResults = searchSettingsItems(items: faqSearchableItems, query: query)
-                    let finalResults: [SettingsSearchableItem]
-                    //if faqResults.first?.id == .faq(1) {
-                    //    finalResults = faqResults + results
-                    //} else {
-                        finalResults = results + faqResults
-                    //}
-                    return .single((query, finalResults))
+                    return .single((query, results))
                 } else {
                     return .single(nil)
                 }

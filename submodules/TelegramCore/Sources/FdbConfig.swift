@@ -31,7 +31,12 @@ public enum FdbServerConfig {
         let publicBaseUrl: String?
     }
 
-    private static func loadFileOverride() -> FileOverride? {
+    private static let fileOverrideLock = NSLock()
+    private static var cachedFileOverride: FileOverride? = nil
+    private static var didLoadFileOverride: Bool = false
+    private static var isLoadingFileOverride: Bool = false
+
+    private static func readFileOverrideFromDisk() -> FileOverride? {
         guard let docsUrl = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask).first else {
             return nil
         }
@@ -40,6 +45,61 @@ public enum FdbServerConfig {
             return nil
         }
         return try? JSONDecoder().decode(FileOverride.self, from: data)
+    }
+
+    public static func preloadFileOverrideAsync() {
+        fileOverrideLock.lock()
+        if didLoadFileOverride || isLoadingFileOverride {
+            fileOverrideLock.unlock()
+            return
+        }
+        isLoadingFileOverride = true
+        fileOverrideLock.unlock()
+
+        DispatchQueue.global(qos: .utility).async {
+            let loaded = readFileOverrideFromDisk()
+            fileOverrideLock.lock()
+            cachedFileOverride = loaded
+            didLoadFileOverride = true
+            isLoadingFileOverride = false
+            fileOverrideLock.unlock()
+            if loaded != nil,
+               (UserDefaults.standard.string(forKey: hostKey)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? "").isEmpty {
+                DispatchQueue.main.async {
+                    NotificationCenter.default.post(
+                        name: didChangeNotification,
+                        object: nil,
+                        userInfo: [
+                            "hostChanged": true,
+                            "endpointChanged": true,
+                        ]
+                    )
+                }
+            }
+        }
+    }
+
+    private static func loadFileOverride() -> FileOverride? {
+        fileOverrideLock.lock()
+        if didLoadFileOverride {
+            let value = cachedFileOverride
+            fileOverrideLock.unlock()
+            return value
+        }
+        fileOverrideLock.unlock()
+
+        if Thread.isMainThread {
+            preloadFileOverrideAsync()
+            return nil
+        }
+
+        let loaded = readFileOverrideFromDisk()
+        fileOverrideLock.lock()
+        cachedFileOverride = loaded
+        didLoadFileOverride = true
+        isLoadingFileOverride = false
+        fileOverrideLock.unlock()
+        return loaded
     }
 
     private static func stripBracketsIfNeeded(_ raw: String) -> String {
@@ -406,6 +466,7 @@ public final class FdbFeatureFlags: @unchecked Sendable {
         public var contactNoteLengthLimit: Int
         public var loginLogoTgsUrl: String?
         public var mediaCdnBaseUrl: String?
+        public var mediaCdnUrls: [String]
         public var voiceCallPolicy: String
         public var miniappInsecureHosts: Set<String>
         public var miniappRoutes: [MiniAppRoute]
@@ -419,6 +480,7 @@ public final class FdbFeatureFlags: @unchecked Sendable {
             contactNoteLengthLimit: Int = Snapshot.defaultContactNoteLengthLimit,
             loginLogoTgsUrl: String? = nil,
             mediaCdnBaseUrl: String? = nil,
+            mediaCdnUrls: [String] = [],
             voiceCallPolicy: String = "",
             miniappInsecureHosts: Set<String> = [],
             miniappRoutes: [MiniAppRoute] = []
@@ -431,9 +493,35 @@ public final class FdbFeatureFlags: @unchecked Sendable {
             self.contactNoteLengthLimit = contactNoteLengthLimit
             self.loginLogoTgsUrl = loginLogoTgsUrl
             self.mediaCdnBaseUrl = mediaCdnBaseUrl
+            self.mediaCdnUrls = mediaCdnUrls
             self.voiceCallPolicy = voiceCallPolicy
             self.miniappInsecureHosts = miniappInsecureHosts
             self.miniappRoutes = miniappRoutes
+        }
+
+        public var effectiveMediaCdnUrls: [String] {
+            var result: [String] = []
+            var seen: Set<String> = []
+            func appendCandidate(_ raw: String?) {
+                guard let trimmed = raw?.trimmingCharacters(in: .whitespacesAndNewlines),
+                      trimmed.lowercased().hasPrefix("https://") else {
+                    return
+                }
+                let normalized = trimmed.hasSuffix("/") ? String(trimmed.dropLast()) : trimmed
+                if !normalized.isEmpty && seen.insert(normalized.lowercased()).inserted {
+                    result.append(normalized)
+                }
+            }
+            for item in self.mediaCdnUrls {
+                appendCandidate(item)
+            }
+            appendCandidate(self.mediaCdnBaseUrl)
+            if let manifestCdns = FdbRouteFailoverManager.shared.activeManifest?.mediaCdnUrls {
+                for item in manifestCdns {
+                    appendCandidate(item)
+                }
+            }
+            return result
         }
 
         public func flag(_ key: String, defaultValue: Bool = true) -> Bool {
@@ -768,10 +856,41 @@ public final class FdbFeatureFlags: @unchecked Sendable {
         var parsedContactNoteLengthLimit = Snapshot.defaultContactNoteLengthLimit
         var parsedLoginLogoTgsUrl: String? = nil
         var parsedMediaCdnBaseUrl: String? = nil
+        var parsedMediaCdnUrls: [String] = []
         var parsedVoiceCallPolicy = ""
         var parsedMiniappInsecureHosts: Set<String> = []
         var parsedMiniappRoutes: [Snapshot.MiniAppRoute] = []
         var sawFdbKey = false
+
+        func parseHttpsUrlList(_ value: JSON) -> [String] {
+            var result: [String] = []
+            var seen: Set<String> = []
+            func appendRaw(_ raw: String) {
+                let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+                guard trimmed.lowercased().hasPrefix("https://") else {
+                    return
+                }
+                let normalized = trimmed.hasSuffix("/") ? String(trimmed.dropLast()) : trimmed
+                if !normalized.isEmpty && seen.insert(normalized.lowercased()).inserted {
+                    result.append(normalized)
+                }
+            }
+            switch value {
+            case let .array(items):
+                for item in items {
+                    if case let .string(raw) = item {
+                        appendRaw(raw)
+                    }
+                }
+            case let .string(csv):
+                for part in csv.split(separator: ",") {
+                    appendRaw(String(part))
+                }
+            default:
+                break
+            }
+            return result
+        }
 
         func parseBool(_ value: JSON) -> Bool? {
             switch value {
@@ -816,6 +935,9 @@ public final class FdbFeatureFlags: @unchecked Sendable {
                         parsedMediaCdnBaseUrl = trimmed.hasSuffix("/") ? String(trimmed.dropLast()) : trimmed
                     }
                 }
+            } else if key == "fdb_media_cdn_urls" {
+                sawFdbKey = true
+                parsedMediaCdnUrls = parseHttpsUrlList(value)
             } else if key == "fdb_voice_call_policy" {
                 sawFdbKey = true
                 if case let .string(policy) = value {
@@ -846,6 +968,9 @@ public final class FdbFeatureFlags: @unchecked Sendable {
         if !parsedIsAdmin {
             parsedInviteCode = ""
         }
+        if parsedMediaCdnBaseUrl == nil, let firstCdn = parsedMediaCdnUrls.first {
+            parsedMediaCdnBaseUrl = firstCdn
+        }
         return Snapshot(
             flags: parsedFlags,
             isAdmin: parsedIsAdmin,
@@ -855,6 +980,7 @@ public final class FdbFeatureFlags: @unchecked Sendable {
             contactNoteLengthLimit: parsedContactNoteLengthLimit,
             loginLogoTgsUrl: parsedLoginLogoTgsUrl,
             mediaCdnBaseUrl: parsedMediaCdnBaseUrl,
+            mediaCdnUrls: parsedMediaCdnUrls,
             voiceCallPolicy: parsedVoiceCallPolicy,
             miniappInsecureHosts: parsedMiniappInsecureHosts,
             miniappRoutes: parsedMiniappRoutes
@@ -946,24 +1072,26 @@ public final class FdbFeatureFlags: @unchecked Sendable {
             // Safely clear any stale admin status / invite code / SSL host whitelist / CDN / voice call policy when server appConfiguration has no fdb_* keys.
             self.lock.lock()
             if let accountId = accountId {
-                if var existing = self.accountSnapshots[accountId], (existing.isAdmin || !existing.adminInviteCode.isEmpty || !existing.miniappInsecureHosts.isEmpty || !existing.miniappRoutes.isEmpty || existing.mediaCdnBaseUrl != nil || !existing.voiceCallPolicy.isEmpty) {
+                if var existing = self.accountSnapshots[accountId], (existing.isAdmin || !existing.adminInviteCode.isEmpty || !existing.miniappInsecureHosts.isEmpty || !existing.miniappRoutes.isEmpty || existing.mediaCdnBaseUrl != nil || !existing.mediaCdnUrls.isEmpty || !existing.voiceCallPolicy.isEmpty) {
                     existing.isAdmin = false
                     existing.adminInviteCode = ""
                     existing.miniappInsecureHosts = []
                     existing.miniappRoutes = []
                     existing.mediaCdnBaseUrl = nil
+                    existing.mediaCdnUrls = []
                     existing.voiceCallPolicy = ""
                     self.accountSnapshots[accountId] = existing
                     if self.activeAccountId == accountId {
                         shouldNotify = true
                     }
                 }
-            } else if self.defaultSnapshot.isAdmin || !self.defaultSnapshot.adminInviteCode.isEmpty || !self.defaultSnapshot.miniappInsecureHosts.isEmpty || !self.defaultSnapshot.miniappRoutes.isEmpty || self.defaultSnapshot.mediaCdnBaseUrl != nil || !self.defaultSnapshot.voiceCallPolicy.isEmpty {
+            } else if self.defaultSnapshot.isAdmin || !self.defaultSnapshot.adminInviteCode.isEmpty || !self.defaultSnapshot.miniappInsecureHosts.isEmpty || !self.defaultSnapshot.miniappRoutes.isEmpty || self.defaultSnapshot.mediaCdnBaseUrl != nil || !self.defaultSnapshot.mediaCdnUrls.isEmpty || !self.defaultSnapshot.voiceCallPolicy.isEmpty {
                 self.defaultSnapshot.isAdmin = false
                 self.defaultSnapshot.adminInviteCode = ""
                 self.defaultSnapshot.miniappInsecureHosts = []
                 self.defaultSnapshot.miniappRoutes = []
                 self.defaultSnapshot.mediaCdnBaseUrl = nil
+                self.defaultSnapshot.mediaCdnUrls = []
                 self.defaultSnapshot.voiceCallPolicy = ""
                 if self.activeAccountId == nil {
                     shouldNotify = true
@@ -994,6 +1122,7 @@ public final class FdbFeatureFlags: @unchecked Sendable {
     public var registrationMode: String { currentSnapshot.registrationMode }
     public var loginLogoTgsUrl: String? { currentSnapshot.loginLogoTgsUrl }
     public var mediaCdnBaseUrl: String? { currentSnapshot.mediaCdnBaseUrl }
+    public var mediaCdnUrls: [String] { currentSnapshot.effectiveMediaCdnUrls }
     public var voiceCallPolicy: String { currentSnapshot.voiceCallPolicy }
     public var miniappInsecureHosts: Set<String> { currentSnapshot.miniappInsecureHosts }
 
@@ -1487,19 +1616,41 @@ public struct FdbVerifiedRouteManifest: Equatable, Codable, Sendable {
     public let endpoints: [FdbVerifiedRouteEndpoint]
     public let beacons: [String]
     public let txtDomains: [String]
+    public let mediaCdnUrls: [String]
+
+    enum CodingKeys: String, CodingKey {
+        case revision
+        case expiresAt
+        case endpoints
+        case beacons
+        case txtDomains
+        case mediaCdnUrls
+    }
 
     public init(
         revision: Int64,
         expiresAt: Int64,
         endpoints: [FdbVerifiedRouteEndpoint],
         beacons: [String] = [],
-        txtDomains: [String] = []
+        txtDomains: [String] = [],
+        mediaCdnUrls: [String] = []
     ) {
         self.revision = revision
         self.expiresAt = expiresAt
         self.endpoints = endpoints
         self.beacons = beacons
         self.txtDomains = txtDomains
+        self.mediaCdnUrls = mediaCdnUrls
+    }
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        self.revision = try container.decode(Int64.self, forKey: .revision)
+        self.expiresAt = try container.decode(Int64.self, forKey: .expiresAt)
+        self.endpoints = try container.decode([FdbVerifiedRouteEndpoint].self, forKey: .endpoints)
+        self.beacons = (try? container.decodeIfPresent([String].self, forKey: .beacons)) ?? []
+        self.txtDomains = (try? container.decodeIfPresent([String].self, forKey: .txtDomains)) ?? []
+        self.mediaCdnUrls = (try? container.decodeIfPresent([String].self, forKey: .mediaCdnUrls)) ?? []
     }
 
     public func isValid(at nowUnixSeconds: Int64 = Int64(Date().timeIntervalSince1970)) -> Bool {
@@ -1513,9 +1664,65 @@ public struct FdbVerifiedRouteManifest: Equatable, Codable, Sendable {
     }
 }
 
+private final class FdbRouteRaceState: @unchecked Sendable {
+    private let lock = NSLock()
+    private var remaining: Int
+    private var isResolved: Bool = false
+    private var tasks: [URLSessionDataTask] = []
+
+    init(totalCount: Int) {
+        self.remaining = totalCount
+    }
+
+    func register(task: URLSessionDataTask) {
+        self.lock.lock()
+        let alreadyResolved = self.isResolved
+        if !alreadyResolved {
+            self.tasks.append(task)
+        }
+        self.lock.unlock()
+        if alreadyResolved {
+            task.cancel()
+        }
+    }
+
+    func tryWin() -> Bool {
+        self.lock.lock()
+        if self.isResolved {
+            self.lock.unlock()
+            return false
+        }
+        self.isResolved = true
+        let activeTasks = self.tasks
+        self.tasks.removeAll()
+        self.lock.unlock()
+        for task in activeTasks {
+            task.cancel()
+        }
+        return true
+    }
+
+    func markOneFailed() -> Bool {
+        self.lock.lock()
+        if self.isResolved {
+            self.lock.unlock()
+            return false
+        }
+        self.remaining -= 1
+        let allDone = self.remaining <= 0
+        if allDone {
+            self.isResolved = true
+            self.tasks.removeAll()
+        }
+        self.lock.unlock()
+        return allDone
+    }
+}
+
 /// Anti-DDoS seamless MTProto route failover backed by CryptoKit Ed25519 signature verification
-/// over raw decoded `payload_b64` bytes + `revision` rollback protection + `expires_at` expiry.
-/// Queries signed HTTPS beacons first and falls back to China-reachable DoH TXT resolvers.
+/// over canonical ASCII `payload_b64` bytes (with legacy decoded fallback) + `revision` rollback
+/// protection + `expires_at` expiry. Races China-reachable ESA beacons + China DoH TXT resolvers
+/// in parallel (3s timeout) and keeps GitHub releases as a last-resort fallback.
 public final class FdbRouteFailoverManager: @unchecked Sendable {
     public static let shared = FdbRouteFailoverManager()
     public static let didUpdateRoutesNotification = Notification.Name("FdbRouteFailoverDidUpdateRoutes")
@@ -1526,15 +1733,18 @@ public final class FdbRouteFailoverManager: @unchecked Sendable {
         "https://github.com/qianshou330-cyber/fadianbao-im/releases/latest/download/routes.signed.json",
     ]
     public static let chinaDohResolvers: [String] = [
-        "https://223.5.5.5/resolve",
+        "https://dns.alidns.com/resolve",
         "https://doh.pub/resolve",
+        "https://223.5.5.5/resolve",
+        "https://1.12.12.12/resolve",
     ]
     public static let defaultTxtDomains: [String] = [
-        "_fdbroutes.aiwl2027.com",
+        "_fdb-routes.aiwl2027.com",
     ]
 
     private static let cachedManifestKey = "fdb_verified_route_manifest_v1"
     private static let discoveryCooldownSeconds: CFAbsoluteTime = 20.0
+    private static let primaryRaceTimeoutSeconds: TimeInterval = 3.0
 
     private let lock = NSLock()
     private var cachedManifest: FdbVerifiedRouteManifest?
@@ -1649,6 +1859,19 @@ public final class FdbRouteFailoverManager: @unchecked Sendable {
         return nil
     }
 
+    private static func parsePortValue(_ raw: Any?, defaultPort: UInt16) -> UInt16 {
+        if let p = (raw as? Int) ?? (raw as? NSNumber)?.intValue,
+           p >= 1 && p <= 65535 {
+            return UInt16(p)
+        }
+        if let pStr = raw as? String,
+           let p = Int(pStr.trimmingCharacters(in: .whitespacesAndNewlines)),
+           p >= 1 && p <= 65535 {
+            return UInt16(p)
+        }
+        return defaultPort
+    }
+
     private static func sanitizeHost(_ raw: String) -> String? {
         var host = raw.trimmingCharacters(in: .whitespacesAndNewlines)
         if host.hasPrefix("[") && host.hasSuffix("]") && host.count > 2 {
@@ -1708,7 +1931,8 @@ public final class FdbRouteFailoverManager: @unchecked Sendable {
 
     private static func parseEndpoints(from payload: [String: Any], defaultPort: UInt16) -> [FdbVerifiedRouteEndpoint] {
         let candidateKeys = ["endpoints", "routes", "mtproto", "mtproto_endpoints", "nodes", "dcs"]
-        var parsed: [FdbVerifiedRouteEndpoint] = []
+        var prioritized: [(priority: Int, index: Int, endpoint: FdbVerifiedRouteEndpoint)] = []
+        var nextIndex = 0
 
         for key in candidateKeys {
             guard let rawArray = payload[key] as? [Any] else {
@@ -1717,27 +1941,19 @@ public final class FdbRouteFailoverManager: @unchecked Sendable {
             for item in rawArray {
                 if let strItem = item as? String {
                     if let endpoint = Self.parseEndpointString(strItem, defaultPort: defaultPort) {
-                        parsed.append(endpoint)
+                        prioritized.append((0, nextIndex, endpoint))
+                        nextIndex += 1
                     }
                 } else if let dict = item as? [String: Any] {
-                    let rawHost = (dict["host"] as? String)
+                    let rawHost = (dict["mtproto_host"] as? String)
+                        ?? (dict["host"] as? String)
                         ?? (dict["ip"] as? String)
                         ?? (dict["address"] as? String)
                         ?? ""
                     guard let host = Self.sanitizeHost(rawHost) else {
                         continue
                     }
-                    let portValue: UInt16
-                    if let p = (dict["port"] as? Int) ?? (dict["port"] as? NSNumber)?.intValue,
-                       p >= 1 && p <= 65535 {
-                        portValue = UInt16(p)
-                    } else if let pStr = dict["port"] as? String,
-                              let p = Int(pStr.trimmingCharacters(in: .whitespacesAndNewlines)),
-                              p >= 1 && p <= 65535 {
-                        portValue = UInt16(p)
-                    } else {
-                        portValue = defaultPort
-                    }
+                    let portValue = Self.parsePortValue(dict["mtproto_port"] ?? dict["port"], defaultPort: defaultPort)
                     let dcIdRaw = (dict["dc_id"] as? Int)
                         ?? (dict["dc"] as? Int)
                         ?? (dict["dc_id"] as? NSNumber)?.intValue
@@ -1746,37 +1962,88 @@ public final class FdbRouteFailoverManager: @unchecked Sendable {
                     let preferForMedia = (dict["prefer_for_media"] as? Bool) ?? (dict["media_only"] as? Bool) ?? false
                     let restrictToTcp = (dict["restrict_to_tcp"] as? Bool) ?? (dict["tcpo_only"] as? Bool) ?? false
                     let cdn = (dict["cdn"] as? Bool) ?? false
-                    parsed.append(FdbVerifiedRouteEndpoint(
-                        host: host,
-                        port: portValue,
-                        dcId: dcId,
-                        preferForMedia: preferForMedia,
-                        restrictToTcp: restrictToTcp,
-                        cdn: cdn
+                    let priority = (dict["priority"] as? Int) ?? (dict["priority"] as? NSNumber)?.intValue ?? 0
+                    prioritized.append((
+                        priority,
+                        nextIndex,
+                        FdbVerifiedRouteEndpoint(
+                            host: host,
+                            port: portValue,
+                            dcId: dcId,
+                            preferForMedia: preferForMedia,
+                            restrictToTcp: restrictToTcp,
+                            cdn: cdn
+                        )
                     ))
+                    nextIndex += 1
                 }
             }
-            if !parsed.isEmpty {
+            if !prioritized.isEmpty {
                 break
             }
         }
-        return parsed
+
+        if prioritized.isEmpty,
+           let topHostRaw = payload["mtproto_host"] as? String,
+           let topHost = Self.sanitizeHost(topHostRaw) {
+            let topPort = Self.parsePortValue(payload["mtproto_port"] ?? payload["port"], defaultPort: defaultPort)
+            prioritized.append((0, nextIndex, FdbVerifiedRouteEndpoint(host: topHost, port: topPort)))
+        }
+
+        prioritized.sort { lhs, rhs in
+            if lhs.priority != rhs.priority {
+                return lhs.priority < rhs.priority
+            }
+            return lhs.index < rhs.index
+        }
+        return prioritized.map(\.endpoint)
     }
 
-    /// Verifies an Ed25519-signed envelope (`payload_b64` + `signature_b64`) over the raw
-    /// base64-decoded payload bytes and checks `revision` and `expires_at`.
+    private static func parseHttpsStringList(_ raw: Any?) -> [String] {
+        guard let list = raw as? [Any] else {
+            return []
+        }
+        var result: [String] = []
+        var seen: Set<String> = []
+        for item in list {
+            guard let rawStr = item as? String else {
+                continue
+            }
+            let trimmed = rawStr.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard trimmed.lowercased().hasPrefix("https://") else {
+                continue
+            }
+            let normalized = trimmed.hasSuffix("/") ? String(trimmed.dropLast()) : trimmed
+            if !normalized.isEmpty && seen.insert(normalized.lowercased()).inserted {
+                result.append(normalized)
+            }
+        }
+        return result
+    }
+
+    /// Verifies an Ed25519-signed envelope (`payload_b64` + `signature_b64`) against canonical
+    /// ASCII `payload_b64` bytes (matching Go `routesign.Sign`), accepting legacy decoded-JSON
+    /// signatures as fallback, and enforces `revision` rollback & `expires_at` expiry checks.
     public static func verifySignedComponents(
         payloadB64: String,
         signatureB64: String,
         minimumRevision: Int64 = 0,
         nowUnixSeconds: Int64 = Int64(Date().timeIntervalSince1970)
     ) -> FdbVerifiedRouteManifest? {
-        guard let publicKeyData = Self.decodeBase64Flexible(Self.embeddedPublicKeyBase64),
+        let trimmedPayloadB64 = payloadB64.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmedPayloadB64.isEmpty,
+              let publicKeyData = Self.decodeBase64Flexible(Self.embeddedPublicKeyBase64),
               let publicKey = try? Curve25519.Signing.PublicKey(rawRepresentation: publicKeyData),
-              let payloadBytes = Self.decodeBase64Flexible(payloadB64),
+              let payloadBytes = Self.decodeBase64Flexible(trimmedPayloadB64),
               let signatureBytes = Self.decodeBase64Flexible(signatureB64),
-              signatureBytes.count == 64,
-              publicKey.isValidSignature(signatureBytes, for: payloadBytes) else {
+              signatureBytes.count == 64 else {
+            return nil
+        }
+
+        let canonicalAsciiBytes = Data(trimmedPayloadB64.utf8)
+        let validCanonical = publicKey.isValidSignature(signatureBytes, for: canonicalAsciiBytes)
+        let validLegacy = !validCanonical && publicKey.isValidSignature(signatureBytes, for: payloadBytes)
+        guard validCanonical || validLegacy else {
             return nil
         }
 
@@ -1784,7 +2051,7 @@ public final class FdbRouteFailoverManager: @unchecked Sendable {
             return nil
         }
 
-        guard let revision = Self.parseUnixTimestamp(payloadJson["revision"]),
+        guard let revision = Self.parseUnixTimestamp(payloadJson["revision"]) ?? Self.parseUnixTimestamp(payloadJson["version"]),
               revision >= 1,
               revision >= minimumRevision else {
             return nil
@@ -1801,19 +2068,33 @@ public final class FdbRouteFailoverManager: @unchecked Sendable {
             return nil
         }
 
-        let beacons = ((payloadJson["beacons"] as? [String]) ?? [])
-            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
-            .filter { $0.lowercased().hasPrefix("https://") }
-        let txtDomains = ((payloadJson["txt_domains"] as? [String]) ?? (payloadJson["doh_hosts"] as? [String]) ?? [])
-            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
-            .filter { !$0.isEmpty }
+        var beacons = Self.parseHttpsStringList(payloadJson["beacon_urls"])
+        for extra in Self.parseHttpsStringList(payloadJson["beacons"]) where !beacons.contains(extra) {
+            beacons.append(extra)
+        }
+
+        var txtDomains: [String] = []
+        var seenTxt: Set<String> = []
+        for key in ["doh_txt_hosts", "txt_domains", "doh_hosts"] {
+            if let arr = payloadJson[key] as? [String] {
+                for raw in arr {
+                    let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+                    if !trimmed.isEmpty && seenTxt.insert(trimmed.lowercased()).inserted {
+                        txtDomains.append(trimmed)
+                    }
+                }
+            }
+        }
+
+        let mediaCdnUrls = Self.parseHttpsStringList(payloadJson["media_cdn_urls"])
 
         return FdbVerifiedRouteManifest(
             revision: revision,
             expiresAt: expiresAt,
             endpoints: endpoints,
             beacons: beacons,
-            txtDomains: txtDomains
+            txtDomains: txtDomains,
+            mediaCdnUrls: mediaCdnUrls
         )
     }
 
@@ -1884,16 +2165,29 @@ public final class FdbRouteFailoverManager: @unchecked Sendable {
         return nil
     }
 
-    private func candidateBeacons() -> [String] {
-        var list: [String] = []
+    private static func isGithubBeacon(_ urlString: String) -> Bool {
+        guard let host = URL(string: urlString)?.host?.lowercased() else {
+            return false
+        }
+        return host == "github.com" || host.hasSuffix(".github.com") || host.hasSuffix("githubusercontent.com")
+    }
+
+    private func candidateBeacons() -> (primary: [String], githubFallback: [String]) {
+        var primary: [String] = []
+        var githubFallback: [String] = []
         var seen: Set<String> = []
         let cachedBeacons = self.activeManifest?.beacons ?? []
         for url in cachedBeacons + Self.defaultBeacons {
-            if seen.insert(url).inserted {
-                list.append(url)
+            guard seen.insert(url).inserted else {
+                continue
+            }
+            if Self.isGithubBeacon(url) {
+                githubFallback.append(url)
+            } else {
+                primary.append(url)
             }
         }
-        return list
+        return (primary, githubFallback)
     }
 
     private func candidateTxtDomains() -> [String] {
@@ -1902,7 +2196,7 @@ public final class FdbRouteFailoverManager: @unchecked Sendable {
         let cachedDomains = self.activeManifest?.txtDomains ?? []
         for domain in cachedDomains + Self.defaultTxtDomains {
             let trimmed = domain.trimmingCharacters(in: .whitespacesAndNewlines)
-            if !trimmed.isEmpty && seen.insert(trimmed).inserted {
+            if !trimmed.isEmpty && seen.insert(trimmed.lowercased()).inserted {
                 list.append(trimmed)
             }
         }
@@ -1951,7 +2245,7 @@ public final class FdbRouteFailoverManager: @unchecked Sendable {
         }
         self.lock.unlock()
 
-        let beacons = self.candidateBeacons()
+        let (primaryBeacons, githubBeacons) = self.candidateBeacons()
         let txtDomains = self.candidateTxtDomains()
         var dohUrls: [URL] = []
         for resolver in Self.chinaDohResolvers {
@@ -1968,7 +2262,12 @@ public final class FdbRouteFailoverManager: @unchecked Sendable {
             }
         }
 
-        self.tryBeacon(index: 0, beacons: beacons, dohUrls: dohUrls, minimumRevision: minimumRevision)
+        self.racePrimaryBeaconsAndChinaDoh(
+            primaryBeacons: primaryBeacons.compactMap { URL(string: $0) },
+            dohUrls: dohUrls,
+            githubFallbackBeacons: githubBeacons,
+            minimumRevision: minimumRevision
+        )
     }
 
     private func finishDiscovery(manifest: FdbVerifiedRouteManifest?) {
@@ -2008,17 +2307,94 @@ public final class FdbRouteFailoverManager: @unchecked Sendable {
         }
     }
 
-    private func tryBeacon(index: Int, beacons: [String], dohUrls: [URL], minimumRevision: Int64) {
-        if index >= beacons.count {
-            self.tryDoh(index: 0, dohUrls: dohUrls, minimumRevision: minimumRevision)
-            return
-        }
-        guard let url = URL(string: beacons[index]) else {
-            self.tryBeacon(index: index + 1, beacons: beacons, dohUrls: dohUrls, minimumRevision: minimumRevision)
+    private func racePrimaryBeaconsAndChinaDoh(
+        primaryBeacons: [URL],
+        dohUrls: [URL],
+        githubFallbackBeacons: [String],
+        minimumRevision: Int64
+    ) {
+        let total = primaryBeacons.count + dohUrls.count
+        if total == 0 {
+            self.tryFallbackBeacon(index: 0, beacons: githubFallbackBeacons, minimumRevision: minimumRevision)
             return
         }
 
-        var request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 6.0)
+        let raceState = FdbRouteRaceState(totalCount: total)
+
+        for url in primaryBeacons {
+            var request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: Self.primaryRaceTimeoutSeconds)
+            request.httpMethod = "GET"
+            request.setValue("application/json", forHTTPHeaderField: "Accept")
+            let task = URLSession.shared.dataTask(with: request) { [weak self] data, response, error in
+                guard let self else {
+                    return
+                }
+                if error == nil,
+                   let httpResponse = response as? HTTPURLResponse,
+                   httpResponse.statusCode == 200,
+                   let data,
+                   let manifest = Self.verifySignedEnvelope(data: data, minimumRevision: minimumRevision) {
+                    if raceState.tryWin() {
+                        self.finishDiscovery(manifest: manifest)
+                    }
+                    return
+                }
+                if raceState.markOneFailed() {
+                    self.tryFallbackBeacon(index: 0, beacons: githubFallbackBeacons, minimumRevision: minimumRevision)
+                }
+            }
+            raceState.register(task: task)
+            task.resume()
+        }
+
+        for dohUrl in dohUrls {
+            var request = URLRequest(url: dohUrl, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: Self.primaryRaceTimeoutSeconds)
+            request.httpMethod = "GET"
+            request.setValue("application/dns-json", forHTTPHeaderField: "Accept")
+            let task = URLSession.shared.dataTask(with: request) { [weak self] data, response, error in
+                guard let self else {
+                    return
+                }
+                if error == nil,
+                   let httpResponse = response as? HTTPURLResponse,
+                   httpResponse.statusCode == 200,
+                   let data,
+                   let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+                   let answers = json["Answer"] as? [[String: Any]] {
+                    for answer in answers {
+                        let recordType = (answer["type"] as? Int) ?? (answer["type"] as? NSNumber)?.intValue ?? 0
+                        if recordType != 16 {
+                            continue
+                        }
+                        if let txtData = answer["data"] as? String,
+                           let manifest = Self.parseTxtRecord(txtData, minimumRevision: minimumRevision) {
+                            if raceState.tryWin() {
+                                self.finishDiscovery(manifest: manifest)
+                            }
+                            return
+                        }
+                    }
+                }
+                if raceState.markOneFailed() {
+                    self.tryFallbackBeacon(index: 0, beacons: githubFallbackBeacons, minimumRevision: minimumRevision)
+                }
+            }
+            raceState.register(task: task)
+            task.resume()
+        }
+    }
+
+    private func tryFallbackBeacon(index: Int, beacons: [String], minimumRevision: Int64) {
+        if index >= beacons.count {
+            self.finishDiscovery(manifest: nil)
+            return
+        }
+        guard let url = URL(string: beacons[index]) else {
+            self.tryFallbackBeacon(index: index + 1, beacons: beacons, minimumRevision: minimumRevision)
+            return
+        }
+
+        var request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 5.0)
         request.httpMethod = "GET"
         request.setValue("application/json", forHTTPHeaderField: "Accept")
 
@@ -2034,46 +2410,195 @@ public final class FdbRouteFailoverManager: @unchecked Sendable {
                 self.finishDiscovery(manifest: manifest)
                 return
             }
-            self.tryBeacon(index: index + 1, beacons: beacons, dohUrls: dohUrls, minimumRevision: minimumRevision)
-        }
-        task.resume()
-    }
-
-    private func tryDoh(index: Int, dohUrls: [URL], minimumRevision: Int64) {
-        if index >= dohUrls.count {
-            self.finishDiscovery(manifest: nil)
-            return
-        }
-        var request = URLRequest(url: dohUrls[index], cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 5.0)
-        request.httpMethod = "GET"
-        request.setValue("application/dns-json", forHTTPHeaderField: "Accept")
-
-        let task = URLSession.shared.dataTask(with: request) { [weak self] data, response, error in
-            guard let self else {
-                return
-            }
-            if error == nil,
-               let httpResponse = response as? HTTPURLResponse,
-               httpResponse.statusCode == 200,
-               let data,
-               let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-               let answers = json["Answer"] as? [[String: Any]] {
-                for answer in answers {
-                    let recordType = (answer["type"] as? Int) ?? (answer["type"] as? NSNumber)?.intValue ?? 0
-                    if recordType != 16 {
-                        continue
-                    }
-                    if let txtData = answer["data"] as? String,
-                       let manifest = Self.parseTxtRecord(txtData, minimumRevision: minimumRevision) {
-                        self.finishDiscovery(manifest: manifest)
-                        return
-                    }
-                }
-            }
-            self.tryDoh(index: index + 1, dohUrls: dohUrls, minimumRevision: minimumRevision)
+            self.tryFallbackBeacon(index: index + 1, beacons: beacons, minimumRevision: minimumRevision)
         }
         task.resume()
     }
 }
+
+/// 60-second per-host circuit breaker shared across CDN media fetches and diagnostic reporting.
+public final class FdbCdnCircuitBreaker: @unchecked Sendable {
+    public static let shared = FdbCdnCircuitBreaker()
+    public static let cooldownSeconds: CFAbsoluteTime = 60.0
+
+    private let lock = NSLock()
+    private var trippedUntilByHost: [String: CFAbsoluteTime] = [:]
+
+    private init() {}
+
+    private static func hostKey(_ baseUrl: String) -> String {
+        if let host = URL(string: baseUrl)?.host?.lowercased(), !host.isEmpty {
+            return host
+        }
+        return baseUrl.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+    }
+
+    public func recordFailure(baseUrl: String) {
+        let key = Self.hostKey(baseUrl)
+        guard !key.isEmpty else {
+            return
+        }
+        let until = CFAbsoluteTimeGetCurrent() + Self.cooldownSeconds
+        self.lock.lock()
+        self.trippedUntilByHost[key] = until
+        self.lock.unlock()
+    }
+
+    public func recordSuccess(baseUrl: String) {
+        let key = Self.hostKey(baseUrl)
+        guard !key.isEmpty else {
+            return
+        }
+        self.lock.lock()
+        self.trippedUntilByHost.removeValue(forKey: key)
+        self.lock.unlock()
+    }
+
+    public func healthyBases(from bases: [String]) -> [String] {
+        let now = CFAbsoluteTimeGetCurrent()
+        self.lock.lock()
+        var healthy: [String] = []
+        for base in bases {
+            let key = Self.hostKey(base)
+            if let until = self.trippedUntilByHost[key] {
+                if now >= until {
+                    self.trippedUntilByHost.removeValue(forKey: key)
+                    healthy.append(base)
+                }
+            } else {
+                healthy.append(base)
+            }
+        }
+        self.lock.unlock()
+        return healthy
+    }
+
+    public func activeTrippedHosts() -> [String: Int] {
+        let now = CFAbsoluteTimeGetCurrent()
+        self.lock.lock()
+        var result: [String: Int] = [:]
+        for (host, until) in self.trippedUntilByHost {
+            let remaining = Int(ceil(until - now))
+            if remaining > 0 {
+                result[host] = remaining
+            }
+        }
+        self.lock.unlock()
+        return result
+    }
+}
+
+/// Redacts sensitive URL tokens, signatures, and auth parameters before logging or diagnostic export.
+public enum FdbLogRedactor {
+    private static let patterns: [(NSRegularExpression, String)] = {
+        let specs: [(String, String)] = [
+            ("(?i)#tgWebAppData=[^\\s&\"'<>]+", "#tgWebAppData=[REDACTED]"),
+            ("(?i)([?&](?:sig|token|access_token|refresh_token|jwt|auth|password|code|phone_code|secret)=)[^&\\s#\"'<>]+", "$1[REDACTED]"),
+            ("(?i)(Bearer\\s+)[A-Za-z0-9._\\-+/=]{8,}", "$1[REDACTED]"),
+            ("(?i)(fdb1\\|[^|\\s\"']+\\|[^|\\s\"']*\\|\\d+\\|)[^|\\s\"']+", "$1[REDACTED]"),
+        ]
+        return specs.compactMap { pattern, template in
+            guard let regex = try? NSRegularExpression(pattern: pattern, options: []) else {
+                return nil
+            }
+            return (regex, template)
+        }
+    }()
+
+    public static func redact(_ input: String) -> String {
+        guard !input.isEmpty else {
+            return input
+        }
+        guard input.contains("=") || input.contains("fdb1|") || input.range(of: "bearer", options: .caseInsensitive) != nil else {
+            return input
+        }
+        var output = input
+        for (regex, template) in Self.patterns {
+            let range = NSRange(output.startIndex..<output.endIndex, in: output)
+            output = regex.stringByReplacingMatches(in: output, options: [], range: range, withTemplate: template)
+        }
+        return output
+    }
+}
+
+/// Builds a redacted, privacy-safe JSON diagnostic bundle for Settings -> "导出诊断日志".
+/// Never exports SQLite databases, auth keys, phone numbers, JWTs, or signed URL tokens.
+public enum FdbDiagnostics {
+    private static let launchUptimeLock = NSLock()
+    private static var _didFinishLaunchingUptime: TimeInterval = ProcessInfo.processInfo.systemUptime
+
+    public static func markDidFinishLaunching() {
+        self.launchUptimeLock.lock()
+        self._didFinishLaunchingUptime = ProcessInfo.processInfo.systemUptime
+        self.launchUptimeLock.unlock()
+    }
+
+    public static func elapsedSinceLaunchMs() -> Int {
+        self.launchUptimeLock.lock()
+        let start = self._didFinishLaunchingUptime
+        self.launchUptimeLock.unlock()
+        return max(0, Int((ProcessInfo.processInfo.systemUptime - start) * 1000.0))
+    }
+
+    public static func buildRedactedJson(
+        accountId: AccountRecordId?,
+        extraInfo: [String: Any] = [:]
+    ) -> String {
+        let snapshot = FdbFeatureFlags.shared.snapshot(for: accountId)
+        let manifest = FdbRouteFailoverManager.shared.activeManifest
+        let formatter = ISO8601DateFormatter()
+        formatter.formatOptions = [.withInternetDateTime]
+
+        let rawHost = FdbServerConfig.host
+        let redactedHost: String
+        if rawHost.contains(".") && rawHost.split(separator: ".").count == 4 && rawHost.allSatisfy({ $0.isNumber || $0 == "." }) {
+            let octets = rawHost.split(separator: ".")
+            redactedHost = "\(octets[0]).\(octets[1]).*.*"
+        } else {
+            redactedHost = rawHost
+        }
+
+        let cdnHosts = snapshot.effectiveMediaCdnUrls.compactMap { URL(string: $0)?.host }
+        let trippedHosts = FdbCdnCircuitBreaker.shared.activeTrippedHosts()
+
+        var payload: [String: Any] = [
+            "product": "FaDianBao-iOS",
+            "generated_at": formatter.string(from: Date()),
+            "app_version": FdbUpdater.normalizeVersion(FdbBuildConfig.appVersion),
+            "build_number": Int(FdbBuildConfig.versionCode),
+            "os_version": ProcessInfo.processInfo.operatingSystemVersionString,
+            "endpoint_host": redactedHost,
+            "endpoint_port": Int(FdbServerConfig.port),
+            "has_explicit_override": FdbServerConfig.hasExplicitOverride,
+            "enterprise_link_domain": FdbServerConfig.enterpriseLinkDomain,
+            "route_manifest_revision": manifest?.revision ?? 0,
+            "route_manifest_endpoint_count": manifest?.endpoints.count ?? 0,
+            "media_cdn_hosts": cdnHosts,
+            "media_cdn_tripped_hosts_sec": trippedHosts,
+            "china_doh_resolvers": FdbRouteFailoverManager.chinaDohResolvers,
+            "txt_route_domains": FdbRouteFailoverManager.defaultTxtDomains,
+            "server_version": snapshot.serverVersion,
+            "is_admin": snapshot.isAdmin,
+            "voice_call_policy": snapshot.voiceCallPolicy,
+            "feature_flags_count": snapshot.flags.count,
+            "default_cache_limit_gb": Int(CacheStorageSettings.defaultSettings.defaultCacheStorageLimitGigabytes),
+            "redacted": true,
+        ]
+        for (key, value) in extraInfo {
+            if let strVal = value as? String {
+                payload[key] = FdbLogRedactor.redact(strVal)
+            } else {
+                payload[key] = value
+            }
+        }
+
+        guard let data = try? JSONSerialization.data(withJSONObject: payload, options: [.prettyPrinted, .sortedKeys]),
+              let json = String(data: data, encoding: .utf8) else {
+            return "{\"product\":\"FaDianBao-iOS\",\"redacted\":true}"
+        }
+        return json
+    }
+}
+
 
 

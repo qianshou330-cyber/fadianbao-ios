@@ -438,14 +438,14 @@ API_AVAILABLE(ios(10))
             }
         }
         if (currentData == nil || readError != nil) {
-            NSLog(@"deviceSpecificEncryptionParameters: existing .tempkey at %@ could not be read (error=%@); refusing to overwrite key", filePath, readError);
-            if (lockFd >= 0) {
-                if (locked) {
-                    flock(lockFd, LOCK_UN);
-                }
-                close(lockFd);
+            long long corruptTs = (long long)[[NSDate date] timeIntervalSince1970];
+            NSString *corruptPath = [NSString stringWithFormat:@"%@.corrupt.%lld", filePath, corruptTs];
+            NSLog(@"deviceSpecificEncryptionParameters: existing .tempkey at %@ could not be read (error=%@); quarantining to %@ and regenerating fresh key", filePath, readError, corruptPath);
+            if (![fileManager moveItemAtPath:filePath toPath:corruptPath error:nil]) {
+                [fileManager removeItemAtPath:filePath error:nil];
             }
-            abort();
+            currentData = nil;
+            fileExists = NO;
         }
     }
     
@@ -464,14 +464,14 @@ API_AVAILABLE(ios(10))
     }
     if (resultData == nil) {
         if (fileExists && currentData != nil && currentData.length != 32 && currentData.length != 0) {
-            NSLog(@"deviceSpecificEncryptionParameters: existing .tempkey at %@ has unexpected length %lu; refusing to overwrite key", filePath, (unsigned long)currentData.length);
-            if (lockFd >= 0) {
-                if (locked) {
-                    flock(lockFd, LOCK_UN);
-                }
-                close(lockFd);
+            long long corruptTs = (long long)[[NSDate date] timeIntervalSince1970];
+            NSString *corruptPath = [NSString stringWithFormat:@"%@.corrupt.%lld", filePath, corruptTs];
+            NSLog(@"deviceSpecificEncryptionParameters: existing .tempkey at %@ has unexpected length %lu; quarantining to %@ and regenerating fresh key", filePath, (unsigned long)currentData.length, corruptPath);
+            if (![fileManager moveItemAtPath:filePath toPath:corruptPath error:nil]) {
+                [fileManager removeItemAtPath:filePath error:nil];
             }
-            abort();
+            currentData = nil;
+            fileExists = NO;
         }
         NSMutableData *randomData = [[NSMutableData alloc] initWithLength:32 + 16];
         if (SecRandomCopyBytes(kSecRandomDefault, randomData.length, randomData.mutableBytes) != errSecSuccess) {

@@ -4,13 +4,13 @@ on:
   workflow_dispatch:
     inputs:
       version:
-        description: "Release version (e.g. 4.0.11)"
+        description: "Release version (e.g. 4.0.12)"
         required: false
-        default: "4.0.11"
+        default: "4.0.12"
       build_number:
-        description: "Numeric build number (e.g. 4000011)"
+        description: "Numeric build number (e.g. 4000012)"
         required: false
-        default: "4000011"
+        default: "4000012"
       publish_release:
         description: "Publish GitHub Release with unsigned arm64 IPA and SHA256SUMS"
         type: boolean
@@ -70,8 +70,8 @@ jobs:
           FDB_MTPROTO_PORT: ${{ secrets.FDB_MTPROTO_PORT }}
           FDB_PUBLIC_BASE_URL: ${{ secrets.FDB_PUBLIC_BASE_URL }}
           FDB_RSA_PUBKEY_PEM: ${{ secrets.FDB_RSA_PUBKEY_PEM }}
-          FDB_APP_VERSION: ${{ inputs.version || '4.0.11' }}
-          FDB_VERSION_CODE: ${{ inputs.build_number || '4000011' }}
+          FDB_APP_VERSION: ${{ inputs.version || '4.0.12' }}
+          FDB_VERSION_CODE: ${{ inputs.build_number || '4000012' }}
         run: |
           set -e
           cd /Users/Shared/fadianbao-ios
@@ -267,7 +267,7 @@ jobs:
           rm -f /tmp/bazel-arm64-cache.tar.zst
           echo "[OSS-CACHE] Saved arm64 Bazel cache to private HK OSS!"
 
-      - name: Verify arm64 IPA (Bundle ID, Display Name, Version, zh-Hans, FdbLogoAnim.tgs, fdb:// scheme, Mach-O arch, SHA-256)
+      - name: Verify arm64 IPA (PrivacyInfo, ATS, 0 LC_CODE_SIGNATURE, 7/7 Simulated Re-Sign Gate, Private dSYM, SHA-256)
         run: |
           set -e
           cd /Users/Shared/fadianbao-ios
@@ -281,9 +281,27 @@ jobs:
           fi
 
           OUT_DIR="/Users/Shared/fdb-release"
-          rm -rf "$OUT_DIR"
-          mkdir -p "$OUT_DIR"
+          DSYM_DIR="/Users/Shared/fdb-dsyms"
+          rm -rf "$OUT_DIR" "$DSYM_DIR"
+          mkdir -p "$OUT_DIR" "$DSYM_DIR"
           IPA_NAME="FaDianBao-iOS-${APP_VERSION}-${FDB_IPA_SUFFIX}.ipa"
+          DSYM_ZIP_NAME="FaDianBao-iOS-${APP_VERSION}-${BUILD_NUMBER}-dSYMs.zip"
+
+          # Stage private .dSYM archive (produced by Make.py release_arm64 via --apple_generate_dsym)
+          if [ -f "build/artifacts/Telegram.DSYMs.zip" ]; then
+            cp "build/artifacts/Telegram.DSYMs.zip" "${DSYM_DIR}/${DSYM_ZIP_NAME}"
+          else
+            FOUND_DSYMS=$(find bazel-bin/Telegram -maxdepth 2 -name "*.dSYM" -type d 2>/dev/null || true)
+            if [ -n "$FOUND_DSYMS" ]; then
+              (cd bazel-bin/Telegram && zip -qry "${DSYM_DIR}/${DSYM_ZIP_NAME}" *.dSYM)
+            fi
+          fi
+          if [ ! -s "${DSYM_DIR}/${DSYM_ZIP_NAME}" ]; then
+            echo "ERROR: Missing or empty dSYM archive for ${APP_VERSION} (${BUILD_NUMBER})!"
+            exit 1
+          fi
+          echo "Staged private dSYM archive (never bundled into public IPA/Release): $(ls -lh "${DSYM_DIR}/${DSYM_ZIP_NAME}")"
+          echo "DSYM_ZIP_NAME=${DSYM_ZIP_NAME}" >> "$GITHUB_ENV"
 
           VERIFY_DIR="/tmp/fdb-ipa-verify"
           rm -rf "$VERIFY_DIR"
@@ -337,6 +355,33 @@ jobs:
             echo "ERROR: Missing bundled call_ring_29s.m4a call ringtone in IPA!"
             exit 1
           fi
+          if [ ! -f "${APP_DIR}/PrivacyInfo.xcprivacy" ]; then
+            echo "ERROR: Missing mandatory PrivacyInfo.xcprivacy at ${APP_DIR}/PrivacyInfo.xcprivacy!"
+            exit 1
+          fi
+          plutil -lint "${APP_DIR}/PrivacyInfo.xcprivacy"
+          python3 - "${APP_DIR}/PrivacyInfo.xcprivacy" <<'PY'
+          import plistlib, sys
+          with open(sys.argv[1], "rb") as f:
+              manifest = plistlib.load(f)
+          assert manifest.get("NSPrivacyTracking") is False, f"Expected NSPrivacyTracking=False, got {manifest.get('NSPrivacyTracking')!r}"
+          declared = {
+              entry.get("NSPrivacyAccessedAPIType"): set(entry.get("NSPrivacyAccessedAPITypeReasons", []))
+              for entry in manifest.get("NSPrivacyAccessedAPITypes", [])
+          }
+          required = {
+              "NSPrivacyAccessedAPICategoryFileTimestamp": "C617.1",
+              "NSPrivacyAccessedAPICategorySystemBootTime": "35F9.1",
+              "NSPrivacyAccessedAPICategoryDiskSpace": "E174.1",
+              "NSPrivacyAccessedAPICategoryUserDefaults": "CA92.1",
+          }
+          for api_type, reason in required.items():
+              assert api_type in declared and reason in declared[api_type], (
+                  f"PrivacyInfo.xcprivacy missing {api_type} -> {reason}; found: {declared}"
+              )
+          print("Verified PrivacyInfo.xcprivacy (4/4 Required Reason API categories):", sorted(declared.keys()))
+          PY
+
           echo "Verified bundled animated login logo: $(ls -lh "${APP_DIR}/FdbLogoAnim.tgs")"
           echo "Verified bundled OTP animation: $(ls -lh "${APP_DIR}/PlaneLogo.tgs")"
           echo "Verified bundled 29s call ringtone: $(ls -lh "${APP_DIR}/call_ring_29s.m4a")"
@@ -357,8 +402,19 @@ jobs:
           assert "fdb" in schemes, f"Missing fdb scheme: {schemes}"
           for forbidden in ("tg", "telegram", "ton", "tonsite"):
               assert forbidden not in schemes, f"Forbidden residual scheme {forbidden}: {schemes}"
+          ats = pl.get("NSAppTransportSecurity", {})
+          assert ats.get("NSAllowsArbitraryLoads") is False, f"Expected NSAllowsArbitraryLoads=False, got {ats}"
+          assert ats.get("NSAllowsArbitraryLoadsInWebContent") is True, f"Expected NSAllowsArbitraryLoadsInWebContent=True, got {ats}"
+          assert ats.get("NSAllowsLocalNetworking") is True, f"Expected NSAllowsLocalNetworking=True, got {ats}"
+          print("Verified tightened ATS policy:", ats)
           PY
           lipo -info "${APP_DIR}/${EXEC_NAME}" | grep -q "arm64"
+
+          DSYM_IN_IPA=$(find "${VERIFY_DIR}" -name "*.dSYM" | wc -l | tr -d ' ')
+          if [ "${DSYM_IN_IPA}" -ne 0 ]; then
+            echo "ERROR: Found ${DSYM_IN_IPA} .dSYM bundle(s) leaked inside public IPA!"
+            exit 1
+          fi
 
           if [ "${FDB_IPA_SUFFIX}" = "unsigned" ]; then
             APPEX_COUNT=$(find "${APP_DIR}" -name "*.appex" | wc -l | tr -d ' ')
@@ -374,9 +430,28 @@ jobs:
             fi
             echo "Verified Metal bundle exists: ${METAL_BUNDLE}"
 
-            # Strip Bazel's dummy embedded.mobileprovision and all _CodeSignature directories
-            # (inside Telegram.app and Frameworks/*.framework) so third-party signing tools
-            # can cleanly recursively resign the single-bundle IPA without signature conflicts.
+            # 10-Layer Anti-Black-Screen Armor: remove Mach-O LC_CODE_SIGNATURE from main binary + all 6 frameworks,
+            # plus strip dummy embedded.mobileprovision and _CodeSignature directories.
+            FW_BINARIES=()
+            for fw in "${APP_DIR}"/Frameworks/*.framework; do
+              [ -d "$fw" ] || continue
+              fw_base=$(basename "$fw" .framework)
+              fw_exec=$(/usr/libexec/PlistBuddy -c "Print :CFBundleExecutable" "$fw/Info.plist" 2>/dev/null || echo "$fw_base")
+              fw_bin="${fw}/${fw_exec}"
+              if [ ! -f "$fw_bin" ]; then
+                echo "ERROR: Missing framework executable at ${fw_bin}"
+                exit 1
+              fi
+              codesign --remove-signature "$fw_bin"
+              FW_BINARIES+=("$fw_bin")
+            done
+            echo "Removed Mach-O code signatures from ${#FW_BINARIES[@]} frameworks."
+            if [ "${#FW_BINARIES[@]}" -ne 6 ]; then
+              echo "ERROR: Expected exactly 6 embedded frameworks, got ${#FW_BINARIES[@]}"
+              exit 1
+            fi
+            codesign --remove-signature "${APP_DIR}/${EXEC_NAME}"
+
             rm -f "${APP_DIR}/embedded.mobileprovision"
             find "${APP_DIR}" -type d -name "_CodeSignature" -exec rm -rf {} +
 
@@ -389,13 +464,59 @@ jobs:
               echo "ERROR: Expected 0 _CodeSignature directories after stripping, got ${SIG_COUNT}"
               exit 1
             fi
+
+            # Hard assertion via otool -l: 0 LC_CODE_SIGNATURE load commands on main binary + all 6 frameworks!
+            for bin_path in "${APP_DIR}/${EXEC_NAME}" "${FW_BINARIES[@]}"; do
+              LC_SIG=$(otool -l "$bin_path" | grep -c "LC_CODE_SIGNATURE" || true)
+              echo "  [otool] $(basename "$bin_path"): LC_CODE_SIGNATURE=${LC_SIG}"
+              if [ "${LC_SIG}" -ne 0 ]; then
+                echo "ERROR: Residual LC_CODE_SIGNATURE (${LC_SIG}) found in ${bin_path}!"
+                exit 1
+              fi
+            done
+            echo "Verified 0 LC_CODE_SIGNATURE load commands across main binary + 6 frameworks (7/7 clean)."
+
             if [ ! -d "${METAL_BUNDLE}" ]; then
               echo "ERROR: MetalEngineMetalSourcesBundle.bundle missing after stripping!"
               exit 1
             fi
-            echo "Stripped dummy embedded.mobileprovision and all _CodeSignature dirs; repacking clean ${IPA_NAME}..."
+            echo "Repacking clean unsigned single-bundle ${IPA_NAME}..."
             rm -f "${OUT_DIR}/${IPA_NAME}"
             (cd "$VERIFY_DIR" && zip -qry -X "${OUT_DIR}/${IPA_NAME}" Payload)
+
+            # =========================================================================
+            # Simulated Re-Signing Hard Gate (runs strictly on a TEMP COPY — NEVER mutates published IPA!)
+            # =========================================================================
+            RESIGN_DIR="/tmp/fdb-resign-gate"
+            rm -rf "$RESIGN_DIR"
+            mkdir -p "$RESIGN_DIR"
+            unzip -q "${OUT_DIR}/${IPA_NAME}" -d "$RESIGN_DIR"
+            RESIGN_APP=$(find "$RESIGN_DIR/Payload" -maxdepth 1 -name "*.app" | head -n 1)
+            /usr/libexec/PlistBuddy -c "Set :CFBundleIdentifier com.resign.gate.test" "${RESIGN_APP}/Info.plist"
+            RESIGN_PASS=0
+            for fw in "${RESIGN_APP}"/Frameworks/*.framework; do
+              [ -d "$fw" ] || continue
+              fw_base=$(basename "$fw" .framework)
+              if [ -f "${fw}/Info.plist" ]; then
+                /usr/libexec/PlistBuddy -c "Set :CFBundleIdentifier com.resign.gate.test.${fw_base}" "${fw}/Info.plist"
+              fi
+              codesign --force --sign - "$fw"
+              codesign --verify --deep --strict --verbose=2 "$fw"
+              RESIGN_PASS=$((RESIGN_PASS + 1))
+            done
+            codesign --force --sign - "$RESIGN_APP"
+            codesign --verify --deep --strict --verbose=2 "$RESIGN_APP"
+            RESIGN_PASS=$((RESIGN_PASS + 1))
+            echo "Simulated Re-Sign Gate (com.resign.gate.test): ${RESIGN_PASS}/7 PASS"
+            if [ "${RESIGN_PASS}" -ne 7 ]; then
+              echo "ERROR: Expected 7/7 codesign --verify passes, got ${RESIGN_PASS}"
+              exit 1
+            fi
+            if [ ! -f "${RESIGN_APP}/PrivacyInfo.xcprivacy" ] || [ ! -d "${RESIGN_APP}/Frameworks/TelegramUIFramework.framework/MetalEngineMetalSourcesBundle.bundle" ]; then
+              echo "ERROR: Critical bundle resources missing in simulated re-signed app!"
+              exit 1
+            fi
+            rm -rf "$RESIGN_DIR"
           else
             cp "$RAW_IPA" "${OUT_DIR}/${IPA_NAME}"
           fi
@@ -410,7 +531,7 @@ jobs:
       - name: Clean sensitive generated build configs
         if: always()
         run: |
-          rm -rf /tmp/fdb-ios-signing /Users/Shared/fadianbao-ios/submodules/MtProtoKit/Sources/FdbBuildConfig.h /Users/Shared/fadianbao-ios/submodules/TelegramCore/Sources/FdbBuildConfig.swift || true
+          rm -rf /tmp/fdb-ios-signing /tmp/fdb-resign-gate /Users/Shared/fadianbao-ios/submodules/MtProtoKit/Sources/FdbBuildConfig.h /Users/Shared/fadianbao-ios/submodules/TelegramCore/Sources/FdbBuildConfig.swift || true
 
       - name: Upload IPA artifact
         uses: actions/upload-artifact@v4
@@ -420,6 +541,14 @@ jobs:
             /Users/Shared/fdb-release/${{ env.IPA_NAME }}
             /Users/Shared/fdb-release/SHA256SUMS.txt
           retention-days: 30
+
+      - name: Upload Private dSYM Artifact (Internal Crash Symbolication Only)
+        if: success()
+        uses: actions/upload-artifact@v4
+        with:
+          name: FaDianBao-iOS-${{ env.APP_VERSION }}-dSYMs-private
+          path: /Users/Shared/fdb-dsyms/${{ env.DSYM_ZIP_NAME }}
+          retention-days: 90
 
       - name: Publish GitHub Release
         if: ${{ inputs.publish_release != false }}
@@ -434,12 +563,11 @@ jobs:
             "## 发电报 (FaDianBao) iOS 原生开源版 ${TAG}" \
             "" \
             "- **应用标识**：\`com.fadianbao.im\`（发电报 · 仅注册 \`fdb://\` 协议，与官方 Telegram 零冲突共存）" \
-            "- **架构**：原生 Swift/ObjC \`arm64\`（\`${FDB_IPA_SUFFIX}\` 纯净单主包 IPA，已剥离占位 \`embedded.mobileprovision\` 与 \`_CodeSignature\`，保留 \`MetalEngineMetalSourcesBundle.bundle\` 与 \`0 .appex\`，兼容企业签 / 超级签 / 轻松签 / 全能签 / zsign 递归重签名）" \
+            "- **架构**：原生 Swift/ObjC \`arm64\`（\`${FDB_IPA_SUFFIX}\` 纯净单主包 IPA，已彻底清除主程序与 6 个 Framework 的 Mach-O \`LC_CODE_SIGNATURE\`、\`_CodeSignature\` 与占位 \`embedded.mobileprovision\`，并通过 CI \`com.resign.gate.test\` 7/7 递归重签名严格验签门禁）" \
             "- **核心升级特性 (${TAG})**：" \
-            "  - **第三方重签名 IPA 五重防黑屏铁甲**：免疫重签 dylib \`NSProxy\` 劫持 \`AppDelegate\` + 0.6s Scene 绑定看门狗；打破 \`openPostbox\` \`.error\` → \`authRecord\` \`.complete()\` 永久死锁并自动清理重试；\`attach(scene:)\` 强制同步 \`Window1\` 布局尺寸；移除不安全主线程 Mach-O \`BuildConfigExtra.signatureDict()\` 裸解析；App Group 实写探针自动降级 + 品牌首屏过渡占位 + 4s/7s 启动自愈看门狗" \
-            "  - **原生阿里云 ESA CDN 媒体高速下载**：>64KB 签名媒体优先走 HTTPS 高速直拉，任意异常秒级透明回退 MTProto" \
-            "  - **全员动态视频头像 + 界面纯净对齐**：聊天列表移除动态视频头像 \`isPremium\` 门控；彻底隐藏蓝星 ⭐、无效 \`->A\` 语音转文字、Emoji Status/Profile Color 与付费「帖子 新」搜索标签；全局关闭通话时管理员同步隐藏底部「通话」Tab（保留资料页/聊天顶栏呼出）" \
-            "  - **跨端统一 \`https://aiwl2027.com/...\` 分享/二维码链接 + 用户名响应式锁定**：普通成员已有用户名彻底只读锁定，四端链接统一为 \`https://aiwl2027.com/u/...\` / \`/join/...\` / \`/contact/...\` 并向下兼容 \`fdb://\` 与 \`fdb.im\`；解除待办清单与隐私项 Premium 门控，清除全端残余 \`t.me\` / \`telegram.org\` 与漏译英文" \
+            "  - **第三方重签名 IPA 10 层防黑屏商业化铁甲**：彻底移除 \`.tempkey\` 读取异常 \`abort()\`（自动隔离损坏文件并安全重建 48B 密钥）；\`PasscodeEnvironment\` 改为安全降级不崩溃；\`MetalEngine\` 三路回退查找着色器包；\`AppDelegate\` \`authContext.isReady\` 新增 1.5s 超时兜底与动态深浅色启动占位（零深色模式白闪）；\`AuthorizationSequenceController\` 默认立即挂载登录页，彻底根治任何重签名场景下的黑屏与闪退" \
+            "  - **中国大陆阿里云 ESA 多 CDN 加速 + 零脏缓存 + 国内 DoH 路由**：媒体 CDN 阈值降至 16KB，复用单例 \`URLSession\`（HTTP/2+HTTP/3）并支持 HTTP Range 拖拽播放，移除 600s 大文件硬超时；接入 \`fdb_media_cdn_urls[]\` 多节点 60s 熔断切换与 MTProto 透明回退；缓存前严格拦截 HTML/206/0 字节脏响应；修复 \`_fdb-routes.aiwl2027.com\` 与 Ed25519 验签，全面切换阿里云/腾讯并发 DoH（\`dns.alidns.com\` / \`doh.pub\`），清零 \`google.com\` / \`8.8.8.8\` / \`dns.google\`" \
+            "  - **App Store 合规 + 深色模式动态响应 + 省电限容 + 诊断日志**：内嵌通过 \`plutil -lint\` 校验的 \`PrivacyInfo.xcprivacy\`（4 项 Required Reason API 全声明），收紧 ATS 配置并增强纯 IPv6 网络可达性探测；\`FdbAuthViewController\` 与 \`WebAppController\` 实时跟随系统深浅色切换；修复未读数跨端同步与断网 8s 轮询耗电；默认本地缓存上限 5GB；悬浮小程序避让键盘；Release 日志自动脱敏并在「设置」新增「导出诊断日志（已脱敏）」；同步生成私有 \`.dSYM\` 符号归档用于线上崩溃符号化" \
             "- **安装包体积**：${SIZE}" \
             "- **SHA-256**：\`${SHA}\`" \
             > /tmp/ios_release_notes.md
@@ -460,7 +588,7 @@ jobs:
 
   verify-simulator-screenshots:
     if: ${{ inputs.skip_simulator_screenshots != true }}
-    name: Verify iOS Simulator & Capture 38 Real Screenshots (ios_sim_arm64)
+    name: Verify iOS Simulator (Cold-Start Fault Gate + 41 Real Screenshots, ios_sim_arm64)
     runs-on: xcode-27
     timeout-minutes: 240
 
@@ -504,8 +632,8 @@ jobs:
           FDB_MTPROTO_PORT: ${{ secrets.FDB_MTPROTO_PORT }}
           FDB_PUBLIC_BASE_URL: ${{ secrets.FDB_PUBLIC_BASE_URL }}
           FDB_RSA_PUBKEY_PEM: ${{ secrets.FDB_RSA_PUBKEY_PEM }}
-          FDB_APP_VERSION: ${{ inputs.version || '4.0.11' }}
-          FDB_VERSION_CODE: ${{ inputs.build_number || '4000011' }}
+          FDB_APP_VERSION: ${{ inputs.version || '4.0.12' }}
+          FDB_VERSION_CODE: ${{ inputs.build_number || '4000012' }}
         run: |
           set -e
           cd /Users/Shared/fadianbao-ios-sim
@@ -650,6 +778,11 @@ jobs:
             echo "ERROR: Missing bundled FdbLogoAnim.tgs animated login logo in Simulator .app!"
             exit 1
           fi
+          if [ ! -f "${APP_BUNDLE}/PrivacyInfo.xcprivacy" ]; then
+            echo "ERROR: Missing bundled PrivacyInfo.xcprivacy in Simulator .app!"
+            exit 1
+          fi
+          plutil -lint "${APP_BUNDLE}/PrivacyInfo.xcprivacy"
           echo "Simulator verified bundled FdbLogoAnim.tgs: $(ls -lh "${APP_BUNDLE}/FdbLogoAnim.tgs")"
           SIM_STICKER_COUNT=$(find "$APP_BUNDLE" -name "fdb_sticker_*.tgs" | wc -l | tr -d ' ')
           echo "Simulator bundled local .tgs stickers: ${SIM_STICKER_COUNT}"
@@ -731,11 +864,13 @@ jobs:
           BUNDLE_ID="com.fadianbao.im"
           APP_DATA_DIR=""
           READY_MARKER=""
+          LOGIN_VISIBLE_MARKER=""
+          LAST_READY_TOKEN=""
           SHOT_SEQ=0
 
           dump_fdbsim_logs() {
             local label="$1"
-            echo "=== [FdbSim] Diagnostic & Round 6 Verification (${label}) ==="
+            echo "=== [FdbSim] Diagnostic & Verification (${label}) ==="
             local app_groups
             app_groups=$(xcrun simctl get_app_container "$SIM_UDID" "$BUNDLE_ID" groups 2>/dev/null || true)
             if [ -n "$app_groups" ]; then
@@ -754,6 +889,7 @@ jobs:
             run_with_timeout 30 xcrun simctl privacy "$SIM_UDID" grant all "$BUNDLE_ID" 2>/dev/null || true
             APP_DATA_DIR=$(xcrun simctl get_app_container "$SIM_UDID" "$BUNDLE_ID" data 2>/dev/null || true)
             READY_MARKER="${APP_DATA_DIR}/tmp/fdb_sim_ready.txt"
+            LOGIN_VISIBLE_MARKER="${APP_DATA_DIR}/tmp/fdb_sim_login_visible.txt"
           }
 
           wait_for_ready_marker() {
@@ -785,6 +921,83 @@ jobs:
           PY
           }
 
+          assert_cold_start_gate() {
+            local png_path="$1"
+            local expected_mode="$2"
+            local expected_token="$3"
+            local max_ms="${4:-2000}"
+
+            if [ ! -f "$LOGIN_VISIBLE_MARKER" ]; then
+              echo "ERROR [ColdStartGate]: Missing login-visible marker at ${LOGIN_VISIBLE_MARKER}!"
+              exit 1
+            fi
+            local marker_val
+            marker_val=$(cat "$LOGIN_VISIBLE_MARKER")
+            echo "[ColdStartGate] marker=${marker_val} mode=${expected_mode} file=$(basename "$png_path")"
+            python3 - "$marker_val" "$expected_token" "$max_ms" <<'PY'
+          import sys
+          raw, expected_tok, max_ms = sys.argv[1].strip(), sys.argv[2], int(sys.argv[3])
+          parts = raw.split("|")
+          tok = parts[0]
+          elapsed_ms = int(parts[1]) if len(parts) > 1 else 99999
+          assert tok == expected_tok, f"ColdStartGate token mismatch: got {tok!r}, expected {expected_tok!r}"
+          assert elapsed_ms <= max_ms, f"ColdStartGate latency exceeded SLA: {elapsed_ms}ms > {max_ms}ms"
+          print(f"[ColdStartGate] PASS latency={elapsed_ms}ms <= {max_ms}ms")
+          PY
+
+            if [ ! -s "$png_path" ]; then
+              echo "ERROR [ColdStartGate]: Missing or empty screenshot at ${png_path}!"
+              exit 1
+            fi
+            local bmp_tmp="/tmp/fdb_gate_check.bmp"
+            rm -f "$bmp_tmp"
+            sips -s format bmp "$png_path" --out "$bmp_tmp" >/dev/null
+            python3 - "$bmp_tmp" "$expected_mode" <<'PY'
+          import math, struct, sys
+          bmp_path, mode = sys.argv[1], sys.argv[2]
+          data = open(bmp_path, "rb").read()
+          assert data[:2] == b"BM", "Invalid BMP header"
+          pixel_offset = struct.unpack_from("<I", data, 10)[0]
+          width, height = struct.unpack_from("<ii", data, 18)
+          bpp = struct.unpack_from("<H", data, 28)[0]
+          assert bpp in (24, 32), f"Unexpected BMP bpp={bpp}"
+          w, h = abs(width), abs(height)
+          bytes_per_px = bpp // 8
+          row_stride = ((w * bytes_per_px + 3) // 4) * 4
+          lums = []
+          non_black = 0
+          for y in range(0, h, 4):
+              row_start = pixel_offset + y * row_stride
+              for x in range(0, w, 4):
+                  px = row_start + x * bytes_per_px
+                  if px + 3 <= len(data):
+                      b, g, r = data[px], data[px + 1], data[px + 2]
+                      lum = 0.114 * b + 0.587 * g + 0.299 * r
+                      lums.append(lum)
+                      if lum >= 15.0:
+                          non_black += 1
+          n = len(lums)
+          assert n > 1000, f"Too few sampled pixels: {n}"
+          mean_lum = sum(lums) / n
+          var_lum = sum((v - mean_lum) ** 2 for v in lums) / n
+          std_lum = math.sqrt(var_lum)
+          non_black_ratio = non_black / n
+          print(f"[ColdStartGate] Pixel check ({mode}): mean={mean_lum:.1f}, std={std_lum:.1f}, non_black={non_black_ratio*100:.1f}%")
+          if mode == "light":
+              assert mean_lum >= 165.0, f"Light mode looks dark/black screen! mean_lum={mean_lum:.1f}"
+              assert std_lum >= 8.0, f"Light mode looks blank/uniform! std_lum={std_lum:.1f}"
+          elif mode == "dark":
+              assert mean_lum >= 4.0, f"Dark mode looks pure black screen! mean_lum={mean_lum:.1f}"
+              assert mean_lum <= 125.0, f"Dark mode suffered white flash! mean_lum={mean_lum:.1f}"
+              assert std_lum >= 8.0, f"Dark mode looks uniform/blank! std_lum={std_lum:.1f}"
+              assert non_black_ratio >= 0.03, f"Dark mode has <3% visible UI pixels ({non_black_ratio*100:.2f}%)"
+          else:
+              raise AssertionError(f"Unknown mode: {mode}")
+          print(f"[ColdStartGate] PASS visual check ({mode})")
+          PY
+            rm -f "$bmp_tmp"
+          }
+
           capture_screen() {
             local filename="$1"
             local screen_key="$2"
@@ -796,11 +1009,12 @@ jobs:
 
             SHOT_SEQ=$((SHOT_SEQ + 1))
             local ready_token="${screen_key}_${SHOT_SEQ}"
+            LAST_READY_TOKEN="$ready_token"
 
             run_with_timeout 15 xcrun simctl terminate "$SIM_UDID" "$BUNDLE_ID" 2>/dev/null || true
             sleep 0.3
             if [ -n "$READY_MARKER" ] && [ "$READY_MARKER" != "/tmp/fdb_sim_ready.txt" ]; then
-              rm -f "$READY_MARKER"
+              rm -f "$READY_MARKER" "$LOGIN_VISIBLE_MARKER"
             fi
             SIMCTL_CHILD_FDB_SIM_DEMO_SCREEN="$screen_key" \
             SIMCTL_CHILD_FDB_SIM_READY_TOKEN="$ready_token" \
@@ -812,6 +1026,7 @@ jobs:
             if [ -z "$APP_DATA_DIR" ]; then
               APP_DATA_DIR=$(xcrun simctl get_app_container "$SIM_UDID" "$BUNDLE_ID" data 2>/dev/null || true)
               READY_MARKER="${APP_DATA_DIR}/tmp/fdb_sim_ready.txt"
+              LOGIN_VISIBLE_MARKER="${APP_DATA_DIR}/tmp/fdb_sim_login_visible.txt"
             fi
             local wait_status
             wait_status=$(wait_for_ready_marker "$READY_MARKER" "$ready_token" "$max_wait_secs")
@@ -828,21 +1043,73 @@ jobs:
           }
 
           # =====================================================================
-          # Phase 1 (G1 + Round 6 Lottie Logo): Pre-login minimalist +86 2-step SMS & password & errors
+          # Phase 1 (G1 + Round 13 Cold-Start Light/Dark/Corrupt-.tempkey Fault Gate)
           # =====================================================================
           reinstall_clean
+          xcrun simctl ui "$SIM_UDID" appearance light || true
           # Warm dyld / debug binary caches on first cold launch after install
-          capture_screen "" "cold_launch_zh" 10 "" "" "" ""
-          capture_screen "01_g1_cold_launch_zh.png" "cold_launch_zh" 10 "" "" "" ""
+          capture_screen "" "cold_launch_zh" 12 "" "" "" ""
+          # Gate 1A: Light mode cold start <= 2s login visible, 0 black screen
+          capture_screen "01_g1_cold_launch_zh.png" "cold_launch_zh" 12 "" "" "" ""
+          assert_cold_start_gate "${SHOTS_DIR}/01_g1_cold_launch_zh.png" "light" "$LAST_READY_TOKEN" 2000
+
+          # Gate 1B: Dark mode cold start <= 2s login visible, 0 black screen, 0 white flash
+          xcrun simctl ui "$SIM_UDID" appearance dark || true
+          sleep 0.5
+          capture_screen "01b_g1_cold_launch_dark.png" "cold_launch_dark" 12 "" "" "" ""
+          assert_cold_start_gate "${SHOTS_DIR}/01b_g1_cold_launch_dark.png" "dark" "$LAST_READY_TOKEN" 2000
+
+          # Gate 1C: Corrupt .tempkey fault injection -> quarantine .tempkey.corrupt.* + 48B key regen + smooth login recovery <= 2s
+          xcrun simctl ui "$SIM_UDID" appearance light || true
+          run_with_timeout 15 xcrun simctl terminate "$SIM_UDID" "$BUNDLE_ID" 2>/dev/null || true
+          sleep 0.4
+          TEMPKEY_TARGETS=()
+          while IFS= read -r tk; do
+            [ -n "$tk" ] && TEMPKEY_TARGETS+=("$tk")
+          done < <(
+            {
+              find "$APP_DATA_DIR" -name ".tempkey" 2>/dev/null || true
+              xcrun simctl get_app_container "$SIM_UDID" "$BUNDLE_ID" groups 2>/dev/null | awk '{print $2}' | while read -r grpdir; do
+                [ -d "$grpdir" ] && find "$grpdir" -name ".tempkey" 2>/dev/null || true
+              done
+            } | sort -u
+          )
+          if [ "${#TEMPKEY_TARGETS[@]}" -eq 0 ]; then
+            echo "ERROR [ColdStartGate]: Could not locate .tempkey in simulator container for fault injection!"
+            exit 1
+          fi
+          for tk in "${TEMPKEY_TARGETS[@]}"; do
+            printf 'CORRUPT_KEY13' > "$tk"
+            echo "[ColdStartGate] Injected 13-byte corrupt .tempkey at ${tk}"
+          done
+          capture_screen "01c_g1_corrupt_tempkey_recovery.png" "cold_launch_fault" 12 "" "" "" ""
+          assert_cold_start_gate "${SHOTS_DIR}/01c_g1_corrupt_tempkey_recovery.png" "light" "$LAST_READY_TOKEN" 2000
+          QUARANTINED_COUNT=0
+          for tk in "${TEMPKEY_TARGETS[@]}"; do
+            tk_size=$(stat -f%z "$tk" 2>/dev/null || echo 0)
+            if [ "$tk_size" -ne 48 ]; then
+              echo "ERROR [ColdStartGate]: Expected regenerated 48-byte .tempkey at ${tk}, got ${tk_size} bytes!"
+              exit 1
+            fi
+            tk_dir=$(dirname "$tk")
+            q_cnt=$(find "$tk_dir" -maxdepth 1 -name ".tempkey.corrupt.*" | wc -l | tr -d ' ')
+            QUARANTINED_COUNT=$((QUARANTINED_COUNT + q_cnt))
+          done
+          if [ "$QUARANTINED_COUNT" -lt 1 ]; then
+            echo "ERROR [ColdStartGate]: Expected >= 1 .tempkey.corrupt.* quarantine file after corrupt key recovery!"
+            exit 1
+          fi
+          echo "[ColdStartGate] PASS corrupt .tempkey recovery (quarantined=${QUARANTINED_COUNT}, regenerated=48B, 0 abort/crash)"
+
           capture_screen "02_g1_otp_step2_animated.png" "otp_step2" 7 "" "" "" ""
           capture_screen "03_g1_password_mode.png" "password_mode" 7 "" "" "${FDB_CI_TEST_USER:-test01}" ""
           capture_screen "04_g1_login_error_invalid.png" "login_error_invalid" 7 "" "" "${FDB_CI_TEST_USER:-test01}" ""
           capture_screen "05_g1_login_frozen_alert.png" "login_frozen_alert" 7 "" "" "${FDB_CI_TEST_USER:-test01}" ""
 
-          dump_fdbsim_logs "Phase 1 Login: Animated Lottie Logo"
+          dump_fdbsim_logs "Phase 1 Login: Cold-Start Light/Dark/Fault Gate + Lottie Logo"
 
           # =====================================================================
-          # Phase 2 (G2-G5, G7, G9, G10 + Round 6 3-Tab/MiniApps/777000): Logged-in regular member (test01)
+          # Phase 2 (G2-G5, G7, G9, G10 + Round 6/13): Logged-in regular member (test01)
           # =====================================================================
           if [ -n "$FDB_CI_TEST_USER" ] && [ -n "$FDB_CI_TEST_PASS" ]; then
             reinstall_clean
@@ -863,7 +1130,7 @@ jobs:
             capture_screen "16_g5_language_translate.png" "language_translate" 12 "" "" "" ""
             capture_screen "17_g5_chat_in_search.png" "chat_in_search" 13 "" "" "" ""
             capture_screen "18_g7_username_locked_member.png" "username_setup" 10 "" "" "" ""
-            # Round 6: Settings shows Mini App(s) under Apps section & 3-tab bottom bar without Calls
+            # Settings shows Mini App(s), 导出诊断日志, 检查更新, & 3-tab bottom bar without Calls
             capture_screen "19_g9_settings_member.png" "settings_member" 12 "" "" "" ""
             capture_screen "20_g9_privacy_security.png" "privacy_security" 24 "" "" "" ""
             capture_screen "21_g9_two_step_password.png" "two_step_password" 10 "" "" "" ""
@@ -880,8 +1147,10 @@ jobs:
             capture_screen "32_g9_back_nav_to_chats.png" "back_nav_verify" 12 "" "" "" ""
             # Round 6: 777000 Service Notifications chat verification
             capture_screen "38_r6_service_notifications_777000.png" "service_notifications_777000" 12 "" "" "" ""
+            # Round 13: Redacted Diagnostics JSON preview in Settings
+            capture_screen "39_r13_settings_diagnostics.png" "settings_diagnostics" 12 "" "" "" ""
 
-            dump_fdbsim_logs "Phase 2 Member: 3-Tab / Settings Mini Apps / 777000"
+            dump_fdbsim_logs "Phase 2 Member: 3-Tab / Settings Mini Apps / 777000 / Diagnostics"
 
             # =====================================================================
             # Phase 3 (G6 Member View): test02 viewing test01 -> phone HIDDEN & call buttons HIDDEN
@@ -931,7 +1200,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: ios-v${{ env.APP_VERSION || inputs.version || '4.0.11' }}-screenshots
+          name: ios-v${{ env.APP_VERSION || inputs.version || '4.0.12' }}-screenshots
           path: /Users/Shared/fdb-ios-screenshots/*.png
           retention-days: 30
           if-no-files-found: warn

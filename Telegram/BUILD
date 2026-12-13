@@ -371,6 +371,13 @@ filegroup(
     ]),
 )
 
+filegroup(
+    name = "PrivacyInfo",
+    srcs = [
+        "Telegram-iOS/PrivacyInfo.xcprivacy",
+    ],
+)
+
 objc_library(
     name = "Main",
     module_name = "Main",
@@ -1848,6 +1855,10 @@ plist_fragment(
     <key>NSAppTransportSecurity</key>
     <dict>
         <key>NSAllowsArbitraryLoads</key>
+        <false/>
+        <key>NSAllowsArbitraryLoadsInWebContent</key>
+        <true/>
+        <key>NSAllowsLocalNetworking</key>
         <true/>
     </dict>
     <key>NSCameraUsageDescription</key>
@@ -2043,6 +2054,7 @@ ios_application(
     ],
     resources = [
         ":LaunchScreen",
+        ":PrivacyInfo",
         #":DefaultAppIcon",
     ] + ([":WidgetRuntimeExtension_ExtensionPoint"] if telegram_has_widget_runtime_extension else []),
     frameworks = [

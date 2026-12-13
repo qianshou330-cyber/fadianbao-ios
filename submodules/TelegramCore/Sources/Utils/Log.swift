@@ -286,7 +286,8 @@ public final class Logger {
             return
         }
         
-        let string = what()
+        let rawString = what()
+        let string = self.redactSensitiveData ? FdbLogRedactor.redact(rawString) : rawString
         
         var rawTime = time_t()
         time(&rawTime)
@@ -397,7 +398,8 @@ public final class Logger {
     }
     
     public func shortLog(_ tag: String, _ what: @autoclosure () -> String) {
-        let string = what()
+        let rawString = what()
+        let string = self.redactSensitiveData ? FdbLogRedactor.redact(rawString) : rawString
         
         var rawTime = time_t()
         time(&rawTime)

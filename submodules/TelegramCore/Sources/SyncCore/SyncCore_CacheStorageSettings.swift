@@ -22,7 +22,7 @@ public struct CacheStorageSettings: Codable, Equatable {
     public static var defaultSettings: CacheStorageSettings {
         return CacheStorageSettings(
             defaultCacheStorageTimeout: Int32.max,
-            defaultCacheStorageLimitGigabytes: Int32.max,
+            defaultCacheStorageLimitGigabytes: 5,
             categoryStorageTimeout: [
                 .privateChats: Int32.max,
                 .groups: Int32(31 * 24 * 60 * 60),
@@ -52,7 +52,7 @@ public struct CacheStorageSettings: Codable, Equatable {
         } else if let value = try container.decodeIfPresent(Int32.self, forKey: "sizeLimit") {
             self.defaultCacheStorageLimitGigabytes = value
         } else {
-            self.defaultCacheStorageLimitGigabytes = Int32.max
+            self.defaultCacheStorageLimitGigabytes = 5
         }
         
         if let data = try container.decodeIfPresent(Data.self, forKey: "categoryStorageTimeoutJson") {

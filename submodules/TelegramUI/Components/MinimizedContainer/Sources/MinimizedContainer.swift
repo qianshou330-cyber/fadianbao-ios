@@ -743,7 +743,10 @@ public class MinimizedContainerImpl: ASDisplayNode, MinimizedContainer, ASScroll
         let size = self.floatingPillView.preferredSize(maxWidth: maxWidth)
 
         let minCenterY = (layout.statusBarHeight ?? layout.safeInsets.top) + 64.0 + size.height / 2.0
-        let maxCenterY = max(minCenterY, layout.size.height - max(layout.intrinsicInsets.bottom, layout.safeInsets.bottom) - 82.0 - size.height / 2.0)
+        let keyboardHeight = layout.inputHeight ?? 0.0
+        let bottomAvoid = max(keyboardHeight, max(layout.intrinsicInsets.bottom, layout.safeInsets.bottom))
+        let bottomMargin: CGFloat = keyboardHeight > 0.0 ? 16.0 : 82.0
+        let maxCenterY = max(minCenterY, layout.size.height - bottomAvoid - bottomMargin - size.height / 2.0)
         let targetCenterY = min(maxCenterY, max(minCenterY, layout.size.height * self.floatingPillNormalizedY))
         let originX: CGFloat
         switch self.floatingPillEdge {
@@ -789,7 +792,8 @@ public class MinimizedContainerImpl: ASDisplayNode, MinimizedContainer, ASScroll
             let minX = halfWidth + 4.0
             let maxX = max(minX, layout.size.width - halfWidth - 4.0)
             let minY = (layout.statusBarHeight ?? layout.safeInsets.top) + halfHeight + 8.0
-            let maxY = max(minY, layout.size.height - max(layout.intrinsicInsets.bottom, layout.safeInsets.bottom) - halfHeight - 12.0)
+            let bottomAvoid = max(layout.inputHeight ?? 0.0, max(layout.intrinsicInsets.bottom, layout.safeInsets.bottom))
+            let maxY = max(minY, layout.size.height - bottomAvoid - halfHeight - 12.0)
             let clampedX = min(maxX, max(minX, self.floatingPillDragStartCenter.x + translation.x))
             let clampedY = min(maxY, max(minY, self.floatingPillDragStartCenter.y + translation.y))
             self.floatingPillView.center = CGPoint(x: clampedX, y: clampedY)

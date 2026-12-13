@@ -121,9 +121,11 @@ private func fdbLoadBundledStickerData(fileId: Int64) -> Data? {
     return data
 }
 
-private let fdbCdnMinResourceSize: Int64 = 65536
+private let fdbCdnMinResourceSize: Int64 = 16384
 private let fdbCdnConnectTimeoutSeconds: TimeInterval = 8.0
 private let fdbCdnStallTimeoutSeconds: TimeInterval = 15.0
+private let fdbCdnRangeMinResourceSize: Int64 = 256 * 1024
+private let fdbCdnRangeChunkBytes: Int64 = 2 * 1024 * 1024
 private let fdbCdnStreamingThresholdBytes: Int64 = 16 * 1024 * 1024
 private let fdbCdnSafeTokenCharacters = CharacterSet(charactersIn: "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-_.")
 
@@ -134,32 +136,61 @@ private func fdbIsSafeCdnToken(_ value: String) -> Bool {
     return value.unicodeScalars.allSatisfy { fdbCdnSafeTokenCharacters.contains($0) }
 }
 
-private func fdbExtractCdnCandidate(resource: MediaResource, accountId: AccountRecordId?) -> (url: URL, expectedSize: Int64)? {
-    guard let rawBase = FdbFeatureFlags.shared.snapshot(for: accountId).mediaCdnBaseUrl?.trimmingCharacters(in: .whitespacesAndNewlines),
-          rawBase.lowercased().hasPrefix("https://") else {
+private struct FdbCdnCandidate {
+    let bases: [String]
+    let primaryPath: String
+    let alternatePathOn403: String?
+    let expectedSize: Int64
+}
+
+private func fdbBuildMediaPath(fid: String, variant: String, exp: String, sig: String) -> String {
+    if variant.isEmpty {
+        return "/api/v1/media/\(fid)?exp=\(exp)&sig=\(sig)"
+    } else {
+        return "/api/v1/media/\(fid)/\(variant)?exp=\(exp)&sig=\(sig)"
+    }
+}
+
+private func fdbExtractCdnCandidate(resource: MediaResource, accountId: AccountRecordId?) -> FdbCdnCandidate? {
+    let configuredBases = FdbFeatureFlags.shared.snapshot(for: accountId).effectiveMediaCdnUrls
+    let healthyBases = FdbCdnCircuitBreaker.shared.healthyBases(from: configuredBases)
+    guard !healthyBases.isEmpty else {
         return nil
     }
-    let cdnBase = rawBase.hasSuffix("/") ? String(rawBase.dropLast()) : rawBase
+
+    // Explicitly skip document/video thumbnails (fileReference belongs to document body, not thumb).
+    if resource is CloudDocumentSizeMediaResource {
+        return nil
+    }
 
     let fileReference: Data?
     let resourceSize: Int64?
+    let photoSizeSpec: String?
     if let docResource = resource as? CloudDocumentMediaResource {
         fileReference = docResource.fileReference
         resourceSize = docResource.size
+        photoSizeSpec = nil
     } else if let photoResource = resource as? CloudPhotoSizeMediaResource {
+        let spec = photoResource.sizeSpec.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        // Skip video avatars ("u", "p") and stripped inline thumbs ("i") -> MTProto directly.
+        if spec == "u" || spec == "p" || spec == "i" {
+            return nil
+        }
+        if spec != "m" && spec != "x" && spec != "y" && spec != "w" && !spec.isEmpty {
+            return nil
+        }
         fileReference = photoResource.fileReference
         resourceSize = photoResource.size
+        photoSizeSpec = spec
     } else if let fileResource = resource as? CloudFileMediaResource {
         fileReference = fileResource.fileReference
         resourceSize = fileResource.size
-    } else if let docSizeResource = resource as? CloudDocumentSizeMediaResource {
-        fileReference = docSizeResource.fileReference
-        resourceSize = docSizeResource.size
+        photoSizeSpec = nil
     } else {
         return nil
     }
 
-    guard let expectedSize = resourceSize, expectedSize > fdbCdnMinResourceSize,
+    guard let expectedSize = resourceSize, expectedSize >= fdbCdnMinResourceSize,
           let refData = fileReference,
           let refString = String(data: refData, encoding: .utf8),
           refString.hasPrefix("fdb1|") else {
@@ -168,17 +199,17 @@ private func fdbExtractCdnCandidate(resource: MediaResource, accountId: AccountR
 
     let parts = refString.split(separator: "|", omittingEmptySubsequences: false).map(String.init)
     let fid: String
-    let variant: String
+    let refVariant: String
     let exp: String
     let sig: String
     if parts.count == 5 {
         fid = parts[1]
-        variant = parts[2]
+        refVariant = parts[2].trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
         exp = parts[3]
         sig = parts[4]
     } else if parts.count == 4 {
         fid = parts[1]
-        variant = ""
+        refVariant = ""
         exp = parts[2]
         sig = parts[3]
     } else {
@@ -187,7 +218,7 @@ private func fdbExtractCdnCandidate(resource: MediaResource, accountId: AccountR
 
     guard !fid.isEmpty, !exp.isEmpty, !sig.isEmpty,
           fdbIsSafeCdnToken(fid),
-          (variant.isEmpty || fdbIsSafeCdnToken(variant)),
+          (refVariant.isEmpty || fdbIsSafeCdnToken(refVariant)),
           fdbIsSafeCdnToken(exp),
           fdbIsSafeCdnToken(sig) else {
         return nil
@@ -196,16 +227,98 @@ private func fdbExtractCdnCandidate(resource: MediaResource, accountId: AccountR
         return nil
     }
 
-    let urlString: String
-    if variant.isEmpty {
-        urlString = "\(cdnBase)/api/v1/media/\(fid)?exp=\(exp)&sig=\(sig)"
+    let primaryVariant: String
+    var alternatePathOn403: String? = nil
+    if let photoSpec = photoSizeSpec {
+        switch photoSpec {
+        case "m":
+            primaryVariant = "m"
+        case "x":
+            primaryVariant = "x"
+            // Photos <= 1280px share the same bytes for "x" and "orig"; if /x returns 403 because
+            // the photo FileReference was signed for "orig", try /orig (strict Content-Length guard
+            // rejects >1280px size mismatch cleanly with zero dirty cache).
+            let origVariant = refVariant.isEmpty ? "orig" : refVariant
+            if origVariant == "orig" {
+                alternatePathOn403 = fdbBuildMediaPath(fid: fid, variant: origVariant, exp: exp, sig: sig)
+            }
+        default:
+            primaryVariant = refVariant.isEmpty ? "orig" : refVariant
+        }
     } else {
-        urlString = "\(cdnBase)/api/v1/media/\(fid)/\(variant)?exp=\(exp)&sig=\(sig)"
+        // Documents / raw files honor the server-emitted variant (e.g. variant="raw").
+        primaryVariant = refVariant
     }
-    guard let url = URL(string: urlString), url.scheme?.lowercased() == "https" else {
+
+    let primaryPath = fdbBuildMediaPath(fid: fid, variant: primaryVariant, exp: exp, sig: sig)
+    return FdbCdnCandidate(
+        bases: healthyBases,
+        primaryPath: primaryPath,
+        alternatePathOn403: alternatePathOn403,
+        expectedSize: expectedSize
+    )
+}
+
+private func fdbIsDisallowedCdnContentType(_ response: HTTPURLResponse) -> Bool {
+    let rawContentType = (response.value(forHTTPHeaderField: "Content-Type") ?? response.mimeType ?? "").lowercased()
+    if rawContentType.contains("text/html") || rawContentType.contains("application/xhtml") {
+        return true
+    }
+    return false
+}
+
+private func fdbLooksLikeHtmlPayloadPrefix(_ data: Data) -> Bool {
+    guard !data.isEmpty else {
+        return false
+    }
+    let sampleCount = min(data.count, 64)
+    let sample = data.prefix(sampleCount)
+    guard let ascii = String(data: sample, encoding: .ascii)?
+        .trimmingCharacters(in: .whitespacesAndNewlines)
+        .lowercased() else {
+        return false
+    }
+    return ascii.hasPrefix("<!doctype html") || ascii.hasPrefix("<html") || ascii.hasPrefix("<script")
+}
+
+private struct FdbContentRangeInfo {
+    let start: Int64
+    let end: Int64
+    let total: Int64?
+
+    var length: Int64 {
+        return self.end - self.start + 1
+    }
+}
+
+private func fdbParseContentRange(_ headerValue: String?) -> FdbContentRangeInfo? {
+    guard let raw = headerValue?.trimmingCharacters(in: .whitespacesAndNewlines),
+          raw.lowercased().hasPrefix("bytes ") else {
         return nil
     }
-    return (url, expectedSize)
+    let body = String(raw.dropFirst(6)).trimmingCharacters(in: .whitespacesAndNewlines)
+    let slashParts = body.split(separator: "/", maxSplits: 1, omittingEmptySubsequences: false)
+    guard slashParts.count == 2 else {
+        return nil
+    }
+    let rangeParts = slashParts[0].split(separator: "-", maxSplits: 1, omittingEmptySubsequences: false)
+    guard rangeParts.count == 2,
+          let start = Int64(rangeParts[0].trimmingCharacters(in: .whitespaces)),
+          let end = Int64(rangeParts[1].trimmingCharacters(in: .whitespaces)),
+          start >= 0,
+          end >= start else {
+        return nil
+    }
+    let totalStr = slashParts[1].trimmingCharacters(in: .whitespaces)
+    let total: Int64?
+    if totalStr == "*" {
+        total = nil
+    } else if let parsedTotal = Int64(totalStr), parsedTotal > end {
+        total = parsedTotal
+    } else {
+        return nil
+    }
+    return FdbContentRangeInfo(start: start, end: end, total: total)
 }
 
 private func fdbWriteAllBytes(_ data: Data, to stream: OutputStream) -> Bool {
@@ -229,157 +342,63 @@ private func fdbWriteAllBytes(_ data: Data, to stream: OutputStream) -> Bool {
     }
 }
 
-private final class FdbCdnFetchSession: NSObject, URLSessionDataDelegate, @unchecked Sendable {
-    private let url: URL
-    private let expectedSize: Int64
-    private let streamDataParts: Bool
-    private let subscriber: Subscriber<MediaResourceDataFetchResult, MediaResourceDataFetchError>
-    private let fallback: () -> Signal<MediaResourceDataFetchResult, MediaResourceDataFetchError>
+private protocol FdbCdnTaskConsumer: AnyObject {
+    func handleResponse(_ response: URLResponse, for taskId: Int, completionHandler: @escaping (URLSession.ResponseDisposition) -> Void)
+    func handleData(_ data: Data, for taskId: Int)
+    func handleComplete(error: Error?, for taskId: Int)
+}
 
-    private let queue = DispatchQueue(label: "com.fadianbao.cdnfetch")
-    private var session: URLSession?
-    private var task: URLSessionDataTask?
-    private var connectTimer: DispatchWorkItem?
-    private var stallTimer: DispatchWorkItem?
-    private var tempFile: TempBoxFile?
-    private var outputStream: OutputStream?
-    private var bytesReceived: Int64 = 0
-    private var lastReportedProgressBytes: Int64 = 0
-    private var didReceiveValidResponse: Bool = false
-    private var didEmitStreamedData: Bool = false
-    private var isFinished: Bool = false
-    private var isCancelledByCaller: Bool = false
-    private let fallbackDisposable = MetaDisposable()
+/// Shared singleton URLSession enabling HTTP/2 + HTTP/3 connection reuse across all CDN fetches
+/// with no artificial 600s hard abort timer (active stall timeouts handle dead connections).
+private final class FdbCdnSharedSession: NSObject, URLSessionDataDelegate, @unchecked Sendable {
+    static let shared = FdbCdnSharedSession()
 
-    init(
-        url: URL,
-        expectedSize: Int64,
-        streamDataParts: Bool,
-        subscriber: Subscriber<MediaResourceDataFetchResult, MediaResourceDataFetchError>,
-        fallback: @escaping () -> Signal<MediaResourceDataFetchResult, MediaResourceDataFetchError>
-    ) {
-        self.url = url
-        self.expectedSize = expectedSize
-        self.streamDataParts = streamDataParts
-        self.subscriber = subscriber
-        self.fallback = fallback
+    private let lock = NSLock()
+    private var consumers: [Int: FdbCdnTaskConsumer] = [:]
+    private let delegateQueue: OperationQueue
+    private var session: URLSession!
+
+    private override init() {
+        let queue = OperationQueue()
+        queue.name = "com.fadianbao.cdn.shared.delegate"
+        queue.maxConcurrentOperationCount = 1
+        self.delegateQueue = queue
+
+        let configuration = URLSessionConfiguration.ephemeral
+        configuration.urlCache = nil
+        configuration.requestCachePolicy = .reloadIgnoringLocalCacheData
+        configuration.timeoutIntervalForRequest = fdbCdnStallTimeoutSeconds
+        // Do not impose a 600s hard cap on large videos making steady progress.
+        configuration.timeoutIntervalForResource = 7.0 * 24.0 * 60.0 * 60.0
+        configuration.waitsForConnectivity = false
+        configuration.httpMaximumConnectionsPerHost = 6
+        configuration.allowsExpensiveNetworkAccess = true
+        configuration.allowsConstrainedNetworkAccess = true
+
         super.init()
+        self.session = URLSession(configuration: configuration, delegate: self, delegateQueue: queue)
     }
 
-    func start() {
-        self.queue.async { [weak self] in
-            guard let self, !self.isCancelledByCaller, !self.isFinished else {
-                return
-            }
-            let configuration = URLSessionConfiguration.ephemeral
-            configuration.urlCache = nil
-            configuration.requestCachePolicy = .reloadIgnoringLocalCacheData
-            configuration.timeoutIntervalForRequest = fdbCdnStallTimeoutSeconds
-            configuration.timeoutIntervalForResource = 600.0
-            configuration.waitsForConnectivity = false
-            configuration.httpMaximumConnectionsPerHost = 6
-
-            let delegateQueue = OperationQueue()
-            delegateQueue.underlyingQueue = self.queue
-            delegateQueue.maxConcurrentOperationCount = 1
-
-            let session = URLSession(configuration: configuration, delegate: self, delegateQueue: delegateQueue)
-            self.session = session
-
-            var request = URLRequest(url: self.url)
-            request.httpMethod = "GET"
-            request.cachePolicy = .reloadIgnoringLocalCacheData
-            request.timeoutInterval = fdbCdnStallTimeoutSeconds
-            request.setValue("identity", forHTTPHeaderField: "Accept-Encoding")
-
-            let connectWork = DispatchWorkItem { [weak self] in
-                guard let self, !self.didReceiveValidResponse, !self.isFinished else {
-                    return
-                }
-                self.abortAndFallback()
-            }
-            self.connectTimer = connectWork
-            self.queue.asyncAfter(deadline: .now() + fdbCdnConnectTimeoutSeconds, execute: connectWork)
-
-            let task = session.dataTask(with: request)
-            self.task = task
-            task.resume()
-        }
+    func startTask(request: URLRequest, consumer: FdbCdnTaskConsumer) -> URLSessionDataTask {
+        let task = self.session.dataTask(with: request)
+        self.lock.lock()
+        self.consumers[task.taskIdentifier] = consumer
+        self.lock.unlock()
+        task.resume()
+        return task
     }
 
-    func cancel() {
-        self.queue.async { [weak self] in
-            guard let self else {
-                return
-            }
-            self.isCancelledByCaller = true
-            self.isFinished = true
-            self.cancelTimersLocked()
-            self.closeAndDisposeTempFileLocked()
-            self.task?.cancel()
-            self.task = nil
-            self.session?.invalidateAndCancel()
-            self.session = nil
-            self.fallbackDisposable.dispose()
-        }
+    func unregister(taskId: Int) {
+        self.lock.lock()
+        self.consumers.removeValue(forKey: taskId)
+        self.lock.unlock()
     }
 
-    private func cancelTimersLocked() {
-        self.connectTimer?.cancel()
-        self.connectTimer = nil
-        self.stallTimer?.cancel()
-        self.stallTimer = nil
-    }
-
-    private func resetStallTimerLocked() {
-        self.stallTimer?.cancel()
-        let work = DispatchWorkItem { [weak self] in
-            guard let self, !self.isFinished else {
-                return
-            }
-            self.abortAndFallback()
-        }
-        self.stallTimer = work
-        self.queue.asyncAfter(deadline: .now() + fdbCdnStallTimeoutSeconds, execute: work)
-    }
-
-    private func closeAndDisposeTempFileLocked() {
-        if let stream = self.outputStream {
-            stream.close()
-            self.outputStream = nil
-        }
-        if let tempFile = self.tempFile {
-            self.tempFile = nil
-            TempBox.shared.dispose(tempFile)
-        }
-    }
-
-    private func abortAndFallback() {
-        guard !self.isFinished else {
-            return
-        }
-        self.isFinished = true
-        self.cancelTimersLocked()
-        self.closeAndDisposeTempFileLocked()
-        self.task?.cancel()
-        self.task = nil
-        self.session?.invalidateAndCancel()
-        self.session = nil
-
-        guard !self.isCancelledByCaller else {
-            return
-        }
-        if self.didEmitStreamedData || self.lastReportedProgressBytes > 0 {
-            self.subscriber.putNext(.reset)
-        }
-        let fallbackSignal = self.fallback()
-        self.fallbackDisposable.set(fallbackSignal.start(next: { [weak self] next in
-            self?.subscriber.putNext(next)
-        }, error: { [weak self] error in
-            self?.subscriber.putError(error)
-        }, completed: { [weak self] in
-            self?.subscriber.putCompletion()
-        }))
+    private func consumer(for taskId: Int) -> FdbCdnTaskConsumer? {
+        self.lock.lock()
+        let value = self.consumers[taskId]
+        self.lock.unlock()
+        return value
     }
 
     func urlSession(
@@ -402,114 +421,783 @@ private final class FdbCdnFetchSession: NSObject, URLSessionDataDelegate, @unche
         didReceive response: URLResponse,
         completionHandler: @escaping (URLSession.ResponseDisposition) -> Void
     ) {
-        guard !self.isFinished, !self.isCancelledByCaller else {
+        if let consumer = self.consumer(for: dataTask.taskIdentifier) {
+            consumer.handleResponse(response, for: dataTask.taskIdentifier, completionHandler: completionHandler)
+        } else {
             completionHandler(.cancel)
-            return
         }
-        guard let httpResponse = response as? HTTPURLResponse,
-              (httpResponse.statusCode == 200 || httpResponse.statusCode == 206) else {
-            completionHandler(.cancel)
-            self.abortAndFallback()
-            return
-        }
-        if httpResponse.statusCode == 200,
-           response.expectedContentLength > 0,
-           response.expectedContentLength != self.expectedSize {
-            completionHandler(.cancel)
-            self.abortAndFallback()
-            return
-        }
-
-        if !self.streamDataParts {
-            let tempFile = TempBox.shared.tempFile(fileName: "fdb-cdn-\(UUID().uuidString)")
-            guard let stream = OutputStream(toFileAtPath: tempFile.path, append: false) else {
-                TempBox.shared.dispose(tempFile)
-                completionHandler(.cancel)
-                self.abortAndFallback()
-                return
-            }
-            stream.open()
-            if stream.streamStatus == .error {
-                stream.close()
-                TempBox.shared.dispose(tempFile)
-                completionHandler(.cancel)
-                self.abortAndFallback()
-                return
-            }
-            self.tempFile = tempFile
-            self.outputStream = stream
-        }
-
-        self.didReceiveValidResponse = true
-        self.connectTimer?.cancel()
-        self.connectTimer = nil
-        self.resetStallTimerLocked()
-        completionHandler(.allow)
     }
 
     func urlSession(_ session: URLSession, dataTask: URLSessionDataTask, didReceive data: Data) {
-        guard !self.isFinished, !self.isCancelledByCaller, self.didReceiveValidResponse else {
+        self.consumer(for: dataTask.taskIdentifier)?.handleData(data, for: dataTask.taskIdentifier)
+    }
+
+    func urlSession(_ session: URLSession, task: URLSessionTask, didCompleteWithError error: Error?) {
+        let taskId = task.taskIdentifier
+        let consumer = self.consumer(for: taskId)
+        self.unregister(taskId: taskId)
+        consumer?.handleComplete(error: error, for: taskId)
+    }
+}
+
+/// Full-file CDN download session with multi-CDN 60s circuit-breaker failover, strict zero dirty
+/// cache protection (rejects text/html, unexpected 206, 0-byte, size mismatch), and MTProto fallback.
+private final class FdbCdnFullFetchSession: FdbCdnTaskConsumer, @unchecked Sendable {
+    private let candidate: FdbCdnCandidate
+    private let streamDataParts: Bool
+    private let subscriber: Subscriber<MediaResourceDataFetchResult, MediaResourceDataFetchError>
+    private let fallback: () -> Signal<MediaResourceDataFetchResult, MediaResourceDataFetchError>
+
+    private let queue = DispatchQueue(label: "com.fadianbao.cdnfetch.full")
+    private var currentBaseIndex: Int = 0
+    private var usingAlternatePath: Bool = false
+    private var activeTask: URLSessionDataTask?
+    private var activeTaskId: Int = -1
+    private var connectTimer: DispatchWorkItem?
+    private var stallTimer: DispatchWorkItem?
+    private var tempFile: TempBoxFile?
+    private var outputStream: OutputStream?
+    private var bytesReceived: Int64 = 0
+    private var lastReportedProgressBytes: Int64 = 0
+    private var didReceiveValidResponse: Bool = false
+    private var didEmitStreamedData: Bool = false
+    private var isFinished: Bool = false
+    private var isCancelledByCaller: Bool = false
+    private let fallbackDisposable = MetaDisposable()
+
+    init(
+        candidate: FdbCdnCandidate,
+        streamDataParts: Bool,
+        subscriber: Subscriber<MediaResourceDataFetchResult, MediaResourceDataFetchError>,
+        fallback: @escaping () -> Signal<MediaResourceDataFetchResult, MediaResourceDataFetchError>
+    ) {
+        self.candidate = candidate
+        self.streamDataParts = streamDataParts
+        self.subscriber = subscriber
+        self.fallback = fallback
+    }
+
+    func start() {
+        self.queue.async { [weak self] in
+            self?.startAttemptLocked()
+        }
+    }
+
+    func cancel() {
+        self.queue.async { [weak self] in
+            guard let self else {
+                return
+            }
+            self.isCancelledByCaller = true
+            self.isFinished = true
+            self.cancelActiveTaskLocked()
+            self.cancelTimersLocked()
+            self.closeAndDisposeTempFileLocked()
+            self.fallbackDisposable.dispose()
+        }
+    }
+
+    private func currentBaseLocked() -> String? {
+        guard self.currentBaseIndex >= 0 && self.currentBaseIndex < self.candidate.bases.count else {
+            return nil
+        }
+        return self.candidate.bases[self.currentBaseIndex]
+    }
+
+    private func startAttemptLocked() {
+        guard !self.isCancelledByCaller, !self.isFinished else {
             return
         }
-        self.resetStallTimerLocked()
-        guard !data.isEmpty else {
+        guard let base = self.currentBaseLocked() else {
+            self.fallbackToMtprotoLocked()
             return
         }
-        let chunkOffset = self.bytesReceived
-        let nextTotal = chunkOffset + Int64(data.count)
-        if nextTotal > self.expectedSize {
-            self.abortAndFallback()
+        let path = self.usingAlternatePath ? (self.candidate.alternatePathOn403 ?? self.candidate.primaryPath) : self.candidate.primaryPath
+        guard let url = URL(string: "\(base)\(path)"), url.scheme?.lowercased() == "https" else {
+            self.currentBaseIndex += 1
+            self.usingAlternatePath = false
+            self.startAttemptLocked()
             return
         }
 
-        if self.streamDataParts {
-            self.didEmitStreamedData = true
-            self.bytesReceived = nextTotal
-            let isComplete = nextTotal == self.expectedSize
-            self.subscriber.putNext(.dataPart(resourceOffset: chunkOffset, data: data, range: 0 ..< Int64(data.count), complete: isComplete))
-        } else {
-            guard let stream = self.outputStream, fdbWriteAllBytes(data, to: stream) else {
-                self.abortAndFallback()
+        self.bytesReceived = 0
+        self.didReceiveValidResponse = false
+        self.closeAndDisposeTempFileLocked()
+        self.cancelTimersLocked()
+
+        var request = URLRequest(url: url)
+        request.httpMethod = "GET"
+        request.cachePolicy = .reloadIgnoringLocalCacheData
+        request.timeoutInterval = fdbCdnStallTimeoutSeconds
+        request.setValue("identity", forHTTPHeaderField: "Accept-Encoding")
+
+        let task = FdbCdnSharedSession.shared.startTask(request: request, consumer: self)
+        let taskId = task.taskIdentifier
+        self.activeTask = task
+        self.activeTaskId = taskId
+
+        let connectWork = DispatchWorkItem { [weak self] in
+            guard let self, !self.isFinished, self.activeTaskId == taskId, !self.didReceiveValidResponse else {
                 return
             }
-            self.bytesReceived = nextTotal
-            if nextTotal - self.lastReportedProgressBytes >= 65536 || nextTotal == self.expectedSize {
-                self.lastReportedProgressBytes = nextTotal
-                let progress = min(0.99, max(0.0, Float(nextTotal) / Float(self.expectedSize)))
-                self.subscriber.putNext(.progressUpdated(progress))
+            self.handleAttemptFailureLocked(tripCircuitBreaker: true, advanceHost: true)
+        }
+        self.connectTimer = connectWork
+        self.queue.asyncAfter(deadline: .now() + fdbCdnConnectTimeoutSeconds, execute: connectWork)
+    }
+
+    private func cancelActiveTaskLocked() {
+        if let task = self.activeTask {
+            let taskId = task.taskIdentifier
+            self.activeTask = nil
+            self.activeTaskId = -1
+            FdbCdnSharedSession.shared.unregister(taskId: taskId)
+            task.cancel()
+        }
+    }
+
+    private func cancelTimersLocked() {
+        self.connectTimer?.cancel()
+        self.connectTimer = nil
+        self.stallTimer?.cancel()
+        self.stallTimer = nil
+    }
+
+    private func resetStallTimerLocked(for taskId: Int) {
+        self.stallTimer?.cancel()
+        let work = DispatchWorkItem { [weak self] in
+            guard let self, !self.isFinished, self.activeTaskId == taskId else {
+                return
+            }
+            self.handleAttemptFailureLocked(tripCircuitBreaker: true, advanceHost: true)
+        }
+        self.stallTimer = work
+        self.queue.asyncAfter(deadline: .now() + fdbCdnStallTimeoutSeconds, execute: work)
+    }
+
+    private func closeAndDisposeTempFileLocked() {
+        if let stream = self.outputStream {
+            stream.close()
+            self.outputStream = nil
+        }
+        if let tempFile = self.tempFile {
+            self.tempFile = nil
+            TempBox.shared.dispose(tempFile)
+        }
+    }
+
+    private func handleAttemptFailureLocked(tripCircuitBreaker: Bool, advanceHost: Bool) {
+        guard !self.isFinished else {
+            return
+        }
+        self.cancelActiveTaskLocked()
+        self.cancelTimersLocked()
+        self.closeAndDisposeTempFileLocked()
+
+        guard !self.isCancelledByCaller else {
+            return
+        }
+
+        if tripCircuitBreaker, let base = self.currentBaseLocked() {
+            FdbCdnCircuitBreaker.shared.recordFailure(baseUrl: base)
+        }
+
+        if self.didEmitStreamedData || self.lastReportedProgressBytes > 0 {
+            self.subscriber.putNext(.reset)
+            self.didEmitStreamedData = false
+            self.lastReportedProgressBytes = 0
+        }
+
+        if advanceHost {
+            self.currentBaseIndex += 1
+            self.usingAlternatePath = false
+            if self.currentBaseIndex < self.candidate.bases.count {
+                self.startAttemptLocked()
+                return
+            }
+        }
+
+        self.fallbackToMtprotoLocked()
+    }
+
+    private func fallbackToMtprotoLocked() {
+        guard !self.isFinished else {
+            return
+        }
+        self.isFinished = true
+        self.cancelActiveTaskLocked()
+        self.cancelTimersLocked()
+        self.closeAndDisposeTempFileLocked()
+
+        guard !self.isCancelledByCaller else {
+            return
+        }
+        if self.didEmitStreamedData || self.lastReportedProgressBytes > 0 {
+            self.subscriber.putNext(.reset)
+        }
+        let fallbackSignal = self.fallback()
+        self.fallbackDisposable.set(fallbackSignal.start(next: { [weak self] next in
+            self?.subscriber.putNext(next)
+        }, error: { [weak self] error in
+            self?.subscriber.putError(error)
+        }, completed: { [weak self] in
+            self?.subscriber.putCompletion()
+        }))
+    }
+
+    func handleResponse(_ response: URLResponse, for taskId: Int, completionHandler: @escaping (URLSession.ResponseDisposition) -> Void) {
+        self.queue.async { [weak self] in
+            guard let self, !self.isFinished, !self.isCancelledByCaller, self.activeTaskId == taskId else {
+                completionHandler(.cancel)
+                return
+            }
+            guard let httpResponse = response as? HTTPURLResponse else {
+                completionHandler(.cancel)
+                self.handleAttemptFailureLocked(tripCircuitBreaker: true, advanceHost: true)
+                return
+            }
+
+            if fdbIsDisallowedCdnContentType(httpResponse) {
+                completionHandler(.cancel)
+                self.handleAttemptFailureLocked(tripCircuitBreaker: true, advanceHost: true)
+                return
+            }
+
+            let status = httpResponse.statusCode
+            // Full GET must strictly return 200 OK; reject 206 (unexpected partial) and errors.
+            if status != 200 {
+                completionHandler(.cancel)
+                if status == 403 && !self.usingAlternatePath && self.candidate.alternatePathOn403 != nil {
+                    self.usingAlternatePath = true
+                    self.cancelActiveTaskLocked()
+                    self.cancelTimersLocked()
+                    self.startAttemptLocked()
+                } else if status == 403 || status == 404 {
+                    self.handleAttemptFailureLocked(tripCircuitBreaker: false, advanceHost: false)
+                } else {
+                    self.handleAttemptFailureLocked(tripCircuitBreaker: true, advanceHost: true)
+                }
+                return
+            }
+
+            // Reject 0-byte response when expecting non-empty media.
+            if response.expectedContentLength == 0 {
+                completionHandler(.cancel)
+                self.handleAttemptFailureLocked(tripCircuitBreaker: true, advanceHost: true)
+                return
+            }
+            if response.expectedContentLength > 0 && response.expectedContentLength != self.candidate.expectedSize {
+                completionHandler(.cancel)
+                self.handleAttemptFailureLocked(tripCircuitBreaker: false, advanceHost: false)
+                return
+            }
+
+            if !self.streamDataParts {
+                let tempFile = TempBox.shared.tempFile(fileName: "fdb-cdn-\(UUID().uuidString)")
+                guard let stream = OutputStream(toFileAtPath: tempFile.path, append: false) else {
+                    TempBox.shared.dispose(tempFile)
+                    completionHandler(.cancel)
+                    self.handleAttemptFailureLocked(tripCircuitBreaker: false, advanceHost: false)
+                    return
+                }
+                stream.open()
+                if stream.streamStatus == .error {
+                    stream.close()
+                    TempBox.shared.dispose(tempFile)
+                    completionHandler(.cancel)
+                    self.handleAttemptFailureLocked(tripCircuitBreaker: false, advanceHost: false)
+                    return
+                }
+                self.tempFile = tempFile
+                self.outputStream = stream
+            }
+
+            self.didReceiveValidResponse = true
+            self.connectTimer?.cancel()
+            self.connectTimer = nil
+            self.resetStallTimerLocked(for: taskId)
+            completionHandler(.allow)
+        }
+    }
+
+    func handleData(_ data: Data, for taskId: Int) {
+        self.queue.async { [weak self] in
+            guard let self, !self.isFinished, !self.isCancelledByCaller, self.activeTaskId == taskId, self.didReceiveValidResponse else {
+                return
+            }
+            self.resetStallTimerLocked(for: taskId)
+            guard !data.isEmpty else {
+                return
+            }
+
+            // Zero dirty cache guard: sniff first chunk for mislabeled WAF HTML challenge pages.
+            if self.bytesReceived == 0 && fdbLooksLikeHtmlPayloadPrefix(data) {
+                self.handleAttemptFailureLocked(tripCircuitBreaker: true, advanceHost: true)
+                return
+            }
+
+            let chunkOffset = self.bytesReceived
+            let nextTotal = chunkOffset + Int64(data.count)
+            if nextTotal > self.candidate.expectedSize {
+                self.handleAttemptFailureLocked(tripCircuitBreaker: false, advanceHost: false)
+                return
+            }
+
+            if self.streamDataParts {
+                self.didEmitStreamedData = true
+                self.bytesReceived = nextTotal
+                let isComplete = nextTotal == self.candidate.expectedSize
+                self.subscriber.putNext(.dataPart(resourceOffset: chunkOffset, data: data, range: 0 ..< Int64(data.count), complete: isComplete))
+            } else {
+                guard let stream = self.outputStream, fdbWriteAllBytes(data, to: stream) else {
+                    self.handleAttemptFailureLocked(tripCircuitBreaker: false, advanceHost: false)
+                    return
+                }
+                self.bytesReceived = nextTotal
+                if nextTotal - self.lastReportedProgressBytes >= 65536 || nextTotal == self.candidate.expectedSize {
+                    self.lastReportedProgressBytes = nextTotal
+                    let progress = min(0.99, max(0.0, Float(nextTotal) / Float(self.candidate.expectedSize)))
+                    self.subscriber.putNext(.progressUpdated(progress))
+                }
             }
         }
     }
 
-    func urlSession(_ session: URLSession, task: URLSessionTask, didCompleteWithError error: Error?) {
+    func handleComplete(error: Error?, for taskId: Int) {
+        self.queue.async { [weak self] in
+            guard let self, !self.isFinished, self.activeTaskId == taskId else {
+                return
+            }
+            self.activeTask = nil
+            self.activeTaskId = -1
+            self.cancelTimersLocked()
+            if error == nil,
+               !self.isCancelledByCaller,
+               self.didReceiveValidResponse,
+               self.bytesReceived > 0,
+               self.bytesReceived == self.candidate.expectedSize {
+                if let base = self.currentBaseLocked() {
+                    FdbCdnCircuitBreaker.shared.recordSuccess(baseUrl: base)
+                }
+                self.isFinished = true
+                if self.streamDataParts {
+                    self.subscriber.putCompletion()
+                } else {
+                    self.outputStream?.close()
+                    self.outputStream = nil
+                    if let tempFile = self.tempFile {
+                        self.tempFile = nil
+                        self.subscriber.putNext(.moveTempFile(file: tempFile))
+                        self.subscriber.putCompletion()
+                    } else {
+                        self.isFinished = false
+                        self.handleAttemptFailureLocked(tripCircuitBreaker: false, advanceHost: false)
+                    }
+                }
+            } else {
+                self.handleAttemptFailureLocked(tripCircuitBreaker: true, advanceHost: true)
+            }
+        }
+    }
+}
+
+/// Random-access HTTP Range CDN session supporting instant video seeking over shared URLSession,
+/// strict 206 Content-Range / non-HTML / non-zero verification, 60s circuit-breaker multi-CDN
+/// failover, and transparent MTProto fallback.
+private final class FdbCdnRangeFetchSession: FdbCdnTaskConsumer, @unchecked Sendable {
+    private let candidate: FdbCdnCandidate
+    private let intervals: Signal<[(Range<Int64>, MediaBoxFetchPriority)], NoError>
+    private let subscriber: Subscriber<MediaResourceDataFetchResult, MediaResourceDataFetchError>
+    private let fallback: () -> Signal<MediaResourceDataFetchResult, MediaResourceDataFetchError>
+
+    private let queue = DispatchQueue(label: "com.fadianbao.cdnfetch.range")
+    private var currentBaseIndex: Int = 0
+    private var latestIntervals: [(Range<Int64>, MediaBoxFetchPriority)] = []
+    private var completedRanges: [Range<Int64>] = []
+    private var activeTask: URLSessionDataTask?
+    private var activeTaskId: Int = -1
+    private var activeRangeStart: Int64 = 0
+    private var activeRangeExpectedEnd: Int64 = 0
+    private var activeResponseStart: Int64 = 0
+    private var activeResponseExpectedLength: Int64 = 0
+    private var activeRangeBytesReceived: Int64 = 0
+    private var didReceiveValidResponse: Bool = false
+    private var connectTimer: DispatchWorkItem?
+    private var stallTimer: DispatchWorkItem?
+    private var isFinished: Bool = false
+    private var isCancelledByCaller: Bool = false
+    private let intervalsDisposable = MetaDisposable()
+    private let fallbackDisposable = MetaDisposable()
+
+    init(
+        candidate: FdbCdnCandidate,
+        intervals: Signal<[(Range<Int64>, MediaBoxFetchPriority)], NoError>,
+        subscriber: Subscriber<MediaResourceDataFetchResult, MediaResourceDataFetchError>,
+        fallback: @escaping () -> Signal<MediaResourceDataFetchResult, MediaResourceDataFetchError>
+    ) {
+        self.candidate = candidate
+        self.intervals = intervals
+        self.subscriber = subscriber
+        self.fallback = fallback
+    }
+
+    func start() {
+        self.intervalsDisposable.set(self.intervals.start(next: { [weak self] rawIntervals in
+            self?.queue.async {
+                guard let self, !self.isFinished, !self.isCancelledByCaller else {
+                    return
+                }
+                self.latestIntervals = rawIntervals
+                self.scheduleNextRangeLocked(allowPreemptActive: true)
+            }
+        }))
+    }
+
+    func cancel() {
+        self.queue.async { [weak self] in
+            guard let self else {
+                return
+            }
+            self.isCancelledByCaller = true
+            self.isFinished = true
+            self.intervalsDisposable.dispose()
+            self.cancelActiveTaskLocked()
+            self.cancelTimersLocked()
+            self.fallbackDisposable.dispose()
+        }
+    }
+
+    private func currentBaseLocked() -> String? {
+        guard self.currentBaseIndex >= 0 && self.currentBaseIndex < self.candidate.bases.count else {
+            return nil
+        }
+        return self.candidate.bases[self.currentBaseIndex]
+    }
+
+    private func markCompletedRangeLocked(_ range: Range<Int64>) {
+        guard range.lowerBound < range.upperBound else {
+            return
+        }
+        self.completedRanges.append(range)
+        self.completedRanges.sort { $0.lowerBound < $1.lowerBound }
+        var merged: [Range<Int64>] = []
+        for item in self.completedRanges {
+            if let last = merged.last, item.lowerBound <= last.upperBound {
+                merged[merged.count - 1] = last.lowerBound ..< max(last.upperBound, item.upperBound)
+            } else {
+                merged.append(item)
+            }
+        }
+        self.completedRanges = merged
+    }
+
+    private func isFullyCompletedLocked() -> Bool {
+        guard let first = self.completedRanges.first else {
+            return false
+        }
+        return first.lowerBound <= 0 && first.upperBound >= self.candidate.expectedSize
+    }
+
+    private func nextUncoveredSubrange(inside requested: Range<Int64>) -> Range<Int64>? {
+        let clampedStart = max(Int64(0), requested.lowerBound)
+        let clampedEnd = min(self.candidate.expectedSize, requested.upperBound)
+        guard clampedStart < clampedEnd else {
+            return nil
+        }
+        var cursor = clampedStart
+        for done in self.completedRanges {
+            if done.upperBound <= cursor {
+                continue
+            }
+            if done.lowerBound > cursor {
+                let end = min(clampedEnd, min(done.lowerBound, cursor + fdbCdnRangeChunkBytes))
+                return cursor ..< end
+            }
+            cursor = max(cursor, done.upperBound)
+            if cursor >= clampedEnd {
+                return nil
+            }
+        }
+        if cursor < clampedEnd {
+            let end = min(clampedEnd, cursor + fdbCdnRangeChunkBytes)
+            return cursor ..< end
+        }
+        return nil
+    }
+
+    private func nextTargetRangeLocked() -> Range<Int64>? {
+        let sorted = self.latestIntervals.sorted { lhs, rhs in
+            if lhs.1.rawValue != rhs.1.rawValue {
+                return lhs.1.rawValue > rhs.1.rawValue
+            }
+            return lhs.0.lowerBound < rhs.0.lowerBound
+        }
+        for (rawRange, _) in sorted {
+            if let subrange = self.nextUncoveredSubrange(inside: rawRange) {
+                return subrange
+            }
+        }
+        return nil
+    }
+
+    private func scheduleNextRangeLocked(allowPreemptActive: Bool) {
+        guard !self.isFinished, !self.isCancelledByCaller else {
+            return
+        }
+        if self.isFullyCompletedLocked() {
+            self.isFinished = true
+            self.intervalsDisposable.dispose()
+            self.cancelActiveTaskLocked()
+            self.cancelTimersLocked()
+            self.subscriber.putNext(.resourceSizeUpdated(self.candidate.expectedSize))
+            self.subscriber.putCompletion()
+            return
+        }
+        guard let target = self.nextTargetRangeLocked() else {
+            return
+        }
+        if self.activeTask != nil {
+            // Keep current in-flight range if it is already serving the target start offset;
+            // preempt immediately on user seek to a different offset.
+            if !allowPreemptActive {
+                return
+            }
+            if target.lowerBound >= self.activeRangeStart && target.lowerBound < self.activeRangeExpectedEnd {
+                return
+            }
+            self.cancelActiveTaskLocked()
+            self.cancelTimersLocked()
+        }
+
+        guard let base = self.currentBaseLocked(),
+              let url = URL(string: "\(base)\(self.candidate.primaryPath)"),
+              url.scheme?.lowercased() == "https" else {
+            self.fallbackToMtprotoLocked()
+            return
+        }
+
+        let rangeEndInclusive = target.upperBound - 1
+        var request = URLRequest(url: url)
+        request.httpMethod = "GET"
+        request.cachePolicy = .reloadIgnoringLocalCacheData
+        request.timeoutInterval = fdbCdnStallTimeoutSeconds
+        request.setValue("identity", forHTTPHeaderField: "Accept-Encoding")
+        request.setValue("bytes=\(target.lowerBound)-\(rangeEndInclusive)", forHTTPHeaderField: "Range")
+
+        self.activeRangeStart = target.lowerBound
+        self.activeRangeExpectedEnd = target.upperBound
+        self.activeResponseStart = target.lowerBound
+        self.activeResponseExpectedLength = target.upperBound - target.lowerBound
+        self.activeRangeBytesReceived = 0
+        self.didReceiveValidResponse = false
+
+        let task = FdbCdnSharedSession.shared.startTask(request: request, consumer: self)
+        let taskId = task.taskIdentifier
+        self.activeTask = task
+        self.activeTaskId = taskId
+
+        let connectWork = DispatchWorkItem { [weak self] in
+            guard let self, !self.isFinished, self.activeTaskId == taskId, !self.didReceiveValidResponse else {
+                return
+            }
+            self.handleRangeFailureLocked(tripCircuitBreaker: true, advanceHost: true)
+        }
+        self.connectTimer = connectWork
+        self.queue.asyncAfter(deadline: .now() + fdbCdnConnectTimeoutSeconds, execute: connectWork)
+    }
+
+    private func cancelActiveTaskLocked() {
+        if let task = self.activeTask {
+            let taskId = task.taskIdentifier
+            self.activeTask = nil
+            self.activeTaskId = -1
+            FdbCdnSharedSession.shared.unregister(taskId: taskId)
+            task.cancel()
+        }
+    }
+
+    private func cancelTimersLocked() {
+        self.connectTimer?.cancel()
+        self.connectTimer = nil
+        self.stallTimer?.cancel()
+        self.stallTimer = nil
+    }
+
+    private func resetStallTimerLocked(for taskId: Int) {
+        self.stallTimer?.cancel()
+        let work = DispatchWorkItem { [weak self] in
+            guard let self, !self.isFinished, self.activeTaskId == taskId else {
+                return
+            }
+            self.handleRangeFailureLocked(tripCircuitBreaker: true, advanceHost: true)
+        }
+        self.stallTimer = work
+        self.queue.asyncAfter(deadline: .now() + fdbCdnStallTimeoutSeconds, execute: work)
+    }
+
+    private func handleRangeFailureLocked(tripCircuitBreaker: Bool, advanceHost: Bool) {
         guard !self.isFinished else {
             return
         }
+        self.cancelActiveTaskLocked()
         self.cancelTimersLocked()
-        if error == nil,
-           !self.isCancelledByCaller,
-           self.didReceiveValidResponse,
-           self.bytesReceived == self.expectedSize {
-            self.isFinished = true
-            self.task = nil
-            self.session?.finishTasksAndInvalidate()
-            self.session = nil
-            if self.streamDataParts {
-                self.subscriber.putCompletion()
-            } else {
-                self.outputStream?.close()
-                self.outputStream = nil
-                if let tempFile = self.tempFile {
-                    self.tempFile = nil
-                    self.subscriber.putNext(.moveTempFile(file: tempFile))
-                    self.subscriber.putCompletion()
-                } else {
-                    self.isFinished = false
-                    self.abortAndFallback()
-                }
+        guard !self.isCancelledByCaller else {
+            return
+        }
+        if tripCircuitBreaker, let base = self.currentBaseLocked() {
+            FdbCdnCircuitBreaker.shared.recordFailure(baseUrl: base)
+        }
+        if advanceHost {
+            self.currentBaseIndex += 1
+            if self.currentBaseIndex < self.candidate.bases.count {
+                self.scheduleNextRangeLocked(allowPreemptActive: false)
+                return
             }
-        } else {
-            self.abortAndFallback()
+        }
+        self.fallbackToMtprotoLocked()
+    }
+
+    private func fallbackToMtprotoLocked() {
+        guard !self.isFinished else {
+            return
+        }
+        self.isFinished = true
+        self.intervalsDisposable.dispose()
+        self.cancelActiveTaskLocked()
+        self.cancelTimersLocked()
+        guard !self.isCancelledByCaller else {
+            return
+        }
+        let fallbackSignal = self.fallback()
+        self.fallbackDisposable.set(fallbackSignal.start(next: { [weak self] next in
+            self?.subscriber.putNext(next)
+        }, error: { [weak self] error in
+            self?.subscriber.putError(error)
+        }, completed: { [weak self] in
+            self?.subscriber.putCompletion()
+        }))
+    }
+
+    func handleResponse(_ response: URLResponse, for taskId: Int, completionHandler: @escaping (URLSession.ResponseDisposition) -> Void) {
+        self.queue.async { [weak self] in
+            guard let self, !self.isFinished, !self.isCancelledByCaller, self.activeTaskId == taskId else {
+                completionHandler(.cancel)
+                return
+            }
+            guard let httpResponse = response as? HTTPURLResponse else {
+                completionHandler(.cancel)
+                self.handleRangeFailureLocked(tripCircuitBreaker: true, advanceHost: true)
+                return
+            }
+            if fdbIsDisallowedCdnContentType(httpResponse) {
+                completionHandler(.cancel)
+                self.handleRangeFailureLocked(tripCircuitBreaker: true, advanceHost: true)
+                return
+            }
+
+            let status = httpResponse.statusCode
+            if status == 206 {
+                guard let contentRange = fdbParseContentRange(httpResponse.value(forHTTPHeaderField: "Content-Range")),
+                      contentRange.start == self.activeRangeStart,
+                      contentRange.length > 0,
+                      contentRange.end < self.candidate.expectedSize else {
+                    completionHandler(.cancel)
+                    self.handleRangeFailureLocked(tripCircuitBreaker: true, advanceHost: true)
+                    return
+                }
+                if let total = contentRange.total, total != self.candidate.expectedSize {
+                    completionHandler(.cancel)
+                    self.handleRangeFailureLocked(tripCircuitBreaker: false, advanceHost: false)
+                    return
+                }
+                if response.expectedContentLength == 0 {
+                    completionHandler(.cancel)
+                    self.handleRangeFailureLocked(tripCircuitBreaker: true, advanceHost: true)
+                    return
+                }
+                self.activeResponseStart = contentRange.start
+                self.activeResponseExpectedLength = contentRange.length
+                self.activeRangeExpectedEnd = contentRange.end + 1
+            } else if status == 200 && self.activeRangeStart == 0 {
+                // Only accept 200 OK if requesting from offset 0 AND total matches expectedSize exactly.
+                if response.expectedContentLength == 0 {
+                    completionHandler(.cancel)
+                    self.handleRangeFailureLocked(tripCircuitBreaker: true, advanceHost: true)
+                    return
+                }
+                if response.expectedContentLength > 0 && response.expectedContentLength != self.candidate.expectedSize {
+                    completionHandler(.cancel)
+                    self.handleRangeFailureLocked(tripCircuitBreaker: false, advanceHost: false)
+                    return
+                }
+                self.activeResponseStart = 0
+                self.activeResponseExpectedLength = self.candidate.expectedSize
+                self.activeRangeExpectedEnd = self.candidate.expectedSize
+            } else if status == 403 || status == 404 {
+                completionHandler(.cancel)
+                self.handleRangeFailureLocked(tripCircuitBreaker: false, advanceHost: false)
+                return
+            } else {
+                completionHandler(.cancel)
+                self.handleRangeFailureLocked(tripCircuitBreaker: true, advanceHost: true)
+                return
+            }
+
+            self.didReceiveValidResponse = true
+            self.connectTimer?.cancel()
+            self.connectTimer = nil
+            self.resetStallTimerLocked(for: taskId)
+            completionHandler(.allow)
+        }
+    }
+
+    func handleData(_ data: Data, for taskId: Int) {
+        self.queue.async { [weak self] in
+            guard let self, !self.isFinished, !self.isCancelledByCaller, self.activeTaskId == taskId, self.didReceiveValidResponse else {
+                return
+            }
+            self.resetStallTimerLocked(for: taskId)
+            guard !data.isEmpty else {
+                return
+            }
+            if self.activeRangeBytesReceived == 0 && fdbLooksLikeHtmlPayloadPrefix(data) {
+                self.handleRangeFailureLocked(tripCircuitBreaker: true, advanceHost: true)
+                return
+            }
+
+            let chunkOffset = self.activeResponseStart + self.activeRangeBytesReceived
+            let nextRangeBytes = self.activeRangeBytesReceived + Int64(data.count)
+            if nextRangeBytes > self.activeResponseExpectedLength || (chunkOffset + Int64(data.count)) > self.candidate.expectedSize {
+                self.handleRangeFailureLocked(tripCircuitBreaker: true, advanceHost: true)
+                return
+            }
+
+            self.activeRangeBytesReceived = nextRangeBytes
+            self.markCompletedRangeLocked(chunkOffset ..< (chunkOffset + Int64(data.count)))
+            self.subscriber.putNext(.dataPart(resourceOffset: chunkOffset, data: data, range: 0 ..< Int64(data.count), complete: false))
+        }
+    }
+
+    func handleComplete(error: Error?, for taskId: Int) {
+        self.queue.async { [weak self] in
+            guard let self, !self.isFinished, self.activeTaskId == taskId else {
+                return
+            }
+            self.activeTask = nil
+            self.activeTaskId = -1
+            self.cancelTimersLocked()
+            if error == nil,
+               !self.isCancelledByCaller,
+               self.didReceiveValidResponse,
+               self.activeRangeBytesReceived > 0,
+               self.activeRangeBytesReceived == self.activeResponseExpectedLength {
+                if let base = self.currentBaseLocked() {
+                    FdbCdnCircuitBreaker.shared.recordSuccess(baseUrl: base)
+                }
+                self.scheduleNextRangeLocked(allowPreemptActive: false)
+            } else {
+                self.handleRangeFailureLocked(tripCircuitBreaker: true, advanceHost: true)
+            }
         }
     }
 }
@@ -517,17 +1205,31 @@ private final class FdbCdnFetchSession: NSObject, URLSessionDataDelegate, @unche
 private func fdbFetchViaCdnWithFallback(
     resource: MediaResource,
     accountId: AccountRecordId?,
+    intervals: Signal<[(Range<Int64>, MediaBoxFetchPriority)], NoError>,
     parameters: MediaResourceFetchParameters?,
     fallback: @escaping () -> Signal<MediaResourceDataFetchResult, MediaResourceDataFetchError>
 ) -> Signal<MediaResourceDataFetchResult, MediaResourceDataFetchError>? {
     guard let candidate = fdbExtractCdnCandidate(resource: resource, accountId: accountId) else {
         return nil
     }
+    if parameters?.isRandomAccessAllowed == true && candidate.expectedSize >= fdbCdnRangeMinResourceSize {
+        return Signal { subscriber in
+            let rangeSession = FdbCdnRangeFetchSession(
+                candidate: candidate,
+                intervals: intervals,
+                subscriber: subscriber,
+                fallback: fallback
+            )
+            rangeSession.start()
+            return ActionDisposable {
+                rangeSession.cancel()
+            }
+        }
+    }
     let streamDataParts = (parameters?.isRandomAccessAllowed == true) && (candidate.expectedSize > fdbCdnStreamingThresholdBytes)
     return Signal { subscriber in
-        let fetchSession = FdbCdnFetchSession(
-            url: candidate.url,
-            expectedSize: candidate.expectedSize,
+        let fetchSession = FdbCdnFullFetchSession(
+            candidate: candidate,
             streamDataParts: streamDataParts,
             subscriber: subscriber,
             fallback: fallback
@@ -585,6 +1287,7 @@ func fetchResource(
         if let cdnSignal = fdbFetchViaCdnWithFallback(
             resource: resource,
             accountId: network.accountId,
+            intervals: intervals,
             parameters: parameters,
             fallback: mtprotoFallback
         ) {

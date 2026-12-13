@@ -902,6 +902,23 @@ public final class TelegramRootController: NavigationController, TelegramRootCon
                 self.fdbSimPresentAlert(alert)
                 self.fdbSimSignalReady(screen: screen, settle: 0.9)
             }
+        case "settings_diagnostics":
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { [weak self] in
+                guard let self else { return }
+                self.openSettings(edit: false)
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) { [weak self] in
+                    guard let self else { return }
+                    let json = FdbDiagnostics.buildRedactedJson(accountId: self.context.account.id)
+                    let alert = UIAlertController(
+                        title: "导出诊断日志（已脱敏）",
+                        message: json,
+                        preferredStyle: .alert
+                    )
+                    alert.addAction(UIAlertAction(title: "确定", style: .default, handler: nil))
+                    self.fdbSimPresentAlert(alert)
+                    self.fdbSimSignalReady(screen: screen, settle: 0.9)
+                }
+            }
         case "inapp_updater":
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { [weak self] in
                 guard let self else { return }
