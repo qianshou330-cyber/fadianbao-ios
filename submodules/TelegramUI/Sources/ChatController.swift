@@ -9213,10 +9213,11 @@ public final class ChatControllerImpl: TelegramBaseController, ChatController, G
                 presentFdbBlocked("管理员已关闭收藏夹功能。")
                 return
             }
-            if peerId.namespace == Namespaces.Peer.CloudUser && peerId != self.context.account.peerId && !fdbFlags.allowStrangerDm {
+            if peerId.namespace == Namespaces.Peer.CloudUser && peerId != self.context.account.peerId && !fdbFlags.allowStrangerDm && !fdbFlags.isAdmin {
                 if let user = self.presentationInterfaceState.renderedPeer?.chatMainPeer as? TelegramUser,
                    user.botInfo == nil,
                    !user.flags.contains(.isSupport),
+                   !user.flags.contains(.isVerified),
                    self.presentationInterfaceState.contactStatus?.canAddContact == true {
                     presentFdbBlocked("管理员已禁止向非联系人发送私聊消息。")
                     return

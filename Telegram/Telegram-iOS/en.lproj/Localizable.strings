@@ -557,7 +557,7 @@
 "GroupInfo.AddParticipantConfirmation" = "Add %@ to the group?";
 "GroupInfo.LeftStatus" = "You have left the group";
 "EncryptionKey.Title" = "Encryption Key";
-"EncryptionKey.Description" = "This image and text were derived from the encryption key for this secret chat with %1$@.\n\n If they look the same on %2$@'s device, end-to-end encryption is guaranteed.\n\nLearn more at fadianbao";
+"EncryptionKey.Description" = "This image and text were derived from the encryption key for this secret chat with %1$@.\n\nIf they look the same on %2$@'s device, end-to-end encryption is guaranteed.\n\nLearn more at aiwl2027.com";
 "ConversationMedia.Title" = "Media";
 "Preview.DeletePhoto" = "Delete Photo";
 "Preview.SaveToCameraRoll" = "Save to Camera Roll";
@@ -5904,7 +5904,7 @@
 "Attachment.DeselectedVideos_any" = "%@ videos deselected";
 "Attachment.DeselectedItems_1" = "%@ item deselected";
 "Attachment.DeselectedItems_any" = "%@ items deselected";
-"PrivacyPhoneNumberSettings.CustomPublicLink" = "Users who have your number saved in their contacts will also see it on FaDianBao.\n\nThis public link opens a chat with you:\n[fdb://%@]()";
+"PrivacyPhoneNumberSettings.CustomPublicLink" = "Users who have your number saved in their contacts will also see it on FaDianBao.\n\nThis public link opens a chat with you:\n[https://aiwl2027.com/%@]()";
 "DownloadList.DownloadingHeader" = "Downloading";
 "DownloadList.DownloadedHeader" = "Recently Downloaded";
 "DownloadList.PauseAll" = "Pause All";

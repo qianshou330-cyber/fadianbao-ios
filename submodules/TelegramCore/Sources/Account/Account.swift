@@ -1688,14 +1688,16 @@ public class Account {
 
         if !supplementary {
             let mediaBox = postbox.mediaBox
-            let _ = (accountManager.sharedData(keys: [SharedDataKeys.cacheStorageSettings])
-            |> take(1)).start(next: { [weak mediaBox] sharedData in
+            self.managedOperationsDisposable.add((accountManager.sharedData(keys: [SharedDataKeys.cacheStorageSettings])
+            |> map { sharedData -> CacheStorageSettings in
+                return sharedData.entries[SharedDataKeys.cacheStorageSettings]?.get(CacheStorageSettings.self) ?? CacheStorageSettings.defaultSettings
+            }
+            |> distinctUntilChanged).start(next: { [weak mediaBox] settings in
                 guard let mediaBox = mediaBox else {
                     return
                 }
-                let settings: CacheStorageSettings = sharedData.entries[SharedDataKeys.cacheStorageSettings]?.get(CacheStorageSettings.self) ?? CacheStorageSettings.defaultSettings
                 mediaBox.setMaxStoreTimes(general: settings.defaultCacheStorageTimeout, shortLived: 60 * 60, gigabytesLimit: settings.defaultCacheStorageLimitGigabytes)
-            })
+            }))
         }
         
         let _ = masterNotificationsKey(masterNotificationKeyValue: self.masterNotificationKey, postbox: self.postbox, ignoreDisabled: false, createIfNotExists: true).start(next: { key in

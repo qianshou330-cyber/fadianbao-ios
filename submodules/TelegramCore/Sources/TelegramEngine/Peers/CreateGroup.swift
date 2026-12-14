@@ -68,13 +68,22 @@ func _internal_createGroup(account: Account, title: String, peerIds: [PeerId], t
             }
             
             account.stateManager.addUpdates(updatesValue)
+            let resolvedPeerId: PeerId?
             if let message = updatesValue.messages.first, let peerId = apiMessagePeerId(message) {
+                resolvedPeerId = peerId
+            } else if let chat = updatesValue.chats.first, let peer = parseTelegramGroupOrChannel(chat: chat) {
+                resolvedPeerId = peer.id
+            } else {
+                resolvedPeerId = nil
+            }
+            if let peerId = resolvedPeerId {
                 return account.postbox.multiplePeersView([peerId])
                 |> filter { view in
                     return view.peers[peerId] != nil
                 }
                 |> take(1)
                 |> castError(CreateGroupError.self)
+                |> timeout(5.0, queue: Queue.concurrentDefaultQueue(), alternate: .fail(.generic))
                 |> mapToSignal { _ -> Signal<CreateGroupResult?, CreateGroupError> in
                     return account.postbox.transaction { transaction -> CreateGroupResult in
                         return CreateGroupResult(

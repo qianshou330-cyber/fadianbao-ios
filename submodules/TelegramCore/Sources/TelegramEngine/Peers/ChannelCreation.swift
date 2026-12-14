@@ -52,7 +52,15 @@ private func createChannel(postbox: Postbox, network: Network, stateManager: Acc
         }
         |> mapToSignal { updates -> Signal<PeerId, CreateChannelError> in
             stateManager.addUpdates(updates)
+            let resolvedPeerId: PeerId?
             if let message = updates.messages.first, let peerId = apiMessagePeerId(message) {
+                resolvedPeerId = peerId
+            } else if let chat = updates.chats.first, let peer = parseTelegramGroupOrChannel(chat: chat) {
+                resolvedPeerId = peer.id
+            } else {
+                resolvedPeerId = nil
+            }
+            if let peerId = resolvedPeerId {
                 return postbox.multiplePeersView([peerId])
                 |> filter { view in
                     return view.peers[peerId] != nil

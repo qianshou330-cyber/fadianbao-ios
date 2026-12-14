@@ -17,8 +17,8 @@ import sys
 DEFAULT_HOST = "127.0.0.1"
 DEFAULT_PORT = "18802"
 DEFAULT_BASE_URL = "http://127.0.0.1:18801"
-DEFAULT_APP_VERSION = "4.0.12"
-DEFAULT_VERSION_CODE = "4000012"
+DEFAULT_APP_VERSION = "4.0.13"
+DEFAULT_VERSION_CODE = "4000013"
 # Safe RFC-example-style placeholder PKCS#1 RSA-2048 key (never used in production;
 # CI overwrites via FDB_RSA_PUBKEY_PEM secret).
 DEFAULT_RSA_PEM = (

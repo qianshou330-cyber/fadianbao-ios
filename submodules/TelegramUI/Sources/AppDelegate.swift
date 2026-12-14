@@ -190,12 +190,34 @@ final class SharedApplicationContext {
     let wakeupManager: SharedWakeupManager
     let overlayMediaController: ViewController & OverlayMediaController
     var minimizedContainer: [AccountRecordId: MinimizedContainer] = [:]
+    private var activeAccountsCleanupDisposable: Disposable?
     
     init(sharedContext: SharedAccountContextImpl, notificationManager: SharedNotificationManager, wakeupManager: SharedWakeupManager) {
         self.sharedContext = sharedContext
         self.notificationManager = notificationManager
         self.wakeupManager = wakeupManager
         self.overlayMediaController = OverlayMediaControllerImpl()
+        self.activeAccountsCleanupDisposable = (sharedContext.activeAccountContexts
+        |> deliverOnMainQueue).start(next: { [weak self] _, accounts, _ in
+            guard let self else {
+                return
+            }
+            let activeIds = Set(accounts.map { $0.0 })
+            let staleIds = self.minimizedContainer.keys.filter { !activeIds.contains($0) }
+            for accountId in staleIds {
+                self.dismissMinimizedContainer(for: accountId)
+            }
+        })
+    }
+    
+    deinit {
+        self.activeAccountsCleanupDisposable?.dispose()
+    }
+    
+    func dismissMinimizedContainer(for accountId: AccountRecordId) {
+        if let container = self.minimizedContainer.removeValue(forKey: accountId) {
+            container.dismissAll(completion: {})
+        }
     }
 }
 

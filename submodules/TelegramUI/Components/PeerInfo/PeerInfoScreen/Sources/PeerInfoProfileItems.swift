@@ -1186,7 +1186,6 @@ func editingItems(data: PeerInfoScreenData?, boostStatus: ChannelBoostStatus?, s
             switch channel.info {
             case .broadcast:
                 let ItemUsername = 1
-                let ItemPeerColor = 2
                 let ItemInviteLinks = 3
                 let ItemDiscussionGroup = 4
                 let ItemDeleteChannel = 5
@@ -1199,7 +1198,6 @@ func editingItems(data: PeerInfoScreenData?, boostStatus: ChannelBoostStatus?, s
                 let ItemRecentActions = 12
                 let ItemAffiliatePrograms = 13
                 let ItemPostSuggestionsSettings = 14
-                let ItemPeerAutoTranslate = 15
                 let ItemAddToCommunity = 16
                 let ItemAddToCommunityInfo = 17
                 let ItemCommunity = 18
@@ -1287,37 +1285,7 @@ func editingItems(data: PeerInfoScreenData?, boostStatus: ChannelBoostStatus?, s
                     }))
                 }
 
-                if channel.hasPermission(.changeInfo) {
-                    var colors: [PeerNameColors.Colors] = []
-                    if let nameColor = channel.nameColor.flatMap({ context.peerNameColors.get($0, dark: presentationData.theme.overallDarkAppearance) }) {
-                        colors.append(nameColor)
-                    }
-                    if let profileColor = channel.profileColor.flatMap({ context.peerNameColors.getProfile($0, dark: presentationData.theme.overallDarkAppearance, subject: .palette) }) {
-                        colors.append(profileColor)
-                    }
-                    let colorImage = generateSettingsMenuPeerColorsLabelIcon(colors: colors)
-                    
-                    var boostIcon: UIImage?
-                    if let approximateBoostLevel = channel.approximateBoostLevel, approximateBoostLevel < 1 {
-                        boostIcon = generateDisclosureActionBoostLevelBadgeImage(text: presentationData.strings.Channel_Info_BoostLevelPlusBadge("1").string)
-                    }
-                    items[.peerSettings]!.append(PeerInfoScreenDisclosureItem(id: ItemPeerColor, label: .image(colorImage, colorImage.size), additionalBadgeIcon: boostIcon, text: presentationData.strings.Channel_Info_AppearanceItem, icon: PresentationResourcesSettings.chatAppearance, action: {
-                        interaction.editingOpenNameColorSetup()
-                    }))
-                    
-                    let premiumConfiguration = PremiumConfiguration.with(appConfiguration: context.currentAppConfiguration.with { $0 })
-                    var isLocked = true
-                    if let boostLevel = boostStatus?.level, boostLevel >= BoostSubject.autoTranslate.requiredLevel(group: false, context: context, configuration: premiumConfiguration) {
-                        isLocked = false
-                    }
-                    items[.peerSettings]!.append(PeerInfoScreenSwitchItem(id: ItemPeerAutoTranslate, text: presentationData.strings.Channel_Info_AutoTranslate, value: channel.flags.contains(.autoTranslateEnabled), icon: PresentationResourcesSettings.autoTranslate, isLocked: isLocked, toggled: { value in
-                        if isLocked {
-                            interaction.displayAutoTranslateLocked()
-                        } else {
-                            interaction.editingToggleAutoTranslate(value)
-                        }
-                    }))
-                }
+                // FaDianBao: hide Boost-gated appearance and auto-translate settings.
                 
                 if channel.hasPermission(.changeInfo) {
                     let labelString: NSAttributedString
@@ -1489,7 +1457,6 @@ func editingItems(data: PeerInfoScreenData?, boostStatus: ChannelBoostStatus?, s
                 let ItemReactions = 116
                 let ItemTopics = 117
                 let ItemTopicsText = 118
-                let ItemAppearance = 119
                 let ItemAddToCommunity = 120
                 let ItemAddToCommunityInfo = 121
                 let ItemCommunity = 122
@@ -1580,26 +1547,7 @@ func editingItems(data: PeerInfoScreenData?, boostStatus: ChannelBoostStatus?, s
                         }))
                     }
 
-                    if channel.hasPermission(.changeInfo) {
-                        var colors: [PeerNameColors.Colors] = []
-                        if let nameColor = channel.nameColor.flatMap({ context.peerNameColors.get($0, dark: presentationData.theme.overallDarkAppearance) }) {
-                            colors.append(nameColor)
-                        }
-                        if let profileColor = channel.profileColor.flatMap({ context.peerNameColors.getProfile($0, dark: presentationData.theme.overallDarkAppearance, subject: .palette) }) {
-                            colors.append(profileColor)
-                        }
-                        let colorImage = generateSettingsMenuPeerColorsLabelIcon(colors: colors)
-                        
-                        var boostIcon: UIImage?
-                        if let approximateBoostLevel = channel.approximateBoostLevel, approximateBoostLevel < 1 {
-                            boostIcon = generateDisclosureActionBoostLevelBadgeImage(text: presentationData.strings.Channel_Info_BoostLevelPlusBadge("1").string)
-                        } else {
-                            boostIcon = nil
-                        }
-                        items[.peerDataSettings]!.append(PeerInfoScreenDisclosureItem(id: ItemAppearance, label: .image(colorImage, colorImage.size), additionalBadgeIcon: boostIcon, text: presentationData.strings.Channel_Info_AppearanceItem, icon: PresentationResourcesSettings.chatAppearance, action: {
-                            interaction.editingOpenNameColorSetup()
-                        }))
-                    }
+                    // FaDianBao: hide Boost-gated group appearance setting.
 
                     if isCreator || (channel.adminRights != nil && channel.hasPermission(.banMembers)), !isPublic, case .known(nil) = cachedData.linkedDiscussionPeerId, !channel.isForumOrMonoForum {
                         items[.peerPublicSettings]!.append(PeerInfoScreenDisclosureItem(id: ItemPreHistory, label: .text(cachedData.flags.contains(.preHistoryEnabled) ? presentationData.strings.GroupInfo_GroupHistoryVisible : presentationData.strings.GroupInfo_GroupHistoryHidden), text: presentationData.strings.GroupInfo_GroupHistoryShort, icon: PresentationResourcesSettings.chatHistory, action: {

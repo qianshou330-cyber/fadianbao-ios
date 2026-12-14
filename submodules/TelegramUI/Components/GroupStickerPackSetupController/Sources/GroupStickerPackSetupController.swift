@@ -270,7 +270,8 @@ private func groupStickerPackSetupControllerEntries(context: AccountContext, pre
     }
     var entries: [GroupStickerPackEntry] = []
     
-    entries.append(.search(presentationData.theme, presentationData.strings, isEmoji ? "t.me/addemoji/" : "t.me/addstickers/", isEmoji ? "emojiset" : presentationData.strings.Channel_Stickers_Placeholder, searchText))
+    let linkDomain = FdbServerConfig.enterpriseLinkDomain
+    entries.append(.search(presentationData.theme, presentationData.strings, isEmoji ? "\(linkDomain)/addemoji/" : "\(linkDomain)/addstickers/", isEmoji ? "emojiset" : presentationData.strings.Channel_Stickers_Placeholder, searchText))
     switch searchState {
         case .none:
             break

@@ -384,6 +384,8 @@ final class ShareScreenSendCoordinator {
                 text = fdbMutedErrorText
             case .fdbForwardsRestricted:
                 text = fdbForwardsRestrictedErrorText
+            case .fdbStrangerDmDisabled:
+                text = fdbStrangerDmDisabledErrorText
             default:
                 text = data.strings.Chat_SendNotAllowedPeerText(peer.compactDisplayTitle).string
             }

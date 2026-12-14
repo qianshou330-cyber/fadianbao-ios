@@ -1113,19 +1113,21 @@ private final class StickerPackContainer: ASDisplayNode {
                 if !links.isEmpty {
                     links += "\n"
                 }
+                let domain = FdbServerConfig.enterpriseLinkDomain
                 if info.id.namespace == Namespaces.ItemCollection.CloudEmojiPacks {
-                    links += "https://t.me/addemoji/\(info.shortName)"
+                    links += "https://\(domain)/addemoji/\(info.shortName)"
                 } else {
-                    links += "https://t.me/addstickers/\(info.shortName)"
+                    links += "https://\(domain)/addstickers/\(info.shortName)"
                 }
             }
             text = links
             shareSubject = .text(text)
         } else if let (info, _, _) = self.currentStickerPack {
+            let domain = FdbServerConfig.enterpriseLinkDomain
             if info.id.namespace == Namespaces.ItemCollection.CloudEmojiPacks {
-                text = "https://t.me/addemoji/\(info.shortName)"
+                text = "https://\(domain)/addemoji/\(info.shortName)"
             } else {
-                text = "https://t.me/addstickers/\(info.shortName)"
+                text = "https://\(domain)/addstickers/\(info.shortName)"
             }
             shareSubject = .url(text)
         } else {

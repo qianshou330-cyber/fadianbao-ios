@@ -99,18 +99,6 @@ final class ProfileChatSettingsHandler: ProfileActionHandler {
         guard let peer = environment.userPeer, let navigationController = environment.navigationController else {
             return
         }
-        if !context.isPremium {
-            var replaceImpl: ((ViewController) -> Void)?
-            let demoController = context.sharedContext.makePremiumDemoController(context: context, subject: .copyProtection, forceDark: false, action: {
-                let introController = context.sharedContext.makePremiumIntroController(context: context, source: .copyProtection, forceDark: false, dismissed: nil)
-                replaceImpl?(introController)
-            }, dismissed: nil)
-            replaceImpl = { [weak demoController] c in
-                demoController?.replace(with: c)
-            }
-            environment.push(demoController)
-            return
-        }
         let apply = {
             let _ = context.engine.peers.toggleMessageCopyProtection(peerId: peer.id, enabled: true).startStandalone()
             context.sharedContext.navigateToChatController(NavigateToChatControllerParams(navigationController: navigationController, context: context, chatLocation: .peer(peer), keepStack: .default, completion: { _ in }))

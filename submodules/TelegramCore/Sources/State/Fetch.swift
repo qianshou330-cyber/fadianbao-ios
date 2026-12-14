@@ -672,7 +672,10 @@ private final class FdbCdnFullFetchSession: FdbCdnTaskConsumer, @unchecked Senda
                     self.cancelActiveTaskLocked()
                     self.cancelTimersLocked()
                     self.startAttemptLocked()
-                } else if status == 403 || status == 404 {
+                } else if status == 403 {
+                    let shouldFailover = fdbShouldFailoverOnCdn403(url: httpResponse.url ?? self.activeTask?.originalRequest?.url)
+                    self.handleAttemptFailureLocked(tripCircuitBreaker: shouldFailover, advanceHost: shouldFailover)
+                } else if status == 404 {
                     self.handleAttemptFailureLocked(tripCircuitBreaker: false, advanceHost: false)
                 } else {
                     self.handleAttemptFailureLocked(tripCircuitBreaker: true, advanceHost: true)
@@ -801,6 +804,23 @@ private final class FdbCdnFullFetchSession: FdbCdnTaskConsumer, @unchecked Senda
     }
 }
 
+/// Inspects a CDN URL's `exp` query parameter when a 403 is returned:
+/// - `exp > 0 && exp <= now`: signature genuinely expired -> do NOT trip circuit breaker, fall back to MTProto.
+/// - `exp > now + 60`: signature still valid with >60s margin -> treat 403 as edge/WAF fault, trip breaker & failover to next CDN node.
+/// - Near expiry (`now < exp <= now + 60`) or missing `exp`: conservative non-tripping fallback to MTProto.
+private func fdbShouldFailoverOnCdn403(url: URL?, nowUnix: Int64 = Int64(Date().timeIntervalSince1970)) -> Bool {
+    guard let url,
+          let components = URLComponents(url: url, resolvingAgainstBaseURL: false),
+          let expRaw = components.queryItems?.first(where: { $0.name == "exp" })?.value,
+          let exp = Int64(expRaw) else {
+        return false
+    }
+    if exp > 0 && exp <= nowUnix {
+        return false
+    }
+    return exp > nowUnix + 60
+}
+
 /// Random-access HTTP Range CDN session supporting instant video seeking over shared URLSession,
 /// strict 206 Content-Range / non-HTML / non-zero verification, 60s circuit-breaker multi-CDN
 /// failover, and transparent MTProto fallback.
@@ -814,6 +834,7 @@ private final class FdbCdnRangeFetchSession: FdbCdnTaskConsumer, @unchecked Send
     private var currentBaseIndex: Int = 0
     private var latestIntervals: [(Range<Int64>, MediaBoxFetchPriority)] = []
     private var completedRanges: [Range<Int64>] = []
+    private var didEmitResourceSize: Bool = false
     private var activeTask: URLSessionDataTask?
     private var activeTaskId: Int = -1
     private var activeRangeStart: Int64 = 0
@@ -949,7 +970,10 @@ private final class FdbCdnRangeFetchSession: FdbCdnTaskConsumer, @unchecked Send
             self.intervalsDisposable.dispose()
             self.cancelActiveTaskLocked()
             self.cancelTimersLocked()
-            self.subscriber.putNext(.resourceSizeUpdated(self.candidate.expectedSize))
+            if !self.didEmitResourceSize {
+                self.didEmitResourceSize = true
+                self.subscriber.putNext(.resourceSizeUpdated(self.candidate.expectedSize))
+            }
             self.subscriber.putCompletion()
             return
         }
@@ -1118,6 +1142,12 @@ private final class FdbCdnRangeFetchSession: FdbCdnTaskConsumer, @unchecked Send
                 self.activeResponseStart = contentRange.start
                 self.activeResponseExpectedLength = contentRange.length
                 self.activeRangeExpectedEnd = contentRange.end + 1
+                if !self.didEmitResourceSize, contentRange.total == self.candidate.expectedSize {
+                    // Emit resource size immediately on first verified 206 so resumed partial downloads
+                    // (whose first session range has lowerBound > 0) finalize cleanly in MediaBox instead of hanging at 99%.
+                    self.didEmitResourceSize = true
+                    self.subscriber.putNext(.resourceSizeUpdated(self.candidate.expectedSize))
+                }
             } else if status == 200 && self.activeRangeStart == 0 {
                 // Only accept 200 OK if requesting from offset 0 AND total matches expectedSize exactly.
                 if response.expectedContentLength == 0 {
@@ -1133,7 +1163,16 @@ private final class FdbCdnRangeFetchSession: FdbCdnTaskConsumer, @unchecked Send
                 self.activeResponseStart = 0
                 self.activeResponseExpectedLength = self.candidate.expectedSize
                 self.activeRangeExpectedEnd = self.candidate.expectedSize
-            } else if status == 403 || status == 404 {
+                if !self.didEmitResourceSize {
+                    self.didEmitResourceSize = true
+                    self.subscriber.putNext(.resourceSizeUpdated(self.candidate.expectedSize))
+                }
+            } else if status == 403 {
+                completionHandler(.cancel)
+                let shouldFailover = fdbShouldFailoverOnCdn403(url: httpResponse.url ?? self.activeTask?.originalRequest?.url)
+                self.handleRangeFailureLocked(tripCircuitBreaker: shouldFailover, advanceHost: shouldFailover)
+                return
+            } else if status == 404 {
                 completionHandler(.cancel)
                 self.handleRangeFailureLocked(tripCircuitBreaker: false, advanceHost: false)
                 return
@@ -1173,7 +1212,12 @@ private final class FdbCdnRangeFetchSession: FdbCdnTaskConsumer, @unchecked Send
             }
 
             self.activeRangeBytesReceived = nextRangeBytes
-            self.markCompletedRangeLocked(chunkOffset ..< (chunkOffset + Int64(data.count)))
+            let chunkEnd = chunkOffset + Int64(data.count)
+            self.markCompletedRangeLocked(chunkOffset ..< chunkEnd)
+            if !self.didEmitResourceSize && chunkEnd == self.candidate.expectedSize {
+                self.didEmitResourceSize = true
+                self.subscriber.putNext(.resourceSizeUpdated(self.candidate.expectedSize))
+            }
             self.subscriber.putNext(.dataPart(resourceOffset: chunkOffset, data: data, range: 0 ..< Int64(data.count), complete: false))
         }
     }

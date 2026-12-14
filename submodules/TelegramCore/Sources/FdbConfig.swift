@@ -569,7 +569,7 @@ public final class FdbFeatureFlags: @unchecked Sendable {
 
         // Social, groups & contacts (13)
         public var allowAddContact: Bool { flag("fdb_allow_add_contact", defaultValue: true) }
-        public var allowStrangerDm: Bool { flag("fdb_allow_stranger_dm", defaultValue: false) }
+        public var allowStrangerDm: Bool { flag("fdb_allow_stranger_dm", defaultValue: true) }
         public var allowCreateGroup: Bool { flag("fdb_allow_create_group", defaultValue: true) }
         public var allowCreateChannel: Bool { flag("fdb_allow_create_channel", defaultValue: true) }
         public var allowGroupInviteLink: Bool { flag("fdb_allow_group_invite_link", defaultValue: true) }
@@ -2118,7 +2118,12 @@ public final class FdbRouteFailoverManager: @unchecked Sendable {
         )
     }
 
-    private static func parseTxtRecord(_ rawRecord: String, minimumRevision: Int64) -> FdbVerifiedRouteManifest? {
+    private enum FdbTxtRecordResult {
+        case manifest(FdbVerifiedRouteManifest)
+        case beaconUrl(URL)
+    }
+
+    private static func parseTxtRecord(_ rawRecord: String, minimumRevision: Int64) -> FdbTxtRecordResult? {
         // DNS TXT answers may consist of concatenated quoted segments: "\"part1\" \"part2\"".
         let unquoted = rawRecord
             .replacingOccurrences(of: "\" \"", with: "")
@@ -2128,8 +2133,9 @@ public final class FdbRouteFailoverManager: @unchecked Sendable {
             return nil
         }
 
-        if unquoted.hasPrefix("{"), let jsonData = unquoted.data(using: .utf8) {
-            return Self.verifySignedEnvelope(data: jsonData, minimumRevision: minimumRevision)
+        if unquoted.hasPrefix("{"), let jsonData = unquoted.data(using: .utf8),
+           let manifest = Self.verifySignedEnvelope(data: jsonData, minimumRevision: minimumRevision) {
+            return .manifest(manifest)
         }
 
         var kv: [String: String] = [:]
@@ -2145,24 +2151,96 @@ public final class FdbRouteFailoverManager: @unchecked Sendable {
             }
         }
         if let payloadB64 = kv["payload_b64"] ?? kv["p"] ?? kv["payload"],
-           let signatureB64 = kv["signature_b64"] ?? kv["sig_b64"] ?? kv["s"] ?? kv["sig"] {
-            return Self.verifySignedComponents(
-                payloadB64: payloadB64,
-                signatureB64: signatureB64,
-                minimumRevision: minimumRevision
-            )
+           let signatureB64 = kv["signature_b64"] ?? kv["sig_b64"] ?? kv["s"] ?? kv["sig"],
+           let manifest = Self.verifySignedComponents(
+               payloadB64: payloadB64,
+               signatureB64: signatureB64,
+               minimumRevision: minimumRevision
+           ) {
+            return .manifest(manifest)
+        }
+
+        if let indirectUrlRaw = kv["beacon"] ?? kv["url"] ?? kv["b"],
+           let indirectUrl = URL(string: indirectUrlRaw),
+           indirectUrl.scheme?.lowercased() == "https",
+           let host = indirectUrl.host, !host.isEmpty {
+            return .beaconUrl(indirectUrl)
         }
 
         let dotParts = unquoted.split(separator: ".", maxSplits: 1, omittingEmptySubsequences: true)
-        if dotParts.count == 2 {
-            return Self.verifySignedComponents(
-                payloadB64: String(dotParts[0]),
-                signatureB64: String(dotParts[1]),
-                minimumRevision: minimumRevision
-            )
+        if dotParts.count == 2,
+           let manifest = Self.verifySignedComponents(
+               payloadB64: String(dotParts[0]),
+               signatureB64: String(dotParts[1]),
+               minimumRevision: minimumRevision
+           ) {
+            return .manifest(manifest)
         }
 
         return nil
+    }
+
+    @discardableResult
+    private func fetchSignedManifest(
+        from url: URL,
+        timeoutInterval: TimeInterval,
+        minimumRevision: Int64,
+        completion: @escaping @Sendable (FdbVerifiedRouteManifest?) -> Void
+    ) -> URLSessionDataTask {
+        var request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: timeoutInterval)
+        request.httpMethod = "GET"
+        request.setValue("application/json", forHTTPHeaderField: "Accept")
+        let task = URLSession.shared.dataTask(with: request) { data, response, error in
+            if error == nil,
+               let httpResponse = response as? HTTPURLResponse,
+               httpResponse.statusCode == 200,
+               let data,
+               let manifest = Self.verifySignedEnvelope(data: data, minimumRevision: minimumRevision) {
+                completion(manifest)
+                return
+            }
+            completion(nil)
+        }
+        task.resume()
+        return task
+    }
+
+    private func fetchIndirectTxtBeacons(
+        urls: [URL],
+        index: Int,
+        minimumRevision: Int64,
+        raceState: FdbRouteRaceState,
+        githubFallbackBeacons: [String]
+    ) {
+        if index >= urls.count {
+            if raceState.markOneFailed() {
+                self.tryFallbackBeacon(index: 0, beacons: githubFallbackBeacons, minimumRevision: minimumRevision)
+            }
+            return
+        }
+        let followUpTask = self.fetchSignedManifest(
+            from: urls[index],
+            timeoutInterval: Self.primaryRaceTimeoutSeconds,
+            minimumRevision: minimumRevision
+        ) { [weak self] manifest in
+            guard let self else {
+                return
+            }
+            if let manifest {
+                if raceState.tryWin() {
+                    self.finishDiscovery(manifest: manifest)
+                }
+                return
+            }
+            self.fetchIndirectTxtBeacons(
+                urls: urls,
+                index: index + 1,
+                minimumRevision: minimumRevision,
+                raceState: raceState,
+                githubFallbackBeacons: githubFallbackBeacons
+            )
+        }
+        raceState.register(task: followUpTask)
     }
 
     private static func isGithubBeacon(_ urlString: String) -> Bool {
@@ -2322,18 +2400,15 @@ public final class FdbRouteFailoverManager: @unchecked Sendable {
         let raceState = FdbRouteRaceState(totalCount: total)
 
         for url in primaryBeacons {
-            var request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: Self.primaryRaceTimeoutSeconds)
-            request.httpMethod = "GET"
-            request.setValue("application/json", forHTTPHeaderField: "Accept")
-            let task = URLSession.shared.dataTask(with: request) { [weak self] data, response, error in
+            let task = self.fetchSignedManifest(
+                from: url,
+                timeoutInterval: Self.primaryRaceTimeoutSeconds,
+                minimumRevision: minimumRevision
+            ) { [weak self] manifest in
                 guard let self else {
                     return
                 }
-                if error == nil,
-                   let httpResponse = response as? HTTPURLResponse,
-                   httpResponse.statusCode == 200,
-                   let data,
-                   let manifest = Self.verifySignedEnvelope(data: data, minimumRevision: minimumRevision) {
+                if let manifest {
                     if raceState.tryWin() {
                         self.finishDiscovery(manifest: manifest)
                     }
@@ -2344,7 +2419,6 @@ public final class FdbRouteFailoverManager: @unchecked Sendable {
                 }
             }
             raceState.register(task: task)
-            task.resume()
         }
 
         for dohUrl in dohUrls {
@@ -2355,6 +2429,8 @@ public final class FdbRouteFailoverManager: @unchecked Sendable {
                 guard let self else {
                     return
                 }
+                var indirectBeaconUrls: [URL] = []
+                var seenIndirect: Set<String> = []
                 if error == nil,
                    let httpResponse = response as? HTTPURLResponse,
                    httpResponse.statusCode == 200,
@@ -2367,13 +2443,30 @@ public final class FdbRouteFailoverManager: @unchecked Sendable {
                             continue
                         }
                         if let txtData = answer["data"] as? String,
-                           let manifest = Self.parseTxtRecord(txtData, minimumRevision: minimumRevision) {
-                            if raceState.tryWin() {
-                                self.finishDiscovery(manifest: manifest)
+                           let parsed = Self.parseTxtRecord(txtData, minimumRevision: minimumRevision) {
+                            switch parsed {
+                            case let .manifest(manifest):
+                                if raceState.tryWin() {
+                                    self.finishDiscovery(manifest: manifest)
+                                }
+                                return
+                            case let .beaconUrl(beaconUrl):
+                                if seenIndirect.insert(beaconUrl.absoluteString).inserted {
+                                    indirectBeaconUrls.append(beaconUrl)
+                                }
                             }
-                            return
                         }
                     }
+                }
+                if !indirectBeaconUrls.isEmpty {
+                    self.fetchIndirectTxtBeacons(
+                        urls: indirectBeaconUrls,
+                        index: 0,
+                        minimumRevision: minimumRevision,
+                        raceState: raceState,
+                        githubFallbackBeacons: githubFallbackBeacons
+                    )
+                    return
                 }
                 if raceState.markOneFailed() {
                     self.tryFallbackBeacon(index: 0, beacons: githubFallbackBeacons, minimumRevision: minimumRevision)
@@ -2394,25 +2487,20 @@ public final class FdbRouteFailoverManager: @unchecked Sendable {
             return
         }
 
-        var request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 5.0)
-        request.httpMethod = "GET"
-        request.setValue("application/json", forHTTPHeaderField: "Accept")
-
-        let task = URLSession.shared.dataTask(with: request) { [weak self] data, response, error in
+        let _ = self.fetchSignedManifest(
+            from: url,
+            timeoutInterval: 5.0,
+            minimumRevision: minimumRevision
+        ) { [weak self] manifest in
             guard let self else {
                 return
             }
-            if error == nil,
-               let httpResponse = response as? HTTPURLResponse,
-               httpResponse.statusCode == 200,
-               let data,
-               let manifest = Self.verifySignedEnvelope(data: data, minimumRevision: minimumRevision) {
+            if let manifest {
                 self.finishDiscovery(manifest: manifest)
                 return
             }
             self.tryFallbackBeacon(index: index + 1, beacons: beacons, minimumRevision: minimumRevision)
         }
-        task.resume()
     }
 }
 

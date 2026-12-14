@@ -552,19 +552,7 @@ extension PeerInfoScreenNode {
                         }
                     }
                     
-                    if strongSelf.peerId.namespace == Namespaces.Peer.CloudUser && user.botInfo == nil && !user.flags.contains(.isSupport) {
-                        if let cachedUserData = strongSelf.data?.cachedData as? CachedUserData, let _ = cachedUserData.sendPaidMessageStars {
-                            
-                        } else {
-                            items.append(.action(ContextMenuActionItem(text: presentationData.strings.UserInfo_StartSecretChat, icon: { theme in
-                                generateTintedImage(image: UIImage(bundleImageName: "Chat/Context Menu/Lock"), color: theme.contextMenu.primaryColor)
-                            }, action: { _, f in
-                                f(.dismissWithoutContent)
-                                
-                                self?.openStartSecretChat()
-                            })))
-                        }
-                    }
+                    // FaDianBao: hide unsupported Start Secret Chat entry.
                     
                     if user.botInfo == nil && data.isContact, case let .user(peer) = strongSelf.data?.peer, let phone = peer.phone {
                         items.append(.action(ContextMenuActionItem(text: presentationData.strings.Profile_ShareContactButton, icon: { theme in
@@ -634,20 +622,7 @@ extension PeerInfoScreenNode {
                         })))
                     }
                     
-                    if strongSelf.peerId.namespace == Namespaces.Peer.CloudUser, !user.isDeleted && user.botInfo == nil && !user.flags.contains(.isSupport) {
-                        if let cachedData = data.cachedData as? CachedUserData, cachedData.disallowedGifts == .All {
-                        } else {
-                            items.append(.action(ContextMenuActionItem(text: presentationData.strings.Profile_SendGift, icon: { theme in
-                                generateTintedImage(image: UIImage(bundleImageName: "Chat/Context Menu/Gift"), color: theme.contextMenu.primaryColor)
-                            }, action: { [weak self] _, f in
-                                f(.dismissWithoutContent)
-                                
-                                if let self {
-                                    self.openPremiumGift()
-                                }
-                            })))
-                        }
-                    }
+                    // FaDianBao: hide unsupported Send Gift entry.
 
                     if WalletConfiguration.with(appConfiguration: strongSelf.context.currentAppConfiguration.with { $0 }).isAvailable, strongSelf.peerId.namespace == Namespaces.Peer.CloudUser, user.id != strongSelf.context.account.peerId, !user.isDeleted, user.botInfo == nil, !user.flags.contains(.isSupport) {
                         items.append(.action(ContextMenuActionItem(text: presentationData.strings.Wallet_SendMoney, icon: { theme in
@@ -807,46 +782,33 @@ extension PeerInfoScreenNode {
                             }
                             
                             if !copyProtectionEnabled {
-                                if !self.context.isPremium {
-                                    let context = self.context
-                                    var replaceImpl: ((ViewController) -> Void)?
-                                    let demoController = context.sharedContext.makePremiumDemoController(context: context, subject: .copyProtection, forceDark: false, action: {
-                                        let controller = context.sharedContext.makePremiumIntroController(context: context, source: .copyProtection, forceDark: false, dismissed: nil)
-                                        replaceImpl?(controller)
-                                    }, dismissed: nil)
-                                    replaceImpl = { [weak demoController] c in
-                                        demoController?.replace(with: c)
+                                let action = { [weak self] in
+                                    guard let self else {
+                                        return
                                     }
-                                    self.controller?.push(demoController)
-                                } else {
-                                    let action = { [weak self] in
-                                        guard let self else {
-                                            return
-                                        }
-                                        let _ = self.context.engine.peers.toggleMessageCopyProtection(peerId: user.id, enabled: true).start()
-                                        
-                                        self.context.sharedContext.navigateToChatController(NavigateToChatControllerParams(navigationController: navigationController, context: self.context, chatLocation: .peer(peer), keepStack: .default, completion: { _ in }))
-                                    }
-                                    let _ = (ApplicationSpecificNotice.getCopyProtectionTips(accountManager: self.context.sharedContext.accountManager)
-                                    |> deliverOnMainQueue).start(next: { [weak self] count in
-                                        guard let self else {
-                                            return
-                                        }
-                                        if count > 3 {
-                                            action()
-                                        } else {
-                                            let infoController = self.context.sharedContext.makePeerCopyProtectionInfoScreen(context: self.context, completion: { [weak self] in
-                                                guard let self else {
-                                                    return
-                                                }
-                                                action()
-                                                
-                                                let _ = ApplicationSpecificNotice.incrementCopyProtectionTips(accountManager: self.context.sharedContext.accountManager)
-                                            })
-                                            self.controller?.push(infoController)
-                                        }
-                                    })
+                                    let _ = self.context.engine.peers.toggleMessageCopyProtection(peerId: user.id, enabled: true).start()
+                                    
+                                    self.context.sharedContext.navigateToChatController(NavigateToChatControllerParams(navigationController: navigationController, context: self.context, chatLocation: .peer(peer), keepStack: .default, completion: { _ in }))
                                 }
+                                let _ = (ApplicationSpecificNotice.getCopyProtectionTips(accountManager: self.context.sharedContext.accountManager)
+                                |> deliverOnMainQueue).start(next: { [weak self] count in
+                                    guard let self else {
+                                        return
+                                    }
+                                    if count > 3 {
+                                        action()
+                                    } else {
+                                        let infoController = self.context.sharedContext.makePeerCopyProtectionInfoScreen(context: self.context, completion: { [weak self] in
+                                            guard let self else {
+                                                return
+                                            }
+                                            action()
+                                            
+                                            let _ = ApplicationSpecificNotice.incrementCopyProtectionTips(accountManager: self.context.sharedContext.accountManager)
+                                        })
+                                        self.controller?.push(infoController)
+                                    }
+                                })
                             } else {
                                 let action = {
                                     let _ = self.context.engine.peers.toggleMessageCopyProtection(peerId: user.id, enabled: false).start()
@@ -921,31 +883,7 @@ extension PeerInfoScreenNode {
                     }
                 } else if case let .channel(channel) = peer {
                     if let cachedData = strongSelf.data?.cachedData as? CachedChannelData {
-                        if case .broadcast = channel.info, cachedData.flags.contains(.starGiftsAvailable) {
-                            items.append(.action(ContextMenuActionItem(text: presentationData.strings.Profile_SendGift, badge: nil, icon: { theme in
-                                generateTintedImage(image: UIImage(bundleImageName: "Chat/Context Menu/Gift"), color: theme.contextMenu.primaryColor)
-                            }, action: { [weak self] _, f in
-                                f(.dismissWithoutContent)
-                                
-                                self?.openPremiumGift()
-                            })))
-                        }
-                        
-                        let boostTitle: String
-                        switch channel.info {
-                        case .group:
-                            boostTitle = presentationData.strings.PeerInfo_Group_Boost
-                        case .broadcast:
-                            boostTitle = presentationData.strings.PeerInfo_Channel_Boost
-                        }
-                        items.append(.action(ContextMenuActionItem(text: boostTitle, badge: nil, icon: { theme in
-                            generateTintedImage(image: UIImage(bundleImageName: "Chat/Context Menu/Boost"), color: theme.contextMenu.primaryColor)
-                        }, action: { [weak self] _, f in
-                            f(.dismissWithoutContent)
-                            
-                            self?.openBoost()
-                        })))
-                                                
+                        // FaDianBao: hide unsupported Send Gift and Boost entries.
                         if channel.hasPermission(.editStories) {
                             items.append(.action(ContextMenuActionItem(text: presentationData.strings.PeerInfo_Channel_ArchivedStories, icon: { theme in
                                 generateTintedImage(image: UIImage(bundleImageName: "Chat/Context Menu/Archive"), color: theme.contextMenu.primaryColor)

@@ -289,17 +289,14 @@ extension ChatControllerImpl {
                 if fdbFlags.allowSendFile || fdbFlags.allowSendOriginalImage {
                     availableButtons.append(.file)
                 }
-                if banSendText == nil {
-                    availableButtons.append(.location)
-                    availableButtons.append(.contact)
-                }
+                // FaDianBao: hide unsupported Location and Contact attachment tabs.
 
                 if canSendPolls {
-                    availableButtons.insert(.poll, at: max(0, availableButtons.count - 1))
+                    availableButtons.append(.poll)
                 }
 
                 if canSendTodos {
-                    availableButtons.insert(.todo, at: max(0, availableButtons.count - 1))
+                    availableButtons.append(.todo)
                 }
                 if availableButtons.isEmpty {
                     let presentationData = self.context.sharedContext.currentPresentationData.with { $0 }
@@ -308,7 +305,7 @@ extension ChatControllerImpl {
                 }
 
                 if "".isEmpty {
-                    availableButtons.insert(.audio, at: max(0, availableButtons.count - 1))
+                    availableButtons.append(.audio)
                 }
             }
             

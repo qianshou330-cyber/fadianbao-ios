@@ -1147,6 +1147,22 @@ public class MinimizedContainerImpl: ASDisplayNode, MinimizedContainer, ASScroll
         for pending in pendingRequests {
             pending.2(true)
         }
+        if self.validLayout == nil {
+            for itemNode in self.itemNodes.values {
+                itemNode.detachLiveKeepaliveIfOwned()
+                itemNode.removeFromSupernode()
+            }
+            self.itemNodes.removeAll()
+            for subview in self.liveKeepaliveContainer.subviews {
+                subview.removeFromSuperview()
+            }
+            self.items.removeAll()
+            self.refreshFloatingPillTitleSubscription()
+            self.floatingPillView.isHidden = true
+            self.currentTransition = nil
+            completion()
+            return
+        }
         self.currentTransition = .dismissAll
         self.requestUpdate(transition: .animated(duration: 0.4, curve: .spring), completion: { _ in
             completion()
@@ -1614,7 +1630,9 @@ public class MinimizedContainerImpl: ASDisplayNode, MinimizedContainer, ASScroll
             case .dismissAll:
                 for itemNode in self.itemNodes.values {
                     itemNode.detachLiveKeepaliveIfOwned()
+                    itemNode.removeFromSupernode()
                 }
+                self.itemNodes.removeAll()
                 for subview in self.liveKeepaliveContainer.subviews {
                     subview.removeFromSuperview()
                 }

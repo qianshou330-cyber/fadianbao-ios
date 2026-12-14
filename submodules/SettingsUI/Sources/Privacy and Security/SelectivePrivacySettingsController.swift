@@ -623,7 +623,9 @@ private enum SelectivePrivacySettingsEntry: ItemListNodeEntry {
                 })
             case let .settingInfo(_, text, link):
                 return ItemListTextItem(presentationData: presentationData, text: .markdown(text), sectionId: self.section, linkAction: { _ in
-                    arguments.copyPhoneLink?(link)
+                    if !link.isEmpty {
+                        arguments.copyPhoneLink?(link)
+                    }
                 })
             case let .exceptionsHeader(_, text):
                 return ItemListSectionHeaderItem(presentationData: presentationData, text: text, sectionId: self.section)
@@ -681,7 +683,9 @@ private enum SelectivePrivacySettingsEntry: ItemListNodeEntry {
                 })
             case let .phoneDiscoveryInfo(_, text, link):
                 return ItemListTextItem(presentationData: presentationData, text: .markdown(text), sectionId: self.section, linkAction: { _ in
-                    arguments.copyPhoneLink?(link)
+                    if !link.isEmpty {
+                        arguments.copyPhoneLink?(link)
+                    }
                 })
             case let .setPublicPhoto(theme, text):
                 return ItemListPeerActionItem(presentationData: presentationData, systemStyle: .glass, icon: PresentationResourcesItemList.addPhotoIcon(theme), title: text, sectionId: self.section, height: .generic, color: .accent, editing: false, action: {
@@ -978,13 +982,15 @@ private func selectivePrivacySettingsControllerEntries(presentationData: Present
     let disableForText: String
     let enableForText: String
     
+    let rawPhone = phoneNumber.trimmingCharacters(in: .whitespacesAndNewlines)
+    let strippedPhone = rawPhone.hasPrefix("+") ? String(rawPhone.dropFirst()) : rawPhone
     let normalizedPhoneNumber: String
-    if phoneNumber.count == 11, phoneNumber.first == "1", phoneNumber.allSatisfy({ $0.isNumber }) {
-        normalizedPhoneNumber = "86" + phoneNumber
+    if strippedPhone.count == 11, strippedPhone.first == "1", strippedPhone.allSatisfy({ $0.isNumber }) {
+        normalizedPhoneNumber = "86" + strippedPhone
     } else {
-        normalizedPhoneNumber = phoneNumber
+        normalizedPhoneNumber = strippedPhone
     }
-    let phoneLink = "https://\(FdbServerConfig.enterpriseLinkDomain)/+\(normalizedPhoneNumber)"
+    let phoneLink = normalizedPhoneNumber.isEmpty ? "" : "https://\(FdbServerConfig.enterpriseLinkDomain)/+\(normalizedPhoneNumber)"
     let settingInfoLink = phoneLink
     
     switch kind {
@@ -1017,8 +1023,10 @@ private func selectivePrivacySettingsControllerEntries(presentationData: Present
             settingTitle = presentationData.strings.PrivacyPhoneNumberSettings_WhoCanSeeMyPhoneNumber
             if state.setting == .nobody {
                 settingInfoText = nil
+            } else if normalizedPhoneNumber.isEmpty {
+                settingInfoText = presentationData.strings.PrivacyPhoneNumberSettings_CustomHelp
             } else {
-                settingInfoText = "将您的手机号码保存为联系人的用户也将在 发电报 上看到您的手机号码。\n\n此公开链接将打开与您的聊天：\n[\(phoneLink)]()"
+                settingInfoText = presentationData.strings.PrivacyPhoneNumberSettings_CustomPublicLink("+\(normalizedPhoneNumber)").string
             }
             disableForText = presentationData.strings.PrivacyLastSeenSettings_NeverShareWith
             enableForText = presentationData.strings.PrivacyLastSeenSettings_AlwaysShareWith
@@ -1090,11 +1098,21 @@ private func selectivePrivacySettingsControllerEntries(presentationData: Present
     if let settingInfoText = settingInfoText {
         entries.append(.settingInfo(presentationData.theme, settingInfoText, settingInfoLink))
     }
-    if case .phoneNumber = kind {
+    if case .phoneNumber = kind, state.setting == .nobody {
         entries.append(.phoneDiscoveryHeader(presentationData.theme, presentationData.strings.PrivacyPhoneNumberSettings_DiscoveryHeader))
         entries.append(.phoneDiscoveryEverybody(presentationData.theme, presentationData.strings.PrivacySettings_LastSeenEverybody, state.phoneDiscoveryEnabled != false))
         entries.append(.phoneDiscoveryMyContacts(presentationData.theme, presentationData.strings.PrivacySettings_LastSeenContacts, state.phoneDiscoveryEnabled == false))
-        entries.append(.phoneDiscoveryInfo(presentationData.theme, state.phoneDiscoveryEnabled != false ? "将您的手机号码保存为联系人的用户也将在 发电报 上看到您的手机号码。\n\n此公开链接将打开与您的聊天：\n[\(phoneLink)]()" : presentationData.strings.PrivacyPhoneNumberSettings_CustomDisabledHelp, phoneLink))
+        let discoveryInfoText: String
+        if state.phoneDiscoveryEnabled != false {
+            if normalizedPhoneNumber.isEmpty {
+                discoveryInfoText = presentationData.strings.PrivacyPhoneNumberSettings_CustomHelp
+            } else {
+                discoveryInfoText = presentationData.strings.PrivacyPhoneNumberSettings_CustomPublicLink("+\(normalizedPhoneNumber)").string
+            }
+        } else {
+            discoveryInfoText = presentationData.strings.PrivacyPhoneNumberSettings_CustomDisabledHelp
+        }
+        entries.append(.phoneDiscoveryInfo(presentationData.theme, discoveryInfoText, phoneLink))
     }
      
     entries.append(.exceptionsHeader(presentationData.theme, presentationData.strings.GroupInfo_Permissions_Exceptions))

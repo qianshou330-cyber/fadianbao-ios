@@ -5320,27 +5320,20 @@ extension ChatControllerImpl {
                     
                     let text: String
                     var title: String?
-                    let moreInfo: Bool
                     switch reason {
                     case .flood:
                         text = strongSelf.presentationData.strings.Conversation_SendMessageErrorFlood
-                        moreInfo = true
                     case .sendingTooFast:
                         text = strongSelf.presentationData.strings.Conversation_SendMessageErrorTooFast
                         title = strongSelf.presentationData.strings.Conversation_SendMessageErrorTooFastTitle
-                        moreInfo = false
                     case .publicBan:
                         text = strongSelf.presentationData.strings.Conversation_SendMessageErrorGroupRestricted
-                        moreInfo = true
                     case .mediaRestricted:
                         text = strongSelf.restrictedSendingContentsText()
-                        moreInfo = false
                     case .slowmodeActive:
                         text = strongSelf.presentationData.strings.Chat_SlowmodeSendError
-                        moreInfo = false
                     case .tooMuchScheduled:
                         text = strongSelf.presentationData.strings.Conversation_SendMessageErrorTooMuchScheduled
-                        moreInfo = false
                     case .voiceMessagesForbidden:
                         strongSelf.interfaceInteraction?.displayRestrictedInfo(.premiumVoiceMessages, .alert)
                         return
@@ -5349,26 +5342,18 @@ extension ChatControllerImpl {
                         return
                     case .fdbMuted:
                         text = fdbMutedErrorText
-                        moreInfo = false
                     case .fdbForwardsRestricted:
                         text = fdbForwardsRestrictedErrorText
-                        moreInfo = false
+                    case .fdbStrangerDmDisabled:
+                        text = fdbStrangerDmDisabledErrorText
                     case .nonPremiumMessagesForbidden:
                         if let peer = strongSelf.presentationInterfaceState.renderedPeer?.chatMainPeer {
                             text = strongSelf.presentationData.strings.Conversation_SendMessageErrorNonPremiumForbidden(EnginePeer(peer).compactDisplayTitle).string
-                            moreInfo = false
                         } else {
                             return
                         }
                     }
-                    let actions: [TextAlertAction]
-                    if moreInfo {
-                        actions = [TextAlertAction(type: .defaultAction, title: strongSelf.presentationData.strings.Generic_ErrorMoreInfo, action: {
-                            self?.openPeerMention("spambot", navigation: .chat(textInputState: nil, subject: nil, peekData: nil))
-                        }), TextAlertAction(type: .genericAction, title: strongSelf.presentationData.strings.Common_OK, action: {})]
-                    } else {
-                        actions = [TextAlertAction(type: .defaultAction, title: strongSelf.presentationData.strings.Common_OK, action: {})]
-                    }
+                    let actions: [TextAlertAction] = [TextAlertAction(type: .defaultAction, title: strongSelf.presentationData.strings.Common_OK, action: {})]
                     let controller = textAlertController(context: strongSelf.context, updatedPresentationData: strongSelf.updatedPresentationData, title: title, text: text, actions: actions)
                     strongSelf.currentFailedMessagesAlertController = controller
                     strongSelf.present(controller, in: .window(.root))

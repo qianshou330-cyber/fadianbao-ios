@@ -132,14 +132,14 @@ extension PeerInfoScreenNode {
                 content = .linkCopied(title: nil, text: self.presentationData.strings.Conversation_LinkCopied)
             } else if let addressName = peer.addressName {
                 if case .channel = peer {
-                    text = "https://t.me/\(addressName)"
+                    text = "https://\(FdbServerConfig.enterpriseLinkDomain)/\(addressName)"
                     content = .linkCopied(title: nil, text: self.presentationData.strings.Conversation_LinkCopied)
                 } else {
                     text = "@" + addressName
                     content = .copy(text: self.presentationData.strings.Conversation_UsernameCopied)
                 }
             } else {
-                text = "https://t.me/@id\(peer.id.id._internalGetInt64Value())"
+                text = "https://\(FdbServerConfig.enterpriseLinkDomain)/@id\(peer.id.id._internalGetInt64Value())"
                 content = .linkCopied(title: nil, text: self.presentationData.strings.Conversation_LinkCopied)
             }
         

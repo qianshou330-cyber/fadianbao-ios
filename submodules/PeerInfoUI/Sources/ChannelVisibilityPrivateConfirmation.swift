@@ -1,4 +1,5 @@
 import Foundation
+import TelegramCore
 
 /// The username that saving Channel/Group Type releases for anyone to take, which the save confirms first: the chat's
 /// editable username when the save clears it (`submittedAddressName` is the address name the save sends, `""` to
@@ -12,10 +13,10 @@ public func channelVisibilityUsernameReleasedBySave(editableUsername: String?, s
 }
 
 /// The confirmation's text as the alert's markdown, with the link it removes in bold: each username argument of the
-/// formatted string (`usernameRanges`, in UTF-16 offsets), together with the `t.me/` before it, between `**`. Usernames
-/// hold only letters, digits and underscores, none of which the alert's markdown reads.
+/// formatted string (`usernameRanges`, in UTF-16 offsets), together with the enterprise domain link prefix before it,
+/// between `**`. Usernames hold only letters, digits and underscores, none of which the alert's markdown reads.
 public func channelVisibilityPrivateConfirmationMarkdownText(_ text: String, usernameRanges: [NSRange]) -> String {
-    let linkPrefix = "t.me/" as NSString
+    let linkPrefix = "\(FdbServerConfig.enterpriseLinkDomain)/" as NSString
     let result = NSMutableString(string: text)
     let length = result.length
     for range in usernameRanges.sorted(by: { $0.location > $1.location }) {

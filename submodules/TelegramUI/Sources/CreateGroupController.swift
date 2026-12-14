@@ -264,7 +264,7 @@ private enum CreateGroupEntry: ItemListNodeEntry {
             case let .usernameHeader(_, title):
                 return ItemListSectionHeaderItem(presentationData: presentationData, text: title, sectionId: self.section)
             case let .username(theme, placeholder, text):
-                return ItemListSingleLineInputItem(presentationData: presentationData, systemStyle: .glass, title: NSAttributedString(string: "t.me/", textColor: theme.list.itemPrimaryTextColor), text: text, placeholder: placeholder, type: .username, clearType: .always, tag: nil, sectionId: self.section, textUpdated: { updatedText in
+                return ItemListSingleLineInputItem(presentationData: presentationData, systemStyle: .glass, title: NSAttributedString(string: "\(FdbServerConfig.enterpriseLinkDomain)/", textColor: theme.list.itemPrimaryTextColor), text: text, placeholder: placeholder, type: .username, clearType: .always, tag: nil, sectionId: self.section, textUpdated: { updatedText in
                     arguments.updatePublicLinkText(updatedText)
                 }, action: {
                 })
@@ -688,14 +688,23 @@ public func createGroupControllerImpl(context: AccountContext, peerIds: [PeerId]
                                     })
                                 }
                             }
+                        } else {
+                            updateState { current in
+                                var current = current
+                                current.creating = false
+                                return current
+                            }
+                            let presentationData = context.sharedContext.currentPresentationData.with { $0 }
+                            presentControllerImpl?(textAlertController(context: context, title: nil, text: presentationData.strings.Login_UnknownError, actions: [TextAlertAction(type: .defaultAction, title: presentationData.strings.Common_OK, action: {})]), nil)
                         }
                     }, error: { error in
-                        if case .serverProvided = error {
-                            return
+                        updateState { current in
+                            var current = current
+                            current.creating = false
+                            return current
                         }
-                        
                         let presentationData = context.sharedContext.currentPresentationData.with { $0 }
-                        let text: String?
+                        let text: String
                         switch error {
                         case .privacy:
                             text = presentationData.strings.Privacy_GroupsAndChannels_InviteToChannelMultipleError
@@ -706,13 +715,11 @@ public func createGroupControllerImpl(context: AccountContext, peerIds: [PeerId]
                         case .tooMuchJoined:
                             pushImpl?(oldChannelsController(context: context, intent: .create))
                             return
-                        default:
-                            text = nil
+                        case let .serverProvided(serverText):
+                            text = serverText.isEmpty ? presentationData.strings.Login_UnknownError : serverText
                         }
                         
-                        if let text = text {
-                            presentControllerImpl?(textAlertController(context: context, title: nil, text: text, actions: [TextAlertAction(type: .defaultAction, title: presentationData.strings.Common_OK, action: {})]), nil)
-                        }
+                        presentControllerImpl?(textAlertController(context: context, title: nil, text: text, actions: [TextAlertAction(type: .defaultAction, title: presentationData.strings.Common_OK, action: {})]), nil)
                     }))
                 })
             })

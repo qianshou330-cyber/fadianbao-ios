@@ -89,12 +89,15 @@ public enum PendingMessageFailureReason {
     case fdbMuted
     /// FDB Round 5: source chat (group or 1v1) forbids forwarding (`CHAT_FORWARDS_RESTRICTED`).
     case fdbForwardsRestricted
+    /// FDB Round 14: direct messages to non-contacts are disabled by admin (`PEER_STRANGER_DM_DISABLED`).
+    case fdbStrangerDmDisabled
 }
 
 /// FDB Round 5: user-facing copy for server-side send refusals (Simplified Chinese, no jargon).
 public let fdbMutedErrorText = "您已被禁言"
 public let fdbForwardsRestrictedErrorText = "对方已开启禁止转发"
 public let fdbAccountFrozenErrorText = "账号已冻结，请联系客服解冻"
+public let fdbStrangerDmDisabledErrorText = "管理员已禁止向非联系人发送私聊消息。"
 
 extension AccountStateManager {
     /// Takes a sent paid message's price off the cached Stars balance. The server does not push
@@ -133,6 +136,8 @@ public func sendMessageReasonForError(_ error: String) -> PendingMessageFailureR
         return .fdbMuted
     } else if error.hasPrefix("CHAT_FORWARDS_RESTRICTED") {
         return .fdbForwardsRestricted
+    } else if error.hasPrefix("PEER_STRANGER_DM_DISABLED") {
+        return .fdbStrangerDmDisabled
     } else {
         return nil
     }

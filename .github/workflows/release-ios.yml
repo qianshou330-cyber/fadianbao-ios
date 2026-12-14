@@ -4,13 +4,13 @@ on:
   workflow_dispatch:
     inputs:
       version:
-        description: "Release version (e.g. 4.0.12)"
+        description: "Release version (e.g. 4.0.13)"
         required: false
-        default: "4.0.12"
+        default: "4.0.13"
       build_number:
-        description: "Numeric build number (e.g. 4000012)"
+        description: "Numeric build number (e.g. 4000013)"
         required: false
-        default: "4000012"
+        default: "4000013"
       publish_release:
         description: "Publish GitHub Release with unsigned arm64 IPA and SHA256SUMS"
         type: boolean
@@ -70,8 +70,8 @@ jobs:
           FDB_MTPROTO_PORT: ${{ secrets.FDB_MTPROTO_PORT }}
           FDB_PUBLIC_BASE_URL: ${{ secrets.FDB_PUBLIC_BASE_URL }}
           FDB_RSA_PUBKEY_PEM: ${{ secrets.FDB_RSA_PUBKEY_PEM }}
-          FDB_APP_VERSION: ${{ inputs.version || '4.0.12' }}
-          FDB_VERSION_CODE: ${{ inputs.build_number || '4000012' }}
+          FDB_APP_VERSION: ${{ inputs.version || '4.0.13' }}
+          FDB_VERSION_CODE: ${{ inputs.build_number || '4000013' }}
         run: |
           set -e
           cd /Users/Shared/fadianbao-ios
@@ -565,9 +565,9 @@ jobs:
             "- **应用标识**：\`com.fadianbao.im\`（发电报 · 仅注册 \`fdb://\` 协议，与官方 Telegram 零冲突共存）" \
             "- **架构**：原生 Swift/ObjC \`arm64\`（\`${FDB_IPA_SUFFIX}\` 纯净单主包 IPA，已彻底清除主程序与 6 个 Framework 的 Mach-O \`LC_CODE_SIGNATURE\`、\`_CodeSignature\` 与占位 \`embedded.mobileprovision\`，并通过 CI \`com.resign.gate.test\` 7/7 递归重签名严格验签门禁）" \
             "- **核心升级特性 (${TAG})**：" \
-            "  - **第三方重签名 IPA 10 层防黑屏商业化铁甲**：彻底移除 \`.tempkey\` 读取异常 \`abort()\`（自动隔离损坏文件并安全重建 48B 密钥）；\`PasscodeEnvironment\` 改为安全降级不崩溃；\`MetalEngine\` 三路回退查找着色器包；\`AppDelegate\` \`authContext.isReady\` 新增 1.5s 超时兜底与动态深浅色启动占位（零深色模式白闪）；\`AuthorizationSequenceController\` 默认立即挂载登录页，彻底根治任何重签名场景下的黑屏与闪退" \
-            "  - **中国大陆阿里云 ESA 多 CDN 加速 + 零脏缓存 + 国内 DoH 路由**：媒体 CDN 阈值降至 16KB，复用单例 \`URLSession\`（HTTP/2+HTTP/3）并支持 HTTP Range 拖拽播放，移除 600s 大文件硬超时；接入 \`fdb_media_cdn_urls[]\` 多节点 60s 熔断切换与 MTProto 透明回退；缓存前严格拦截 HTML/206/0 字节脏响应；修复 \`_fdb-routes.aiwl2027.com\` 与 Ed25519 验签，全面切换阿里云/腾讯并发 DoH（\`dns.alidns.com\` / \`doh.pub\`），清零 \`google.com\` / \`8.8.8.8\` / \`dns.google\`" \
-            "  - **App Store 合规 + 深色模式动态响应 + 省电限容 + 诊断日志**：内嵌通过 \`plutil -lint\` 校验的 \`PrivacyInfo.xcprivacy\`（4 项 Required Reason API 全声明），收紧 ATS 配置并增强纯 IPv6 网络可达性探测；\`FdbAuthViewController\` 与 \`WebAppController\` 实时跟随系统深浅色切换；修复未读数跨端同步与断网 8s 轮询耗电；默认本地缓存上限 5GB；悬浮小程序避让键盘；Release 日志自动脱敏并在「设置」新增「导出诊断日志（已脱敏）」；同步生成私有 \`.dSYM\` 符号归档用于线上崩溃符号化" \
+            "  - **恢复隐私与安全「手机号码（隐藏手机号）」+ 移除 1v1「禁止分享」付费墙**：隐私页恢复手机号码可见性与发现范围完整控制并杜绝空号畸形链接；1v1 私聊支持直接开启「禁止分享/防转发」；陌生人私聊默认开启并对已认证管理员与管理员自身豁免，补齐 \`PEER_STRANGER_DM_DISABLED\` 中文错误提示" \
+            "  - **媒体 CDN 断点续传与容灾加固 + 建群/DoH/内存/缓存专项修复**：修复大文件/视频断点续传 99% 卡死（首包 206 立即上报 \`resourceSizeUpdated\`）与 CDN 403 \`exp\` 过期精准判定熔断切备；建群/建频道兜底解析 \`chats.first\` 并补齐失败弹窗与按钮态恢复；DoH TXT 支持 \`beacon=\`/\`url=\` 间接信标；账号登出彻底释放保活 \`WKWebView\`；缓存上限与保留时长修改即时生效" \
+            "  - **极简界面 + 品牌去尾 + 全量汉化补齐**：隐藏附件栏「位置」「联系人」、设置搜索废弃项及未支持的加密聊天/礼物/Boost/支付入口；全仓替换残留 \`t.me/\`/\`telegram.org\`/\`@SpamBot\`/\`Telegram Notifications\`；批量清零 \`zh-Hans.lproj\` 全部未汉化词条与品牌词" \
             "- **安装包体积**：${SIZE}" \
             "- **SHA-256**：\`${SHA}\`" \
             > /tmp/ios_release_notes.md
@@ -632,8 +632,8 @@ jobs:
           FDB_MTPROTO_PORT: ${{ secrets.FDB_MTPROTO_PORT }}
           FDB_PUBLIC_BASE_URL: ${{ secrets.FDB_PUBLIC_BASE_URL }}
           FDB_RSA_PUBKEY_PEM: ${{ secrets.FDB_RSA_PUBKEY_PEM }}
-          FDB_APP_VERSION: ${{ inputs.version || '4.0.12' }}
-          FDB_VERSION_CODE: ${{ inputs.build_number || '4000012' }}
+          FDB_APP_VERSION: ${{ inputs.version || '4.0.13' }}
+          FDB_VERSION_CODE: ${{ inputs.build_number || '4000013' }}
         run: |
           set -e
           cd /Users/Shared/fadianbao-ios-sim
@@ -1200,7 +1200,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: ios-v${{ env.APP_VERSION || inputs.version || '4.0.12' }}-screenshots
+          name: ios-v${{ env.APP_VERSION || inputs.version || '4.0.13' }}-screenshots
           path: /Users/Shared/fdb-ios-screenshots/*.png
           retention-days: 30
           if-no-files-found: warn
