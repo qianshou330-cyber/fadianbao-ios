@@ -1,12 +1,17 @@
 import Postbox
 internal import TelegramApi
 import SwiftSignalKit
+import MtProtoKit
 
+private enum AddContactLookupResult {
+    case input(Api.InputUser, String)
+    case error(AddContactError)
+}
 
-func _internal_importContact(account: Account, firstName: String, lastName: String, phoneNumber: String, noteText: String, noteEntities: [MessageTextEntity]) -> Signal<PeerId?, NoError> {
+func _internal_importContact(account: Account, firstName: String, lastName: String, phoneNumber: String, noteText: String, noteEntities: [MessageTextEntity]) -> Signal<PeerId?, AddContactError> {
     let fdbFlags = FdbFeatureFlags.shared.snapshot(for: account.id)
     guard fdbFlags.isAdmin || fdbFlags.allowAddContact else {
-        return .single(nil)
+        return .fail(.disabledByAdmin)
     }
     let accountPeerId = account.peerId
     
@@ -20,63 +25,71 @@ func _internal_importContact(account: Account, firstName: String, lastName: Stri
     let input = Api.InputContact.inputPhoneContact(.init(flags: 0, clientId: 1, phone: phoneNumber, firstName: firstName, lastName: lastName, note: note))
     
     return account.network.request(Api.functions.contacts.importContacts(contacts: [input]))
-    |> map(Optional.init)
-    |> `catch` { _ -> Signal<Api.contacts.ImportedContacts?, NoError> in
-        return .single(nil)
+    |> mapError { error -> AddContactError in
+        if error.errorDescription == "CONTACT_ADD_DISABLED_BY_ADMIN" {
+            return .disabledByAdmin
+        }
+        return .generic
     }
-    |> mapToSignal { result -> Signal<PeerId?, NoError> in
+    |> mapToSignal { result -> Signal<PeerId?, AddContactError> in
         return account.postbox.transaction { transaction -> PeerId? in
-            if let result = result {
-                switch result {
-                    case let .importedContacts(importedContactsData):
-                        let users = importedContactsData.users
-                        if let first = users.first {
-                            updatePeers(transaction: transaction, accountPeerId: accountPeerId, peers: AccumulatedPeers(users: users))
-                            
-                            let peerId = first.peerId
-                            
-                            var peerIds = transaction.getContactPeerIds()
-                            if !peerIds.contains(peerId) {
-                                peerIds.insert(peerId)
-                                transaction.replaceContactPeerIds(peerIds)
-                            }
-                            if !noteText.isEmpty {
-                                transaction.updatePeerCachedData(peerIds: [peerId], update: { peerId, cachedData in
-                                    (cachedData as? CachedUserData)?.withUpdatedNote(.init(text: noteText, entities: noteEntities))
-                                })
-                            }
-                            return peerId
+            switch result {
+                case let .importedContacts(importedContactsData):
+                    let users = importedContactsData.users
+                    if let first = users.first {
+                        updatePeers(transaction: transaction, accountPeerId: accountPeerId, peers: AccumulatedPeers(users: users))
+                        
+                        let peerId = first.peerId
+                        
+                        var peerIds = transaction.getContactPeerIds()
+                        if !peerIds.contains(peerId) {
+                            peerIds.insert(peerId)
+                            transaction.replaceContactPeerIds(peerIds)
                         }
-                }
+                        if !noteText.isEmpty {
+                            transaction.updatePeerCachedData(peerIds: [peerId], update: { peerId, cachedData in
+                                (cachedData as? CachedUserData)?.withUpdatedNote(.init(text: noteText, entities: noteEntities))
+                            })
+                        }
+                        return peerId
+                    }
             }
             return nil
         }
+        |> castError(AddContactError.self)
     }
 }
 
-public enum AddContactError {
+public enum AddContactError: Equatable, Error {
     case generic
+    case disabledByAdmin
 }
 
 func _internal_addContactInteractively(account: Account, peerId: PeerId, firstName: String, lastName: String, phoneNumber: String, noteText: String, noteEntities: [MessageTextEntity], addToPrivacyExceptions: Bool) -> Signal<Never, AddContactError> {
     let fdbFlags = FdbFeatureFlags.shared.snapshot(for: account.id)
     let accountPeerId = account.peerId
     
-    return account.postbox.transaction { transaction -> (Api.InputUser, String)? in
+    return account.postbox.transaction { transaction -> AddContactLookupResult in
         let isExistingContact = transaction.getContactPeerIds().contains(peerId)
         guard fdbFlags.isAdmin || fdbFlags.allowAddContact || isExistingContact else {
-            return nil
+            return .error(.disabledByAdmin)
         }
         if let user = transaction.getPeer(peerId) as? TelegramUser, let inputUser = apiInputUser(user) {
-            return (inputUser, user.phone == nil ? phoneNumber : "")
+            return .input(inputUser, user.phone == nil ? phoneNumber : "")
         } else {
-            return nil
+            return .error(.generic)
         }
     }
     |> castError(AddContactError.self)
-    |> mapToSignal { inputUserAndPhone in
-        guard let (inputUser, phone) = inputUserAndPhone else {
-            return .fail(.generic)
+    |> mapToSignal { lookupResult -> Signal<Never, AddContactError> in
+        let inputUser: Api.InputUser
+        let phone: String
+        switch lookupResult {
+        case let .input(resolvedInput, resolvedPhone):
+            inputUser = resolvedInput
+            phone = resolvedPhone
+        case let .error(error):
+            return .fail(error)
         }
         var flags: Int32 = 0
         if addToPrivacyExceptions {
@@ -88,7 +101,10 @@ func _internal_addContactInteractively(account: Account, peerId: PeerId, firstNa
             note = .textWithEntities(.init(text: noteText, entities: apiEntitiesFromMessageTextEntities(noteEntities, associatedPeers: SimpleDictionary())))
         }
         return account.network.request(Api.functions.contacts.addContact(flags: flags, id: inputUser, firstName: firstName, lastName: lastName, phone: phone, note: note))
-        |> mapError { _ -> AddContactError in
+        |> mapError { error -> AddContactError in
+            if error.errorDescription == "CONTACT_ADD_DISABLED_BY_ADMIN" {
+                return .disabledByAdmin
+            }
             return .generic
         }
         |> mapToSignal { result -> Signal<Never, AddContactError> in

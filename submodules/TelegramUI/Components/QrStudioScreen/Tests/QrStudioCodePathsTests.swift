@@ -32,7 +32,7 @@ final class QrStudioCodePathsTests: XCTestCase {
         return try XCTUnwrap(QrCodeMatrix(size: size, bits: bits))
     }
     func testMatrixHasFinderPatterns() throws {
-        let matrix = try self.generatedMatrix("https://t.me/telegram")
+        let matrix = try self.generatedMatrix("https://aiwl2027.com/u/demo")
         XCTAssertEqual((matrix.size - 21) % 4, 0)
         for eye in matrix.eyes {
             for i in 0 ..< 7 {
@@ -49,10 +49,10 @@ final class QrStudioCodePathsTests: XCTestCase {
     }
 
     func testMatrixIsStableAndDistinguishesStrings() throws {
-        let _ = try self.generatedMatrix("https://t.me/a")
-        let a = qrCodeMatrix(string: "https://t.me/a", ecl: "Q")
-        XCTAssertEqual(a, qrCodeMatrix(string: "https://t.me/a", ecl: "Q"))
-        XCTAssertNotEqual(a, qrCodeMatrix(string: "https://t.me/b", ecl: "Q"))
+        let _ = try self.generatedMatrix("https://aiwl2027.com/u/a")
+        let a = qrCodeMatrix(string: "https://aiwl2027.com/u/a", ecl: "Q")
+        XCTAssertEqual(a, qrCodeMatrix(string: "https://aiwl2027.com/u/a", ecl: "Q"))
+        XCTAssertNotEqual(a, qrCodeMatrix(string: "https://aiwl2027.com/u/b", ecl: "Q"))
     }
 
     func testUnencodableStringReturnsNil() {

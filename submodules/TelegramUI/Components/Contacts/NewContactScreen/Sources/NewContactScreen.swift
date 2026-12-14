@@ -1101,6 +1101,22 @@ public class NewContactScreen: ViewControllerComponentContainer {
     }
     
     fileprivate func complete(result: NewContactScreenComponent.Result) {
+        let context = self.context
+        let presentError: (AddContactError) -> Void = { error in
+            let presentationData = context.sharedContext.currentPresentationData.with { $0 }
+            let text = (error == .disabledByAdmin) ? "管理员已关闭添加联系人功能" : presentationData.strings.Login_UnknownError
+            context.sharedContext.mainWindow?.present(
+                textAlertController(
+                    context: context,
+                    title: nil,
+                    text: text,
+                    actions: [TextAlertAction(type: .defaultAction, title: presentationData.strings.Common_OK, action: {})]
+                ),
+                on: .root,
+                blockInteraction: false,
+                completion: {}
+            )
+        }
         let entities = generateChatInputTextEntities(result.note)
         if let peer = result.peer {
             let _ = (self.context.engine.contacts.addContactInteractively(
@@ -1111,19 +1127,23 @@ public class NewContactScreen: ViewControllerComponentContainer {
                 noteText: result.note.string,
                 noteEntities: entities,
                 addToPrivacyExceptions: result.addToPrivacyExceptions
-            ) |> deliverOnMainQueue).startStandalone(completed: { [weak self] in
+            ) |> deliverOnMainQueue).startStandalone(error: { error in
+                presentError(error)
+            }, completed: { [weak self] in
                 if !result.syncContactToPhone {
                     self?.completion(result.peer, nil, nil)
                 }
             })
         } else {
-            let _ = self.context.engine.contacts.importContact(
+            let _ = (self.context.engine.contacts.importContact(
                 firstName: result.firstName,
                 lastName: result.lastName,
                 phoneNumber: result.phoneNumber,
                 noteText: result.note.string,
                 noteEntities: entities
-            ).startStandalone()
+            ) |> deliverOnMainQueue).startStandalone(error: { error in
+                presentError(error)
+            })
         }
         
         if result.syncContactToPhone, let contactDataManager = self.context.sharedContext.contactDataManager {

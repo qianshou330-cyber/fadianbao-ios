@@ -106,7 +106,7 @@ extension ProfileSnapshot {
                 threadId: thread.threadId,
                 title: topicTitle,
                 icon: icon,
-                link: profileTopicLink(username: channel.addressName, channelId: channel.id.id._internalGetInt64Value(), threadId: thread.threadId),
+                link: profileTopicLink(username: channel.addressName, channelId: channel.id.id._internalGetInt64Value(), threadId: thread.threadId, domain: FdbServerConfig.enterpriseLinkDomain),
                 isPublic: channel.addressName != nil,
                 canEdit: peerInfoCanEdit(peer: peer, chatLocation: threadLocation, threadData: threadData, cachedData: data.cachedData, isContact: data.isContact)
             )

@@ -122,7 +122,7 @@ final class ProfileBarMenusTests: XCTestCase {
         }
 
         // In a collection: Share Collection when the owner has a username, no sorting.
-        let link = "https://t.me/someone/c/7"
+        let link = "https://aiwl2027.com/someone/c/7"
         let inCollection = profileGiftsSortMenu(shareCollectionLink: link, isSortedByValue: false, isInAll: false, filters: all)
         XCTAssertEqual(self.kinds(inCollection), [.shareGiftCollection, nil, .giftFilter(.unlimited), .giftFilter(.limited), .giftFilter(.upgradable), .giftFilter(.unique)])
         XCTAssertEqual(self.item(.shareGiftCollection, in: inCollection)?.action, .shareLink(link))
@@ -146,7 +146,7 @@ final class ProfileBarMenusTests: XCTestCase {
     /// In a collection: Add Gifts, the collection's Share second, Reorder, a destructive Delete Collection.
     func test_giftsSort_manager_inCollection() {
         let all: Set<ProfileGiftFilter> = [.unlimited, .displayed]
-        let link = "https://t.me/news/c/5"
+        let link = "https://aiwl2027.com/news/c/5"
         let menu = profileGiftsSortMenu(shareCollectionLink: link, isSortedByValue: false, isInAll: false, filters: all, canManage: true, collectionId: 5, canReorder: true)
         XCTAssertEqual(self.kinds(menu), [.addGiftsToCollection, .shareGiftCollection, .reorderGifts, .deleteGiftCollection, nil, .giftFilter(.unlimited), .giftFilter(.limited), .giftFilter(.upgradable), .giftFilter(.unique), nil, .giftFilter(.displayed), .giftFilter(.hidden)])
         XCTAssertEqual(self.item(.addGiftsToCollection, in: menu)?.action, .addGiftsToCollection(id: 5))

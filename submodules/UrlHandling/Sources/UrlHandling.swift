@@ -9,26 +9,17 @@ import TelegramNotices
 import AccountContext
 import WalletContext
 
-private let baseTelegramMePaths = [
-    "telegram.me",
-    "t.me", "telegram.dog"
-]
-
 private func allInternalLinkHosts() -> [String] {
     var hosts = [
         "aiwl2027.com",
         "www.aiwl2027.com",
         "fdb.im",
         "www.fdb.im",
-        "fadianbao.im",
-        "dl.aiwl2027.com"
+        "fadianbao.im"
     ]
     let enterpriseDomain = FdbServerConfig.enterpriseLinkDomain.lowercased()
     if !enterpriseDomain.isEmpty && !hosts.contains(enterpriseDomain) {
         hosts.insert(enterpriseDomain, at: 0)
-    }
-    for legacy in baseTelegramMePaths where !hosts.contains(legacy) {
-        hosts.append(legacy)
     }
     return hosts
 }

@@ -92,11 +92,11 @@ final class ChatMessageCopyLinkTests: XCTestCase {
 
     func testDirectMessagesLinkUsesExportedLink() {
         let messageId = MessageId(peerId: self.makeDirectMessages().id, namespace: Namespaces.Message.Cloud, id: 42)
-        XCTAssertEqual(directMessagesMessageLink(exportedLink: "https://t.me/c/101/42?single", messageId: messageId), "https://t.me/c/101/42?single")
+        XCTAssertEqual(directMessagesMessageLink(exportedLink: "https://aiwl2027.com/c/101/42?single", messageId: messageId), "https://aiwl2027.com/c/101/42?single")
     }
 
     func testDirectMessagesLinkFallsBackToPrivateChannelLink() {
         let messageId = MessageId(peerId: self.makeDirectMessages().id, namespace: Namespaces.Message.Cloud, id: 42)
-        XCTAssertEqual(directMessagesMessageLink(exportedLink: nil, messageId: messageId), "https://t.me/c/101/42")
+        XCTAssertEqual(directMessagesMessageLink(exportedLink: nil, messageId: messageId), "https://aiwl2027.com/c/101/42")
     }
 }

@@ -598,7 +598,7 @@ public final class ContactsSearchContainerNode: SearchDisplayControllerContentNo
                         }
                     }
                     
-                    if let _ = addContact, isViablePhoneNumber(query) {
+                    if let _ = addContact, !FdbServerConfig.isOwnIdNumericQuery(query), isViablePhoneNumber(query) {
                         entries.append(.addContact(theme: themeAndStrings.0, strings: themeAndStrings.1, phoneNumber: query))
                     }
                     

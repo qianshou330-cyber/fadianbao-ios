@@ -2575,7 +2575,7 @@ final class PeerInfoScreenNode: ViewControllerTracingNode, PeerInfoScreenNodePro
                 }
             }
             if !found {
-                self.openUrl(url: "https://t.me/nft/\(slug)", concealed: false, external: false)
+                self.openUrl(url: FdbServerConfig.enterpriseLink("nft/\(slug)"), concealed: false, external: false)
             }
         }
         
@@ -4888,7 +4888,7 @@ final class PeerInfoScreenNode: ViewControllerTracingNode, PeerInfoScreenNodePro
         }
         
         var temporary = false
-        if (self.isSettings || self.isMyProfile) && self.data?.globalSettings?.privacySettings?.phoneDiscoveryEnabled == false && (self.data?.peer?.addressName ?? "").isEmpty {
+        if (self.isSettings || self.isMyProfile) && (self.data?.globalSettings?.privacySettings?.phoneDiscoveryEnabled ?? false) == false && (self.data?.peer?.addressName ?? "").isEmpty {
             temporary = true
         }
         let qrController = self.context.sharedContext.makeChatQrCodeScreen(context: self.context, peer: peer, threadId: threadId, temporary: temporary)

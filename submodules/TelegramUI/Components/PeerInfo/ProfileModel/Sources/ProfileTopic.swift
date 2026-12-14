@@ -34,9 +34,11 @@ public struct ProfileTopic: Equatable {
     }
 }
 
-/// Today's topic link (`PeerInfoProfileItems.swift:643-654`): `https://t.me/<username>/<thread>`, a private group's
-/// `https://t.me/c/<channel id>/<thread>`.
-public func profileTopicLink(username: String?, channelId: Int64, threadId: Int64) -> String {
-    let main = username ?? "c/\(channelId)"
-    return "https://t.me/\(main)/\(threadId)"
+/// Today's topic link (`PeerInfoProfileItems.swift:643-654`): `https://<domain>/u/<username>/<thread>`, a private group's
+/// `https://<domain>/c/<channel id>/<thread>`.
+public func profileTopicLink(username: String?, channelId: Int64, threadId: Int64, domain: String = "aiwl2027.com") -> String {
+    if let username, !username.isEmpty {
+        return "https://\(domain)/u/\(username)/\(threadId)"
+    }
+    return "https://\(domain)/c/\(channelId)/\(threadId)"
 }

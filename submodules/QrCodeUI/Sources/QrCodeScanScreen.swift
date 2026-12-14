@@ -607,7 +607,7 @@ private final class QrCodeScanScreenNode: ViewControllerTracingNode, ASScrollVie
             guard let strongSelf = self else {
                 return
             }
-            let enterpriseDomain = FdbServerConfig.enterpriseLinkDomain
+            let enterpriseDomain = FdbServerConfig.enterpriseLinkDomain.lowercased()
             let filteredCodes: [CameraCode]
             switch strongSelf.subject {
                 case .authTransfer:
@@ -619,19 +619,23 @@ private final class QrCodeScanScreenNode: ViewControllerTracingNode, ASScrollVie
                     filteredCodes = codes.filter {
                         let lower = $0.message.lowercased()
                         return lower.hasPrefix("https://\(enterpriseDomain)/")
+                            || lower.hasPrefix("http://\(enterpriseDomain)/")
                             || lower.hasPrefix("\(enterpriseDomain)/")
                             || lower.hasPrefix("https://aiwl2027.com/")
+                            || lower.hasPrefix("http://aiwl2027.com/")
                             || lower.hasPrefix("aiwl2027.com/")
+                            || lower.hasPrefix("https://www.aiwl2027.com/")
+                            || lower.hasPrefix("http://www.aiwl2027.com/")
+                            || lower.hasPrefix("www.aiwl2027.com/")
                             || lower.hasPrefix("https://fdb.im/")
+                            || lower.hasPrefix("http://fdb.im/")
                             || lower.hasPrefix("fdb.im/")
+                            || lower.hasPrefix("https://www.fdb.im/")
+                            || lower.hasPrefix("www.fdb.im/")
                             || lower.hasPrefix("https://fadianbao.im/")
+                            || lower.hasPrefix("http://fadianbao.im/")
                             || lower.hasPrefix("fadianbao.im/")
-                            || lower.hasPrefix("https://dl.aiwl2027.com/")
-                            || lower.hasPrefix("dl.aiwl2027.com/")
                             || lower.hasPrefix("fdb://")
-                            || lower.hasPrefix("https://t.me/")
-                            || lower.hasPrefix("t.me/")
-                            || lower.hasPrefix("tg://")
                     }
                 case .cryptoAddress:
                     filteredCodes = codes.filter { normalizedTonQrValue($0.message) != nil }

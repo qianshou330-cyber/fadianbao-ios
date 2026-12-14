@@ -218,7 +218,7 @@ extension PeerInfoScreenNode {
         if value.hasPrefix("https://") {
             url = value
         } else {
-            url = "https://t.me/\(value)"
+            url = FdbServerConfig.peerLink(value)
         }
         
         let openShare: (TelegramCollectibleItemInfo?) -> Void = { [weak self] collectibleItemInfo in
@@ -290,7 +290,7 @@ extension PeerInfoScreenNode {
         }
         
         if let pathComponents = URL(string: url)?.pathComponents, pathComponents.count >= 2, !pathComponents[1].isEmpty {
-            let namePart = pathComponents[1]
+            let namePart = (pathComponents[1] == "u" && pathComponents.count >= 3 && !pathComponents[2].isEmpty) ? pathComponents[2] : pathComponents[1]
             progress?.set(.single(true))
             let _ = (self.context.sharedContext.makeCollectibleItemInfoScreenInitialData(context: self.context, peerId: self.peerId, subject: .username(namePart))
             |> deliverOnMainQueue).start(next: { [weak self] initialData in

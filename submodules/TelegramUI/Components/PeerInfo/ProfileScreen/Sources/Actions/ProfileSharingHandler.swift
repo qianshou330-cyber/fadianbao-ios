@@ -84,9 +84,9 @@ final class ProfileSharingHandler: ProfileActionHandler {
             // Today's `openShareLink`: the share sheet for a link (a gift collection's).
             self.presentLinkShare(url: url, collectibleItemInfo: nil)
         case .shareBot:
-            // Today's `openShareBot`: the bot's t.me link.
+            // Today's `openShareBot`: the bot's enterprise link.
             if case let .user(user) = self.environment.userPeer, let username = user.addressName {
-                self.presentLinkShare(url: "https://t.me/\(username)", collectibleItemInfo: nil)
+                self.presentLinkShare(url: FdbServerConfig.peerLink(username), collectibleItemInfo: nil)
             }
         default:
             return false
@@ -212,7 +212,7 @@ final class ProfileSharingHandler: ProfileActionHandler {
     private func openUsername(_ value: String, isMainUsername: Bool) {
         let environment = self.environment
         let context = environment.context
-        let url = value.hasPrefix("https://") ? value : "https://t.me/\(value)"
+        let url = value.hasPrefix("https://") ? value : FdbServerConfig.peerLink(value)
         let openShare: (TelegramCollectibleItemInfo?) -> Void = { [weak self] collectibleItemInfo in
             self?.presentLinkShare(url: url, collectibleItemInfo: collectibleItemInfo)
         }
@@ -220,7 +220,8 @@ final class ProfileSharingHandler: ProfileActionHandler {
             openShare(nil)
             return
         }
-        let _ = (context.sharedContext.makeCollectibleItemInfoScreenInitialData(context: context, peerId: peerId, subject: .username(pathComponents[1]))
+        let usernameComponent = (pathComponents[1] == "u" && pathComponents.count >= 3 && !pathComponents[2].isEmpty) ? pathComponents[2] : pathComponents[1]
+        let _ = (context.sharedContext.makeCollectibleItemInfoScreenInitialData(context: context, peerId: peerId, subject: .username(usernameComponent))
         |> take(1)
         |> deliverOnMainQueue).startStandalone(next: { [weak environment] initialData in
             guard let environment else {
@@ -273,17 +274,17 @@ final class ProfileSharingHandler: ProfileActionHandler {
         guard let threadId = self.environment.threadId, case let .channel(channel) = self.environment.data?.peer else {
             return nil
         }
-        return profileTopicLink(username: channel.addressName, channelId: channel.id.id._internalGetInt64Value(), threadId: threadId)
+        return profileTopicLink(username: channel.addressName, channelId: channel.id.id._internalGetInt64Value(), threadId: threadId, domain: FdbServerConfig.enterpriseLinkDomain)
     }
 
-    /// A group's or channel's link (today's `openPeerInfoContextMenu(.link(customLink: nil))`): `https://t.me/<name>` and
+    /// A group's or channel's link (today's `openPeerInfoContextMenu(.link(customLink: nil))`): enterprise peer link and
     /// "Link copied".
     private func copyGroupLink() {
         let environment = self.environment
         guard let username = environment.data?.peer?.addressName else {
             return
         }
-        UIPasteboard.general.string = "https://t.me/\(username)"
+        UIPasteboard.general.string = FdbServerConfig.peerLink(username)
         environment.toast(.linkCopied(title: nil, text: environment.presentationData.strings.Conversation_LinkCopied))
     }
 

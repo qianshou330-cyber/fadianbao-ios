@@ -5442,7 +5442,7 @@ public final class PeerInfoStoryPaneNode: ASDisplayNode, PeerInfoPaneNode, ASScr
             }
             
             let shareController = self.context.sharedContext.makeShareScreen(context: self.context, params: ShareControllerParams(
-                subject: .url("https://t.me/\(urlBase)/a/\(id)"),
+                subject: .url(FdbServerConfig.enterpriseLink("\(urlBase)/a/\(id)")),
                 externalShare: false,
                 actionCompleted: { [weak self] in
                     guard let self else {

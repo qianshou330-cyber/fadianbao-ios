@@ -1858,20 +1858,17 @@ private class QrContentNode: ASDisplayNode, ContentNode {
             self.addSubnode(codeAnimatedIconNode)
         }
         
-        let enterpriseDomain = FdbServerConfig.enterpriseLinkDomain
         var codeLink: String
         if let addressName = peer.addressName, !addressName.isEmpty {
-            codeLink = "https://\(enterpriseDomain)/u/\(addressName)"
+            codeLink = FdbServerConfig.peerLink(addressName)
         } else if case let .user(peer) = peer {
-            let rawPhone = peer.phone ?? ""
-            let formattedPhone = (rawPhone.count == 11 && rawPhone.first == "1" && rawPhone.allSatisfy({ $0.isNumber })) ? "86\(rawPhone)" : rawPhone
-            codeLink = "https://\(enterpriseDomain)/+\(formattedPhone)"
+            codeLink = FdbServerConfig.phoneLink(peer.phone ?? "")
         } else if case .channel = peer {
-            codeLink = "https://\(enterpriseDomain)/c/\(peer.id.id._internalGetInt64Value())"
+            codeLink = FdbServerConfig.channelLink(peer.id.id._internalGetInt64Value())
         } else {
             codeLink = ""
         }
-        if let threadId = threadId {
+        if let threadId = threadId, !codeLink.isEmpty {
             codeLink += "/\(threadId)"
         }
         
@@ -1903,7 +1900,7 @@ private class QrContentNode: ASDisplayNode, ContentNode {
             
             self.codeImageNode.alpha = 0.0
             
-            self.codeMarkersNode.setSignal(qrCode(string: "https://t.me/contact/000000:abcdef", color: .black, backgroundColor: nil, icon: .cutout, ecl: "Q", onlyMarkers: true) |> map { $0.1 }, attemptSynchronously: true)
+            self.codeMarkersNode.setSignal(qrCode(string: FdbServerConfig.contactTokenPlaceholder(), color: .black, backgroundColor: nil, icon: .cutout, ecl: "Q", onlyMarkers: true) |> map { $0.1 }, attemptSynchronously: true)
         }
     }
     
@@ -2627,7 +2624,7 @@ private class MessageContentNode: ASDisplayNode, ContentNode {
         
         let link: String
         if let message = self.messages.first, let chatPeer = message.peers[message.id.peerId] as? TelegramChannel, message.id.namespace == Namespaces.Message.Cloud, let addressName = chatPeer.addressName, !addressName.isEmpty {
-            link = "t.me/\(addressName)/\(message.id.id)"
+            link = "\(FdbServerConfig.enterpriseLinkDomain)/u/\(addressName)/\(message.id.id)"
         } else {
             link = ""
         }

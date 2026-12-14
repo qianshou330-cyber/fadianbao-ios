@@ -655,19 +655,17 @@ func infoItems(
         let ItemCommunity = 12
         
         if let _ = data.threadData {
-            let mainUsername: String
-            if let addressName = channel.addressName {
-                mainUsername = addressName
-            } else {
-                mainUsername = "c/\(channel.id.id._internalGetInt64Value())"
-            }
-            
             var threadId: Int64 = 0
             if case let .replyThread(message) = chatLocation {
                 threadId = message.threadId
             }
             
-            let linkText = "https://t.me/\(mainUsername)/\(threadId)"
+            let linkText: String
+            if let addressName = channel.addressName, !addressName.isEmpty {
+                linkText = FdbServerConfig.peerLink(addressName, threadId: threadId)
+            } else {
+                linkText = FdbServerConfig.channelLink(channel.id.id._internalGetInt64Value(), threadId: threadId)
+            }
             
             items[currentPeerInfoSection]!.append(
                 PeerInfoScreenLabeledValueItem(
@@ -710,7 +708,7 @@ func infoItems(
                     PeerInfoScreenLabeledValueItem(
                         id: ItemUsername,
                         label: presentationData.strings.Channel_LinkItem,
-                        text: "https://t.me/\(mainUsername)",
+                        text: FdbServerConfig.peerLink(mainUsername),
                         additionalText: additionalUsernames,
                         textColor: .accent,
                         icon: .qrCode,

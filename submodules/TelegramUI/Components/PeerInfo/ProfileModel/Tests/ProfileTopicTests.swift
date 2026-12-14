@@ -38,15 +38,15 @@ final class ProfileTopicTests: XCTestCase {
 
     /// Today's link: the username's, else the private `c/<id>` form, then the thread.
     func test_topicLink_publicAndPrivate() {
-        XCTAssertEqual(profileTopicLink(username: "myforum", channelId: 123, threadId: 5), "https://t.me/myforum/5")
-        XCTAssertEqual(profileTopicLink(username: nil, channelId: 123, threadId: 5), "https://t.me/c/123/5")
+        XCTAssertEqual(profileTopicLink(username: "myforum", channelId: 123, threadId: 5), "https://aiwl2027.com/u/myforum/5")
+        XCTAssertEqual(profileTopicLink(username: nil, channelId: 123, threadId: 5), "https://aiwl2027.com/c/123/5")
     }
 
     func test_topicContent_publicLinkOnly() {
         var group = ProfileGroupSnapshot(isForum: true, description: "About")
         group.topic = self.topic(isPublic: true)
         let c = profileContent(self.snapshot(group: group))
-        XCTAssertEqual(c.infoRows, [.topicLink("https://t.me/myforum/5")])
+        XCTAssertEqual(c.infoRows, [.topicLink("https://aiwl2027.com/u/myforum/5")])
         XCTAssertNil(c.infoFooter)
     }
 
@@ -54,7 +54,7 @@ final class ProfileTopicTests: XCTestCase {
         var group = ProfileGroupSnapshot(isForum: true)
         group.topic = self.topic(isPublic: false)
         let c = profileContent(self.snapshot(group: group))
-        XCTAssertEqual(c.infoRows, [.topicLink("https://t.me/c/123/5")])
+        XCTAssertEqual(c.infoRows, [.topicLink("https://aiwl2027.com/c/123/5")])
         XCTAssertEqual(c.infoFooter, .privateShareLinkInfo)
     }
 
@@ -69,7 +69,7 @@ final class ProfileTopicTests: XCTestCase {
 
     /// Today's link row: the tap shares the link, the long press copies it, the icon shows the topic's QR.
     func test_topicLinkRow_interaction() {
-        let interaction = profileRowInteraction(.topicLink("https://t.me/myforum/5"), context: ProfileRowContext(accountIsFromUS: false, birthdayGiftAllowed: false, canTranslateBio: false))
+        let interaction = profileRowInteraction(.topicLink("https://aiwl2027.com/u/myforum/5"), context: ProfileRowContext(accountIsFromUS: false, birthdayGiftAllowed: false, canTranslateBio: false))
         XCTAssertEqual(interaction.tap, .perform(.shareTopicLink))
         XCTAssertEqual(interaction.menu, [.item(ProfileMenuItem(kind: .copyGroupLink, action: .copyTopicLink))])
         XCTAssertEqual(interaction.iconAction, .showQrCode)

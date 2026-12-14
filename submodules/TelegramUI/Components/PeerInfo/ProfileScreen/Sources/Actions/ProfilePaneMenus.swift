@@ -334,7 +334,7 @@ final class ProfilePaneMenus: ProfileActionHandler {
         // Another user's collection is shared by its owner's username.
         var shareCollectionLink: String?
         if let collectionId = giftsContext.collectionId, let addressName = data.peer?.addressName, !addressName.isEmpty {
-            shareCollectionLink = "https://t.me/\(addressName)/c/\(collectionId)"
+            shareCollectionLink = FdbServerConfig.enterpriseLink("\(addressName)/c/\(collectionId)")
         }
         let isInAll: Bool
         var collectionId: Int32?

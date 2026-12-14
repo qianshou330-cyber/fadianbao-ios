@@ -15,7 +15,7 @@ extension SettingsScreen {
             return
         }
         var temporary = false
-        if data.globalSettings?.privacySettings?.phoneDiscoveryEnabled == false && (peer.addressName ?? "").isEmpty {
+        if (data.globalSettings?.privacySettings?.phoneDiscoveryEnabled ?? false) == false && (peer.addressName ?? "").isEmpty {
             temporary = true
         }
         let qrController = self.context.sharedContext.makeChatQrCodeScreen(context: self.context, peer: peer, threadId: nil, temporary: temporary)

@@ -95,10 +95,6 @@ final class QrStudioScreenComponent: Component {
         private let contactTokenDisposable = MetaDisposable()
         private var contactTokenGeneration = 0
         private var contactTokenStaleAttempt = 0
-        private lazy var placeholderContactLink: String = {
-            let alphabet = Array("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789")
-            return "https://t.me/contact/" + String((0 ..< 32).map { _ in alphabet.randomElement()! })
-        }()
         private var didRequestContactToken = false
 
         private let pan = QrStudioPan()
@@ -1965,11 +1961,11 @@ final class QrStudioScreenComponent: Component {
             let peer = component.peer
             var link: String
             if let addressName = peer.addressName, !addressName.isEmpty {
-                link = "https://t.me/\(addressName)"
+                link = FdbServerConfig.peerLink(addressName)
             } else if case let .user(user) = peer {
-                link = "https://t.me/+\(user.phone ?? "")"
+                link = FdbServerConfig.phoneLink(user.phone ?? "")
             } else if case .channel = peer {
-                link = "https://t.me/c/\(peer.id.id._internalGetInt64Value())"
+                link = FdbServerConfig.channelLink(peer.id.id._internalGetInt64Value())
             } else {
                 link = ""
             }
@@ -2260,10 +2256,7 @@ final class QrStudioScreenComponent: Component {
             let isDark = !backdrop.isLight
             let glassTint = QrStudioGlass.tint(backdrop)
             let ink = self.look.ink
-            var link = self.link(component: component)
-            if link.isEmpty && component.temporary {
-                link = self.placeholderContactLink
-            }
+            let link = self.link(component: component)
 
             var username: String?
             if let addressName = component.peer.addressName, !addressName.isEmpty {

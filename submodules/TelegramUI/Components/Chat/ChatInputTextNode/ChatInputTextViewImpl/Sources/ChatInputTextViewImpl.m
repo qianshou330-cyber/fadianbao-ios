@@ -156,6 +156,9 @@
 }
 
 - (NSArray *)keyCommands {
+    if (self.markedTextRange != nil) {
+        return @[];
+    }
     UIKeyCommand *plainReturn = [UIKeyCommand keyCommandWithInput:@"\r" modifierFlags:kNilOptions action:@selector(handleReturn:)];
     UIKeyCommand *cmdReturn = [UIKeyCommand keyCommandWithInput:@"\r" modifierFlags:UIKeyModifierCommand action:@selector(handleReturn:)];
     return @[
@@ -165,6 +168,9 @@
 }
 
 - (void)handleReturn:(UIKeyCommand *)__unused sender {
+    if (self.markedTextRange != nil) {
+        return;
+    }
     UIKeyModifierFlags modifierFlags = 0;
     if ([sender isKindOfClass:[UIKeyCommand class]]) {
         modifierFlags = sender.modifierFlags;

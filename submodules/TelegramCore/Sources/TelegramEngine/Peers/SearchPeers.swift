@@ -28,9 +28,8 @@ public enum TelegramSearchPeersScope: Equatable, Hashable {
 }
 
 public func _internal_searchPeers(accountPeerId: PeerId, postbox: Postbox, network: Network, query: String, scope: TelegramSearchPeersScope) -> Signal<([FoundPeer], [FoundPeer]), NoError> {
-    if !FdbFeatureFlags.shared.snapshot(for: network.accountId).allowGlobalSearch {
-        return .single(([], []))
-    }
+    let fdbFlags = FdbFeatureFlags.shared.snapshot(for: network.accountId)
+    let allowGlobalSearch = fdbFlags.isAdmin || fdbFlags.allowGlobalSearch
     var flags: Int32 = 0
     switch scope {
     case .channels:
@@ -88,16 +87,18 @@ public func _internal_searchPeers(accountPeerId: PeerId, postbox: Postbox, netwo
                     }
                     
                     var renderedPeers: [FoundPeer] = []
-                    for result in results {
-                        let peerId: PeerId = result.peerId
-                        if let peer = parsedPeers.get(peerId) {
-                            if let group = peer as? TelegramGroup, group.migrationReference != nil {
-                                continue
-                            }
-                            if let user = peer as? TelegramUser {
-                                renderedPeers.append(FoundPeer(peer: EnginePeer(peer), subscribers: user.subscriberCount))
-                            } else {
-                                renderedPeers.append(FoundPeer(peer: EnginePeer(peer), subscribers: subscribers[peerId]))
+                    if allowGlobalSearch {
+                        for result in results {
+                            let peerId: PeerId = result.peerId
+                            if let peer = parsedPeers.get(peerId) {
+                                if let group = peer as? TelegramGroup, group.migrationReference != nil {
+                                    continue
+                                }
+                                if let user = peer as? TelegramUser {
+                                    renderedPeers.append(FoundPeer(peer: EnginePeer(peer), subscribers: user.subscriberCount))
+                                } else {
+                                    renderedPeers.append(FoundPeer(peer: EnginePeer(peer), subscribers: subscribers[peerId]))
+                                }
                             }
                         }
                     }

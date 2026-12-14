@@ -1207,8 +1207,14 @@ public func deviceContactInfoController(context: ShareControllerAccountContext, 
                             case let .create(peer, _, share, shareViaException, _):
                                 if share, filteredPhoneNumbers.count <= 1, let peer = peer {
                                     addContactDisposable.set((context.engine.contacts.addContactInteractively(peerId: peer.id, firstName: composedContactData.basicData.firstName, lastName: composedContactData.basicData.lastName, phoneNumber: filteredPhoneNumbers.first?.value ?? "", noteText: "", noteEntities: [], addToPrivacyExceptions: shareViaException && addToPrivacyExceptions)
-                                    |> deliverOnMainQueue).start(error: { _ in
-                                        presentControllerImpl?(textAlertController(context: context, updatedPresentationData: (environment.presentationData, updatedPresentationData), title: nil, text: presentationData.strings.Login_UnknownError, actions: [TextAlertAction(type: .defaultAction, title: presentationData.strings.Common_OK, action: {})]), nil)
+                                    |> deliverOnMainQueue).start(error: { error in
+                                        updateState { state in
+                                            var state = state
+                                            state.savingData = false
+                                            return state
+                                        }
+                                        let errorText = (error == .disabledByAdmin) ? "管理员已关闭添加联系人功能" : presentationData.strings.Login_UnknownError
+                                        presentControllerImpl?(textAlertController(context: context, updatedPresentationData: (environment.presentationData, updatedPresentationData), title: nil, text: errorText, actions: [TextAlertAction(type: .defaultAction, title: presentationData.strings.Common_OK, action: {})]), nil)
                                     }, completed: {
                                         let _ = (contactDataManager.createContactWithData(composedContactData)
                                         |> deliverOnMainQueue).start(next: { contactIdAndData in
@@ -1256,7 +1262,6 @@ public func deviceContactInfoController(context: ShareControllerAccountContext, 
                                 }
                                 
                                 return context.engine.contacts.importContact(firstName: composedContactData.basicData.firstName, lastName: composedContactData.basicData.lastName, phoneNumber: filteredPhoneNumbers[0].value, noteText: "", noteEntities: [])
-                                |> castError(AddContactError.self)
                                 |> mapToSignal { peerId -> Signal<(DeviceContactStableId, DeviceContactExtendedData, EnginePeer?)?, AddContactError> in
                                     if let peerId = peerId {
                                         return context.engine.data.get(TelegramEngine.EngineData.Item.Peer.Peer(id: peerId))
@@ -1283,6 +1288,14 @@ public func deviceContactInfoController(context: ShareControllerAccountContext, 
                             }
                             completed?()
                             dismissImpl?(true)
+                        }, error: { error in
+                            updateState { state in
+                                var state = state
+                                state.savingData = false
+                                return state
+                            }
+                            let errorText = (error == .disabledByAdmin) ? "管理员已关闭添加联系人功能" : presentationData.strings.Login_UnknownError
+                            presentControllerImpl?(textAlertController(context: context, updatedPresentationData: (environment.presentationData, updatedPresentationData), title: nil, text: errorText, actions: [TextAlertAction(type: .defaultAction, title: presentationData.strings.Common_OK, action: {})]), nil)
                         })
                     }
                 }

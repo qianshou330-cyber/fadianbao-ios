@@ -311,7 +311,7 @@ final class ProfileScreenComponent: Component {
             case let .groupLink(main, additional):
                 // Today's group link (`PeerInfoProfileItems.swift:687-723`): the URL in the accent colour, "also @…".
                 label = strings.Channel_LinkItem
-                value = "https://t.me/\(main)"
+                value = FdbServerConfig.peerLink(main)
                 valueText = NSAttributedString(string: value, attributes: ProfileInfoCardView.valueAttributes(color: colors.accentAction))
                 extra = additional.isEmpty ? nil : strings.Profile_AdditionalUsernames(additional.map { "@\($0)" }.joined(separator: ", ")).string
                 if let extra {

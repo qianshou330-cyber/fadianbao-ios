@@ -133,6 +133,9 @@ final class QrStudioCardComponent: Component {
     final class View: UIView {
         private let backgroundView = UIView()
         private let codeView = QrStudioCodeView()
+        private let loadingPlaceholderView = UIView()
+        private let loadingBlurView = UIVisualEffectView(effect: UIBlurEffect(style: .systemThinMaterialLight))
+        private let loadingIndicator = UIActivityIndicatorView(style: .medium)
         private let usernameLabel = UILabel()
         private let timerText = ComponentView<Empty>()
         private var timerLabel: UIView?
@@ -153,6 +156,17 @@ final class QrStudioCardComponent: Component {
             self.backgroundView.layer.cornerCurve = .continuous
             self.addSubview(self.backgroundView)
             self.addSubview(self.codeView)
+
+            self.loadingPlaceholderView.layer.cornerRadius = 18.0
+            self.loadingPlaceholderView.layer.cornerCurve = .continuous
+            self.loadingPlaceholderView.clipsToBounds = true
+            self.loadingPlaceholderView.isUserInteractionEnabled = false
+            self.loadingPlaceholderView.isHidden = true
+            self.loadingBlurView.isUserInteractionEnabled = false
+            self.loadingPlaceholderView.addSubview(self.loadingBlurView)
+            self.loadingIndicator.hidesWhenStopped = true
+            self.loadingPlaceholderView.addSubview(self.loadingIndicator)
+            self.addSubview(self.loadingPlaceholderView)
 
             self.usernameLabel.textAlignment = .center
             self.usernameLabel.adjustsFontSizeToFitWidth = true
@@ -250,10 +264,13 @@ final class QrStudioCardComponent: Component {
                 self.animateBounce()
             }
 
+            let hadMatrix = self.matrix != nil
             if self.matrixLink != component.link {
                 self.matrixLink = component.link
                 if !component.link.isEmpty, let matrix = qrCodeMatrix(string: component.link, ecl: "Q") {
                     self.matrix = matrix
+                } else if component.link.isEmpty {
+                    self.matrix = nil
                 }
             }
 
@@ -275,7 +292,22 @@ final class QrStudioCardComponent: Component {
             }
 
             let codeSide = QrStudioCardMetrics.codeSide
-            self.codeView.frame = CGRect(x: (size.width - codeSide) * 0.5, y: 50.0, width: codeSide, height: codeSide)
+            let codeFrame = CGRect(x: (size.width - codeSide) * 0.5, y: 50.0, width: codeSide, height: codeSide)
+            self.codeView.frame = codeFrame
+            let isWaitingForLink = self.matrix == nil
+            self.loadingPlaceholderView.frame = codeFrame
+            self.loadingBlurView.frame = self.loadingPlaceholderView.bounds
+            self.loadingPlaceholderView.backgroundColor = component.ink.uiColor.withAlphaComponent(0.08)
+            self.loadingIndicator.color = component.ink.uiColor.withAlphaComponent(0.65)
+            self.loadingIndicator.center = CGPoint(x: codeSide * 0.5, y: codeSide * 0.5)
+            self.loadingPlaceholderView.isHidden = !isWaitingForLink
+            if isWaitingForLink {
+                if !self.loadingIndicator.isAnimating {
+                    self.loadingIndicator.startAnimating()
+                }
+            } else if self.loadingIndicator.isAnimating {
+                self.loadingIndicator.stopAnimating()
+            }
             let usernameFont = Font.with(size: 24.0, design: .round, weight: .bold)
             let usernameMidY = (50.0 + codeSide + size.height) * 0.5
             let usernameBaseline = usernameMidY + usernameFont.capHeight * 0.5
@@ -288,6 +320,9 @@ final class QrStudioCardComponent: Component {
             self.updateFill(component: component, previousInk: previousComponent?.ink, size: size, animated: animated)
             let linkChanged = previousComponent.flatMap { $0.link != component.link } ?? false
             self.applyInk(component: component, animated: animated, animatesCode: linkChanged && component.animatesLinkChange)
+            if !hadMatrix && self.matrix != nil && component.animatesLinkChange {
+                self.codeView.playReveal(delay: 0.0)
+            }
 
             return size
         }

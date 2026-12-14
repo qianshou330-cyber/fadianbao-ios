@@ -229,14 +229,10 @@ private func makeInternalUrlHandler(
 }
 
 private let internetSchemes: [String] = ["http", "https"]
-private let telegramMeHosts: [String] = ["t.me", "telegram.me", "telegram.dog"]
 
 private func isInternalEnterpriseLinkUrl(_ parsedUrl: URL) -> Bool {
     guard let host = parsedUrl.host?.lowercased(), !host.isEmpty else {
         return false
-    }
-    if telegramMeHosts.contains(host) {
-        return true
     }
     let enterprise = FdbServerConfig.enterpriseLinkDomain.lowercased()
     let isEnterpriseHost = host == "aiwl2027.com"
@@ -244,7 +240,6 @@ private func isInternalEnterpriseLinkUrl(_ parsedUrl: URL) -> Bool {
         || host == "fdb.im"
         || host == "www.fdb.im"
         || host == "fadianbao.im"
-        || host == "dl.aiwl2027.com"
         || (!enterprise.isEmpty && host == enterprise)
     guard isEnterpriseHost else {
         return false

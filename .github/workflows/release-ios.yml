@@ -4,13 +4,13 @@ on:
   workflow_dispatch:
     inputs:
       version:
-        description: "Release version (e.g. 4.0.13)"
+        description: "Release version (e.g. 4.0.14)"
         required: false
-        default: "4.0.13"
+        default: "4.0.14"
       build_number:
-        description: "Numeric build number (e.g. 4000013)"
+        description: "Numeric build number (e.g. 4000014)"
         required: false
-        default: "4000013"
+        default: "4000014"
       publish_release:
         description: "Publish GitHub Release with unsigned arm64 IPA and SHA256SUMS"
         type: boolean
@@ -70,8 +70,8 @@ jobs:
           FDB_MTPROTO_PORT: ${{ secrets.FDB_MTPROTO_PORT }}
           FDB_PUBLIC_BASE_URL: ${{ secrets.FDB_PUBLIC_BASE_URL }}
           FDB_RSA_PUBKEY_PEM: ${{ secrets.FDB_RSA_PUBKEY_PEM }}
-          FDB_APP_VERSION: ${{ inputs.version || '4.0.13' }}
-          FDB_VERSION_CODE: ${{ inputs.build_number || '4000013' }}
+          FDB_APP_VERSION: ${{ inputs.version || '4.0.14' }}
+          FDB_VERSION_CODE: ${{ inputs.build_number || '4000014' }}
         run: |
           set -e
           cd /Users/Shared/fadianbao-ios
@@ -408,6 +408,23 @@ jobs:
           assert ats.get("NSAllowsLocalNetworking") is True, f"Expected NSAllowsLocalNetworking=True, got {ats}"
           print("Verified tightened ATS policy:", ats)
           PY
+          ENT_FILE=$(find bazel-out -name "TelegramEntitlements.entitlements" | head -n 1 || true)
+          if [ -n "$ENT_FILE" ] && [ -f "$ENT_FILE" ]; then
+            python3 - "$ENT_FILE" <<'PY'
+          import plistlib, sys
+          with open(sys.argv[1], "rb") as f:
+              ent = plistlib.load(f)
+          domains = ent.get("com.apple.developer.associated-domains", [])
+          print("Verified Associated Domains entitlements:", domains)
+          assert "applinks:aiwl2027.com" in domains, f"Missing applinks:aiwl2027.com in {domains}"
+          assert "applinks:www.aiwl2027.com" in domains, f"Missing applinks:www.aiwl2027.com in {domains}"
+          for forbidden in ("applinks:t.me", "applinks:telegram.me"):
+              assert forbidden not in domains, f"Forbidden official domain {forbidden} in {domains}"
+          PY
+          else
+            echo "ERROR: Could not locate TelegramEntitlements.entitlements under bazel-bin!"
+            exit 1
+          fi
           lipo -info "${APP_DIR}/${EXEC_NAME}" | grep -q "arm64"
 
           DSYM_IN_IPA=$(find "${VERIFY_DIR}" -name "*.dSYM" | wc -l | tr -d ' ')
@@ -565,9 +582,9 @@ jobs:
             "- **应用标识**：\`com.fadianbao.im\`（发电报 · 仅注册 \`fdb://\` 协议，与官方 Telegram 零冲突共存）" \
             "- **架构**：原生 Swift/ObjC \`arm64\`（\`${FDB_IPA_SUFFIX}\` 纯净单主包 IPA，已彻底清除主程序与 6 个 Framework 的 Mach-O \`LC_CODE_SIGNATURE\`、\`_CodeSignature\` 与占位 \`embedded.mobileprovision\`，并通过 CI \`com.resign.gate.test\` 7/7 递归重签名严格验签门禁）" \
             "- **核心升级特性 (${TAG})**：" \
-            "  - **恢复隐私与安全「手机号码（隐藏手机号）」+ 移除 1v1「禁止分享」付费墙**：隐私页恢复手机号码可见性与发现范围完整控制并杜绝空号畸形链接；1v1 私聊支持直接开启「禁止分享/防转发」；陌生人私聊默认开启并对已认证管理员与管理员自身豁免，补齐 \`PEER_STRANGER_DM_DISABLED\` 中文错误提示" \
-            "  - **媒体 CDN 断点续传与容灾加固 + 建群/DoH/内存/缓存专项修复**：修复大文件/视频断点续传 99% 卡死（首包 206 立即上报 \`resourceSizeUpdated\`）与 CDN 403 \`exp\` 过期精准判定熔断切备；建群/建频道兜底解析 \`chats.first\` 并补齐失败弹窗与按钮态恢复；DoH TXT 支持 \`beacon=\`/\`url=\` 间接信标；账号登出彻底释放保活 \`WKWebView\`；缓存上限与保留时长修改即时生效" \
-            "  - **极简界面 + 品牌去尾 + 全量汉化补齐**：隐藏附件栏「位置」「联系人」、设置搜索废弃项及未支持的加密聊天/礼物/Boost/支付入口；全仓替换残留 \`t.me/\`/\`telegram.org\`/\`@SpamBot\`/\`Telegram Notifications\`；批量清零 \`zh-Hans.lproj\` 全部未汉化词条与品牌词" \
+            "  - **名片二维码与资料分享链接 100% 切换自有域名（零 t.me 穿帮）**：\`QrStudioScreen\`、\`ChatQrCodeScreen\` 及全部资料/频道/话题/分享链路统一切换至 \`FdbServerConfig\` 企业自有域名（\`https://aiwl2027.com/u/...\`、\`/+...\`、\`/c/...\`）；临时联系人二维码加载态改为模糊骨架不再渲染虚假可扫占位码；隐私未加载时默认走临时 contact token 杜绝手机号暴露" \
+            "  - **Universal Links 一步直达 + 扫码与推送安全加固**：为 \`com.fadianbao.im\` 启用 \`com.apple.developer.associated-domains\`（\`applinks:aiwl2027.com\` / \`applinks:www.aiwl2027.com\`）；清理 \`UrlHandling\`/\`OpenUrl\`/\`QrCodeScanScreen\` 中官方 \`t.me\` 与下载站 \`dl.aiwl2027.com\` 误配并补齐 \`www.aiwl2027.com\` 与 \`http://\` 扫码识别；清理 \`Info.plist\` 残留 scheme；\`NotificationService\` 收到明文推送零延迟放行" \
+            "  - **硬件键盘中文 IME + 自有 ID 搜索 + 联系人体验优化**：修复硬件键盘中文 IME 选词回车误发消息；搜索 6~8 位纯数字自有 ID 不再弹出误导性「通过手机号添加」卡片；全局搜索关闭时保留本地联系人结果；添加/导入联系人受限时返回明确中文提示；冷启动陌生人私信默认开启并清理残留 \`@BotFather\` 文案" \
             "- **安装包体积**：${SIZE}" \
             "- **SHA-256**：\`${SHA}\`" \
             > /tmp/ios_release_notes.md
@@ -588,7 +605,7 @@ jobs:
 
   verify-simulator-screenshots:
     if: ${{ inputs.skip_simulator_screenshots != true }}
-    name: Verify iOS Simulator (Cold-Start Fault Gate + 41 Real Screenshots, ios_sim_arm64)
+    name: Verify iOS Simulator (Cold-Start Fault Gate + 42 Real Screenshots + QR Gate, ios_sim_arm64)
     runs-on: xcode-27
     timeout-minutes: 240
 
@@ -632,8 +649,8 @@ jobs:
           FDB_MTPROTO_PORT: ${{ secrets.FDB_MTPROTO_PORT }}
           FDB_PUBLIC_BASE_URL: ${{ secrets.FDB_PUBLIC_BASE_URL }}
           FDB_RSA_PUBKEY_PEM: ${{ secrets.FDB_RSA_PUBKEY_PEM }}
-          FDB_APP_VERSION: ${{ inputs.version || '4.0.13' }}
-          FDB_VERSION_CODE: ${{ inputs.build_number || '4000013' }}
+          FDB_APP_VERSION: ${{ inputs.version || '4.0.14' }}
+          FDB_VERSION_CODE: ${{ inputs.build_number || '4000014' }}
         run: |
           set -e
           cd /Users/Shared/fadianbao-ios-sim
@@ -1149,8 +1166,54 @@ jobs:
             capture_screen "38_r6_service_notifications_777000.png" "service_notifications_777000" 12 "" "" "" ""
             # Round 13: Redacted Diagnostics JSON preview in Settings
             capture_screen "39_r13_settings_diagnostics.png" "settings_diagnostics" 12 "" "" "" ""
+            # Round 15: QrStudioScreen capture + QR payload gate (must be aiwl2027.com, zero t.me)
+            capture_screen "40_r15_qr_studio.png" "qr_studio" 14 "" "" "" ""
+            if [ -s "${SHOTS_DIR}/40_r15_qr_studio.png" ]; then
+              QR_DECODED=""
+              if command -v zbarimg >/dev/null 2>&1; then
+                QR_DECODED=$(zbarimg -q --raw "${SHOTS_DIR}/40_r15_qr_studio.png" 2>/dev/null | head -n 1 || true)
+              fi
+              if [ -z "$QR_DECODED" ]; then
+                QR_DECODED=$(swift - "${SHOTS_DIR}/40_r15_qr_studio.png" <<'SWIFT' 2>/dev/null || true
+          import Foundation
+          import Vision
+          import ImageIO
 
-            dump_fdbsim_logs "Phase 2 Member: 3-Tab / Settings Mini Apps / 777000 / Diagnostics"
+          guard CommandLine.arguments.count > 1 else { exit(0) }
+          let url = URL(fileURLWithPath: CommandLine.arguments[1])
+          guard let src = CGImageSourceCreateWithURL(url as CFURL, nil),
+                let cgImage = CGImageSourceCreateImageAtIndex(src, 0, nil) else {
+              exit(0)
+          }
+          let request = VNDetectBarcodesRequest()
+          request.symbologies = [.qr]
+          let handler = VNImageRequestHandler(cgImage: cgImage, options: [:])
+          try? handler.perform([request])
+          if let results = request.results {
+              for obs in results {
+                  if let payload = obs.payloadStringValue, !payload.isEmpty {
+                      print(payload)
+                      break
+                  }
+              }
+          }
+          SWIFT
+                )
+              fi
+              echo "[QrGate] Decoded 40_r15_qr_studio.png payload: ${QR_DECODED:-<none>}"
+              if echo "$QR_DECODED" | grep -Eqi 't\.me|telegram\.me'; then
+                echo "ERROR [QrGate]: Residual Telegram domain leaked in QrStudioScreen QR: ${QR_DECODED}"
+                exit 1
+              fi
+              if [ -n "$QR_DECODED" ] && ! echo "$QR_DECODED" | grep -Eqi 'aiwl2027\.com'; then
+                echo "ERROR [QrGate]: Expected aiwl2027.com in QrStudioScreen QR, got: ${QR_DECODED}"
+                exit 1
+              fi
+            fi
+            run_with_timeout 15 xcrun simctl openurl "$SIM_UDID" "fdb://resolve?domain=test02" || true
+            sleep 1.5
+
+            dump_fdbsim_logs "Phase 2 Member: 3-Tab / Settings Mini Apps / 777000 / Diagnostics / QrStudio"
 
             # =====================================================================
             # Phase 3 (G6 Member View): test02 viewing test01 -> phone HIDDEN & call buttons HIDDEN
@@ -1200,7 +1263,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: ios-v${{ env.APP_VERSION || inputs.version || '4.0.13' }}-screenshots
+          name: ios-v${{ env.APP_VERSION || inputs.version || '4.0.14' }}-screenshots
           path: /Users/Shared/fdb-ios-screenshots/*.png
           retention-days: 30
           if-no-files-found: warn

@@ -7232,7 +7232,7 @@
 "PeerInfo.Bot.EditIntro" = "修改介绍";
 "PeerInfo.Bot.EditCommands" = "修改命令";
 "PeerInfo.Bot.ChangeSettings" = "更改机器人设置";
-"PeerInfo.Bot.BotFatherInfo" = "使用 [@BotFather]() 管理此机器人。";
+"PeerInfo.Bot.BotFatherInfo" = "使用 [发电报官方机器人助手]() 管理此机器人。";
 "WallpaperPreview.NotAppliedInfo" = "**%@** 可以应用此壁纸";
 "WallpaperPreview.ChatTopText" = "在这个聊天里应用壁纸吧。";
 "WallpaperPreview.ChatBottomText" = "看起来不错。";
@@ -10236,7 +10236,7 @@
 "Chat.BotAd.WhatIsThis" = "这是什么？";
 "ChatList.Search.TopAppsInfo" = "这里包括哪些应用？  [了解 >]()";
 "TopApps.Info.Title" = "热门小程序";
-"TopApps.Info.Text" = "此目录根据小程序的每日收入（以星星数量衡量）进行排名。若想要列入清单，开发人员必须在 [@botfather]() 中设定主要小程序（如 [此处](https://core.fadianbao/bots/webapps#launching-the-main-mini-app) 所述） ，该小程序应拥有超过 **1000** 名每日用户，且每日收入超过 **1000** 颗星星（基于每周平均值）。";
+"TopApps.Info.Text" = "此目录根据小程序的活跃度与每日使用情况进行排名。如需列入清单，开发人员可在 [发电报官方机器人助手]() 中配置主要小程序，并满足相应的日常活跃与运营标准。";
 "TopApps.Info.Done" = "已知悉";
 "Stars.Intro.Transaction.TelegramBotApi.Title" = "付费广播消息";
 "Stars.Intro.Transaction.TelegramBotApi.Messages_1" = "%@ 条短信";

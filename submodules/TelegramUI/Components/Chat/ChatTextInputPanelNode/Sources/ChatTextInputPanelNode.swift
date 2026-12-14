@@ -5663,6 +5663,9 @@ public class ChatTextInputPanelNode: ChatInputPanelNode, ASEditableTextNodeDeleg
     }
     
     public func chatInputTextNodeShouldReturn(modifierFlags: UIKeyModifierFlags) -> Bool {
+        if let textInput = self.richTextInputNode?.inputView as? UITextInput, textInput.markedTextRange != nil {
+            return true
+        }
         var shouldSendMessage = false
         if self.sendActionButtons.sendButton.supernode != nil && !self.sendActionButtons.sendButton.isHidden && !self.sendActionButtons.sendContainerNode.alpha.isZero {
             if let context = self.context, context.sharedContext.currentChatSettings.with({ $0 }).sendWithCmdEnter {
@@ -5684,6 +5687,9 @@ public class ChatTextInputPanelNode: ChatInputPanelNode, ASEditableTextNodeDeleg
     }
     
     @objc public func editableTextNodeShouldReturn(_ editableTextNode: ASEditableTextNode) -> Bool {
+        if editableTextNode.textView.markedTextRange != nil {
+            return true
+        }
         return self.chatInputTextNodeShouldReturn(modifierFlags: [])
     }
     

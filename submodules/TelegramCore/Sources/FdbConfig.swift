@@ -203,6 +203,55 @@ public enum FdbServerConfig {
         return "aiwl2027.com"
     }
 
+    public static func enterpriseLink(_ path: String) -> String {
+        let domain = self.enterpriseLinkDomain
+        let cleaned = path.hasPrefix("/") ? String(path.dropFirst()) : path
+        return cleaned.isEmpty ? "https://\(domain)" : "https://\(domain)/\(cleaned)"
+    }
+
+    public static func peerLink(_ username: String, threadId: Int64? = nil) -> String {
+        let trimmed = username.trimmingCharacters(in: .whitespacesAndNewlines)
+        let clean = trimmed.hasPrefix("@") ? String(trimmed.dropFirst()) : trimmed
+        guard !clean.isEmpty else {
+            return ""
+        }
+        var base = "https://\(self.enterpriseLinkDomain)/u/\(clean)"
+        if let threadId {
+            base += "/\(threadId)"
+        }
+        return base
+    }
+
+    public static func phoneLink(_ phone: String) -> String {
+        let trimmed = phone.trimmingCharacters(in: .whitespacesAndNewlines)
+        let digits = trimmed.hasPrefix("+") ? String(trimmed.dropFirst()) : trimmed
+        guard !digits.isEmpty else {
+            return ""
+        }
+        let formatted = (digits.count == 11 && digits.first == "1" && digits.allSatisfy({ $0.isNumber })) ? "86\(digits)" : digits
+        return "https://\(self.enterpriseLinkDomain)/+\(formatted)"
+    }
+
+    public static func channelLink(_ channelId: Int64, threadId: Int64? = nil) -> String {
+        var base = "https://\(self.enterpriseLinkDomain)/c/\(channelId)"
+        if let threadId {
+            base += "/\(threadId)"
+        }
+        return base
+    }
+
+    public static func contactTokenPlaceholder() -> String {
+        return "https://\(self.enterpriseLinkDomain)/contact/000000:abcdef"
+    }
+
+    public static func isOwnIdNumericQuery(_ raw: String) -> Bool {
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.contains("+"), !trimmed.contains("＋"), (6 ... 8).contains(trimmed.count) else {
+            return false
+        }
+        return trimmed.allSatisfy { $0.isNumber }
+    }
+
     public static func validate(
         host rawHost: String,
         portText rawPort: String,
@@ -385,7 +434,7 @@ public final class FdbFeatureFlags: @unchecked Sendable {
             "fdb_allow_group_call": false,
             // Social, groups & contacts (13)
             "fdb_allow_add_contact": true,
-            "fdb_allow_stranger_dm": false,
+            "fdb_allow_stranger_dm": true,
             "fdb_allow_create_group": true,
             "fdb_allow_create_channel": true,
             "fdb_allow_group_invite_link": true,

@@ -949,6 +949,26 @@ public final class TelegramRootController: NavigationController, TelegramRootCon
                     }
                 }
             }
+        case "qr_studio":
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { [weak self] in
+                guard let self else { return }
+                let peerId = self.context.account.peerId
+                let _ = (self.context.engine.data.get(
+                    TelegramEngine.EngineData.Item.Peer.Peer(id: peerId)
+                )
+                |> deliverOnMainQueue).startStandalone(next: { [weak self] peer in
+                    guard let self else { return }
+                    if let peer {
+                        let qrController = self.context.sharedContext.makeChatQrCodeScreen(context: self.context, peer: peer, threadId: nil, temporary: false)
+                        self.pushViewController(qrController, animated: false)
+                        Logger.shared.log("FdbSim", "qr_studio opened peerId=\(peer.id.toInt64()) addressName=\(peer.addressName ?? "")")
+                        self.fdbSimSignalReady(screen: screen, settle: 2.2)
+                    } else {
+                        Logger.shared.log("FdbSim", "qr_studio missing self peer")
+                        self.fdbSimSignalReady(screen: screen, settle: 0.6)
+                    }
+                })
+            }
         default:
             self.fdbSimSignalReady(screen: screen, settle: 1.0)
         }

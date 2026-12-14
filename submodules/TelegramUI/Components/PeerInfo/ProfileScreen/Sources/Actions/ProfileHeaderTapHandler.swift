@@ -191,7 +191,7 @@ final class ProfileHeaderTapHandler: ProfileActionHandler {
                 return
             }
         }
-        context.sharedContext.openExternalUrl(context: context, urlContext: .generic, url: "https://t.me/nft/\(slug)", forceExternal: false, presentationData: environment.presentationData, navigationController: environment.navigationController, dismissInput: { [weak environment] in
+        context.sharedContext.openExternalUrl(context: context, urlContext: .generic, url: FdbServerConfig.enterpriseLink("nft/\(slug)"), forceExternal: false, presentationData: environment.presentationData, navigationController: environment.navigationController, dismissInput: { [weak environment] in
             environment?.viewController?.view.endEditing(true)
         })
     }
