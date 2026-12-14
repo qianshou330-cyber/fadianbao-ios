@@ -408,12 +408,23 @@ jobs:
           assert ats.get("NSAllowsLocalNetworking") is True, f"Expected NSAllowsLocalNetworking=True, got {ats}"
           print("Verified tightened ATS policy:", ats)
           PY
-          ENT_FILE=$(find bazel-out -name "TelegramEntitlements.entitlements" | head -n 1 || true)
-          if [ -n "$ENT_FILE" ] && [ -f "$ENT_FILE" ]; then
-            python3 - "$ENT_FILE" <<'PY'
+          ENT_XML="/tmp/fdb-ipa-entitlements.plist"
+          rm -f "$ENT_XML"
+          codesign -d --entitlements - --xml "${APP_DIR}" > "$ENT_XML" 2>/dev/null || true
+          if [ ! -s "$ENT_XML" ]; then
+            ENT_FILE=$(find -L /private/var/tmp/_bazel_fdb bazel-bin/ bazel-out/ build/ -name "*TelegramEntitlements*.entitlements" -type f 2>/dev/null | head -n 1 || true)
+            if [ -n "$ENT_FILE" ] && [ -f "$ENT_FILE" ]; then
+              cp "$ENT_FILE" "$ENT_XML"
+            fi
+          fi
+          if [ -s "$ENT_XML" ]; then
+            python3 - "$ENT_XML" <<'PY'
           import plistlib, sys
-          with open(sys.argv[1], "rb") as f:
-              ent = plistlib.load(f)
+          raw = open(sys.argv[1], "rb").read()
+          idx = raw.find(b"<?xml")
+          if idx > 0:
+              raw = raw[idx:]
+          ent = plistlib.loads(raw)
           domains = ent.get("com.apple.developer.associated-domains", [])
           print("Verified Associated Domains entitlements:", domains)
           assert "applinks:aiwl2027.com" in domains, f"Missing applinks:aiwl2027.com in {domains}"
@@ -422,7 +433,7 @@ jobs:
               assert forbidden not in domains, f"Forbidden official domain {forbidden} in {domains}"
           PY
           else
-            echo "ERROR: Could not locate TelegramEntitlements.entitlements under bazel-bin!"
+            echo "ERROR: Could not extract entitlements from ${APP_DIR} or locate TelegramEntitlements.entitlements under bazel-bin/bazel-out!"
             exit 1
           fi
           lipo -info "${APP_DIR}/${EXEC_NAME}" | grep -q "arm64"
