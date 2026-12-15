@@ -204,19 +204,35 @@ public final class DeviceContactInstantMessagingProfileData: Equatable, Hashable
 }
 
 public let phonebookUsernamePathPrefix = "@id"
-private let phonebookUsernamePrefix = "https://t.me/" + phonebookUsernamePathPrefix
+private let legacyPhonebookUsernamePrefix = "https://t.me/" + phonebookUsernamePathPrefix
 
 public extension DeviceContactUrlData {
     convenience init(appProfile: EnginePeer.Id) {
-        self.init(label: "Telegram", value: "\(phonebookUsernamePrefix)\(appProfile.id._internalGetInt64Value())")
+        let brandedPrefix = FdbServerConfig.enterpriseLink("u/\(phonebookUsernamePathPrefix)")
+        self.init(label: "发电报", value: "\(brandedPrefix)\(appProfile.id._internalGetInt64Value())")
     }
 }
 
 public func parseAppSpecificContactReference(_ value: String) -> EnginePeer.Id? {
-    if !value.hasPrefix(phonebookUsernamePrefix) {
+    let trimmed = value.trimmingCharacters(in: .whitespacesAndNewlines)
+    let brandedPrefix = FdbServerConfig.enterpriseLink("u/\(phonebookUsernamePathPrefix)")
+    let prefixes = [
+        brandedPrefix,
+        "https://aiwl2027.com/u/" + phonebookUsernamePathPrefix,
+        "https://www.aiwl2027.com/u/" + phonebookUsernamePathPrefix,
+        "https://aiwl2027.com/" + phonebookUsernamePathPrefix,
+        legacyPhonebookUsernamePrefix
+    ]
+    var matchedIdString: String?
+    for prefix in prefixes {
+        if trimmed.hasPrefix(prefix) {
+            matchedIdString = String(trimmed[trimmed.index(trimmed.startIndex, offsetBy: prefix.count)...])
+            break
+        }
+    }
+    guard let idString = matchedIdString else {
         return nil
     }
-    let idString = String(value[value.index(value.startIndex, offsetBy: phonebookUsernamePrefix.count)...])
     // The value is whatever the address book holds. A user id is positive: a negative one that does not fit Int32 has
     // no Int64 form, which storing the contact's reference traps on.
     if let id = Int64(idString), id > 0 {

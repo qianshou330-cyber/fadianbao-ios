@@ -3070,15 +3070,7 @@ public final class StoryItemSetContainerComponent: Component {
             var isUnsupported = false
             var disabledPlaceholder: MessageInputPanelComponent.DisabledPlaceholder?
             
-            if isGroupCommentRestricted {
-                disabledPlaceholder = .boostRequired(title: component.strings.Story_GroupCommentingRestrictedPlaceholder, subtitle: component.strings.Story_GroupCommentingRestrictedPlaceholderAction, action: { [weak self] in
-                    self?.presentBoostToUnrestrict()
-                })
-            } else if component.slice.additionalPeerData.isPremiumRequiredForMessaging {
-                disabledPlaceholder = .premiumRequired(title: component.strings.Story_MessagingRestrictedPlaceholder(component.slice.effectivePeer.compactDisplayTitle).string, subtitle: component.strings.Story_MessagingRestrictedPlaceholderAction, action: { [weak self] in
-                    self?.presentPremiumRequiredForMessaging()
-                })
-            } else if component.slice.effectivePeer.isService {
+            if isGroupCommentRestricted || component.slice.additionalPeerData.isPremiumRequiredForMessaging || component.slice.effectivePeer.isService {
                 disabledPlaceholder = .text(component.strings.Story_FooterReplyUnavailable)
             } else if case .unsupported = component.slice.item.storyItem.media {
                 isUnsupported = true
@@ -3751,11 +3743,6 @@ public final class StoryItemSetContainerComponent: Component {
                     var safeInsets = component.safeInsets
                     safeInsets.bottom = max(safeInsets.bottom, component.inputHeight)
                     
-                    var hasPremium = false
-                    if case let .user(user) = component.slice.effectivePeer {
-                        hasPremium = user.isPremium
-                    }
-                    
                     viewList.view.parentState = state
                     let viewListSize = viewList.view.update(
                         transition: viewListTransition.withUserData(PeerListItemComponent.TransitionHint(
@@ -3771,7 +3758,7 @@ public final class StoryItemSetContainerComponent: Component {
                             peerId: component.slice.effectivePeer.id,
                             safeInsets: safeInsets,
                             storyItem: item.storyItem,
-                            hasPremium: hasPremium,
+                            hasPremium: true,
                             effectiveHeight: viewListHeight,
                             minHeight: midViewListHeight,
                             availableReactions: component.availableReactions,
@@ -3993,12 +3980,7 @@ public final class StoryItemSetContainerComponent: Component {
                                 }
                                 self.openReposts(peer: peer, id: id, sourceView: sourceView)
                             },
-                            openPremiumIntro: { [weak self] in
-                                guard let self else {
-                                    return
-                                }
-                                self.presentStoriesUpgradeScreen(source: .storiesPermanentViews)
-                            },
+                            openPremiumIntro: {},
                             setIsSearchActive: { [weak self] value in
                                 guard let self else {
                                     return
@@ -4975,7 +4957,7 @@ public final class StoryItemSetContainerComponent: Component {
                         selectedItems: component.slice.item.storyItem.myReaction.flatMap { Set([$0]) } ?? Set(),
                         title: reactionAdditionalTitle,
                         reactionsLocked: false,
-                        alwaysAllowPremiumReactions: false,
+                        alwaysAllowPremiumReactions: true,
                         allPresetReactionsAreAvailable: false,
                         getEmojiContent: { [weak self] animationCache, animationRenderer in
                             guard let self, let component = self.component else {
@@ -5229,50 +5211,7 @@ public final class StoryItemSetContainerComponent: Component {
                         }
                     }
                     
-                    reactionContextNode.premiumReactionsSelected = { [weak self] file in
-                        guard let self, let component = self.component else {
-                            return
-                        }
-                        
-                        guard let file else {
-                            let context = component.context
-                            var replaceImpl: ((ViewController) -> Void)?
-                            let controller = PremiumDemoScreen(context: context, subject: .uniqueReactions, forceDark: true, action: {
-                                let controller = PremiumIntroScreen(context: context, source: .reactions)
-                                replaceImpl?(controller)
-                            })
-                            controller.disposed = { [weak self] in
-                                self?.updateIsProgressPaused()
-                            }
-                            replaceImpl = { [weak controller] c in
-                                controller?.replace(with: c)
-                            }
-                            component.controller()?.push(controller)
-                            return
-                        }
-                        
-                        let presentationData = component.context.sharedContext.currentPresentationData.with { $0 }
-                        let undoController = UndoOverlayController(presentationData: presentationData, content: .sticker(context: component.context, file: file, loop: true, title: nil, text: presentationData.strings.Chat_PremiumReactionToastTitle, undoText: presentationData.strings.Chat_PremiumReactionToastAction, customAction: { [weak self] in
-                            guard let self, let component = self.component else {
-                                return
-                            }
-                            
-                            let context = component.context
-                            var replaceImpl: ((ViewController) -> Void)?
-                            let controller = PremiumDemoScreen(context: context, subject: .uniqueReactions, forceDark: true, action: {
-                                let controller = PremiumIntroScreen(context: context, source: .reactions)
-                                replaceImpl?(controller)
-                            })
-                            controller.disposed = { [weak self] in
-                                self?.updateIsProgressPaused()
-                            }
-                            replaceImpl = { [weak controller] c in
-                                controller?.replace(with: c)
-                            }
-                            component.controller()?.push(controller)
-                        }), elevatedLayout: false, animateInAsReplacement: false, appearance: UndoOverlayController.Appearance(isBlurred: true), action: { _ in true })
-                        component.controller()?.present(undoController, in: .current)
-                    }
+                    reactionContextNode.premiumReactionsSelected = { _ in }
                 }
                 
                 var animateReactionsIn = false
@@ -5956,185 +5895,30 @@ public final class StoryItemSetContainerComponent: Component {
         }
         
         private func presentSaveUpgradeScreen() {
-            guard let component = self.component else {
-                return
-            }
-            
-            self.dismissAllTooltips()
-            
-            let presentationData = component.context.sharedContext.currentPresentationData.with({ $0 }).withUpdated(theme: component.theme)
-            let animationBackgroundColor = presentationData.theme.rootController.tabBar.backgroundColor
-            component.presentController(UndoOverlayController(
-                presentationData: presentationData,
-                content: .universal(
-                    animation: "anim_infotip",
-                    scale: 1.0,
-                    colors: [
-                        "info1.info1.stroke": animationBackgroundColor,
-                        "info2.info2.Fill": animationBackgroundColor
-                    ],
-                    title: nil,
-                    text: component.strings.Story_ToastPremiumSaveToGallery,
-                    customUndoText: nil,
-                    timeout: nil
-                ),
-                elevatedLayout: false,
-                animateInAsReplacement: false,
-                appearance: UndoOverlayController.Appearance(isBlurred: true),
-                action: { [weak self] action in
-                    guard let self else {
-                        return false
-                    }
-                    switch action {
-                    case .info:
-                        self.presentStoriesUpgradeScreen(source: .storiesDownload)
-                        return true
-                    default:
-                        break
-                    }
-                    return false
-                }
-            ), nil)
         }
         
         private func presentQualityUpgradeScreen() {
-            self.sendMessageContext.presentQualityUpgrade(view: self, action: { [weak self] in
-                guard let self else {
-                    return
-                }
-                self.presentStoriesUpgradeScreen(source: .storiesHigherQuality)
-            })
         }
         
         private func presentStealthModeUpgradeScreen() {
-            self.sendMessageContext.presentStealthModeUpgrade(view: self, action: { [weak self] in
-                guard let self else {
-                    return
-                }
-                self.presentStoriesUpgradeScreen(source: .storiesStealthMode)
-            })
         }
         
         private func presentPremiumRequiredForMessaging() {
-            guard let component = self.component else {
-                return
-            }
-
-            let controller = PremiumIntroScreen(context: component.context, source: .settings, forceDark: true)
-            self.sendMessageContext.actionSheet = controller
-            controller.wasDismissed = { [weak self, weak controller] in
-                guard let self else {
-                    return
-                }
-                
-                if self.sendMessageContext.actionSheet === controller {
-                    self.sendMessageContext.actionSheet = nil
-                }
-                self.updateIsProgressPaused()
-            }
-            
-            self.updateIsProgressPaused()
-            component.controller()?.push(controller)
         }
         
         private func presentBoostToUnrestrict() {
-            guard let component = self.component, let boostsToUnrestrict = component.slice.additionalPeerData.boostsToUnrestrict else {
-                return
-            }
-            
-            HapticFeedback().impact()
-            
-            let _ = combineLatest(queue: Queue.mainQueue(),
-                component.context.engine.peers.getChannelBoostStatus(peerId: component.slice.effectivePeer.id),
-                component.context.engine.peers.getMyBoostStatus()
-            ).startStandalone(next: { [weak self] boostStatus, myBoostStatus in
-                guard let self, let component = self.component, let boostStatus, let myBoostStatus else {
-                    return
-                }
-                let boostController = PremiumBoostLevelsScreen(
-                    context: component.context,
-                    peerId: component.slice.effectivePeer.id,
-                    mode: .user(mode: .unrestrict(Int(boostsToUnrestrict))),
-                    status: boostStatus,
-                    myBoostStatus: myBoostStatus,
-                    forceDark: true
-                )
-                boostController.disposed = { [weak self, weak boostController] in
-                    guard let self else {
-                        return
-                    }
-                    
-                    if self.sendMessageContext.actionSheet === boostController {
-                        self.sendMessageContext.actionSheet = nil
-                    }
-                    self.updateIsProgressPaused()
-                }
-                self.sendMessageContext.actionSheet = boostController
-                
-                self.updateIsProgressPaused()
-                component.controller()?.push(boostController)
-            })
         }
         
         private func presentStoriesUpgradeScreen(source: PremiumIntroSource) {
-            guard let component = self.component else {
-                return
-            }
-            
-            let context = component.context
-            var replaceImpl: ((ViewController) -> Void)?
-            var dismissedImpl: (() -> Void)?
-            let controller = context.sharedContext.makePremiumDemoController(context: context, subject: .stories, forceDark: true, action: { [weak self] in
-                guard let self else {
-                    return
-                }
-                
-                var dismissedImpl: (() -> Void)?
-                let controller = context.sharedContext.makePremiumIntroController(context: context, source: source, forceDark: true, dismissed: {
-                    dismissedImpl?()
-                })
-                self.sendMessageContext.actionSheet = controller
-                replaceImpl?(controller)
-                
-                dismissedImpl = { [weak self, weak controller] in
-                    guard let self else {
-                        return
-                    }
-                    
-                    if self.sendMessageContext.actionSheet === controller {
-                        self.sendMessageContext.actionSheet = nil
-                    }
-                    self.updateIsProgressPaused()
-                }
-            }, dismissed: {
-                dismissedImpl?()
-            })
-            dismissedImpl = { [weak self, weak controller] in
-                guard let self else {
-                    return
-                }
-                
-                if self.sendMessageContext.actionSheet === controller {
-                    self.sendMessageContext.actionSheet = nil
-                }
-                self.updateIsProgressPaused()
-            }
-            replaceImpl = { [weak self, weak controller] c in
-                controller?.dismiss(animated: true, completion: {
-                    guard let self, let component = self.component else {
-                        return
-                    }
-                    component.controller()?.push(c)
-                })
-            }
-            self.sendMessageContext.actionSheet = controller
-            self.updateIsProgressPaused()
-            
-            component.controller()?.push(controller)
+            let _ = source
         }
         
         private func requestSave() {
             guard let component = self.component, let peerReference = PeerReference(component.slice.effectivePeer) else {
+                return
+            }
+            let fdbFlags = FdbFeatureFlags.shared.snapshot(for: component.context.account.id)
+            if (!component.slice.item.storyItem.isMy && component.slice.item.storyItem.isForwardingDisabled) || !fdbFlags.allowMediaDownload || fdbFlags.globalProtectContent {
                 return
             }
             
@@ -6830,32 +6614,18 @@ public final class StoryItemSetContainerComponent: Component {
                         }
                     })))
                     
-                    let saveText: String = component.strings.Story_Context_SaveToGallery
-                    items.append(.action(ContextMenuActionItem(text: saveText, icon: { theme in
-                        return generateTintedImage(image: UIImage(bundleImageName: "Chat/Context Menu/Save"), color: theme.contextMenu.primaryColor)
-                    }, action: { [weak self] _, a in
-                        a(.default)
-                        
-                        guard let self else {
-                            return
-                        }
-                        self.requestSave()
-                    })))
-                    
-                    if case let .user(accountUser) = component.slice.effectivePeer, !isLiveStream {
-                        items.append(.action(ContextMenuActionItem(text: component.strings.Story_ContextStealthMode, icon: { theme in
-                            return generateTintedImage(image: UIImage(bundleImageName: accountUser.isPremium ? "Chat/Context Menu/Eye" : "Chat/Context Menu/EyeLocked"), color: theme.contextMenu.primaryColor)
+                    let fdbFlags = FdbFeatureFlags.shared.snapshot(for: component.context.account.id)
+                    if fdbFlags.allowMediaDownload && !fdbFlags.globalProtectContent {
+                        let saveText: String = component.strings.Story_Context_SaveToGallery
+                        items.append(.action(ContextMenuActionItem(text: saveText, icon: { theme in
+                            return generateTintedImage(image: UIImage(bundleImageName: "Chat/Context Menu/Save"), color: theme.contextMenu.primaryColor)
                         }, action: { [weak self] _, a in
                             a(.default)
                             
                             guard let self else {
                                 return
                             }
-                            if accountUser.isPremium {
-                                self.sendMessageContext.requestStealthMode(view: self)
-                            } else {
-                                self.presentStealthModeUpgradeScreen()
-                            }
+                            self.requestSave()
                         })))
                     }
                 }
@@ -7103,17 +6873,20 @@ public final class StoryItemSetContainerComponent: Component {
                         self.beginPictureInPicture()
                     })))
                 } else {
-                    let saveText: String = component.strings.Story_Context_SaveToGallery
-                    items.append(.action(ContextMenuActionItem(text: saveText, icon: { theme in
-                        return generateTintedImage(image: UIImage(bundleImageName: "Chat/Context Menu/Save"), color: theme.contextMenu.primaryColor)
-                    }, action: { [weak self] _, a in
-                        a(.default)
-                        
-                        guard let self else {
-                            return
-                        }
-                        self.requestSave()
-                    })))
+                    let fdbFlags = FdbFeatureFlags.shared.snapshot(for: component.context.account.id)
+                    if fdbFlags.allowMediaDownload && !fdbFlags.globalProtectContent {
+                        let saveText: String = component.strings.Story_Context_SaveToGallery
+                        items.append(.action(ContextMenuActionItem(text: saveText, icon: { theme in
+                            return generateTintedImage(image: UIImage(bundleImageName: "Chat/Context Menu/Save"), color: theme.contextMenu.primaryColor)
+                        }, action: { [weak self] _, a in
+                            a(.default)
+                            
+                            guard let self else {
+                                return
+                            }
+                            self.requestSave()
+                        })))
+                    }
                 }
                 
                 if component.slice.item.storyItem.isPublic && (component.slice.effectivePeer.addressName != nil || !component.slice.effectivePeer.usernames.isEmpty) && (component.slice.item.storyItem.expirationTimestamp > Int32(Date().timeIntervalSince1970) || component.slice.item.storyItem.isPinned) {
@@ -7283,7 +7056,7 @@ public final class StoryItemSetContainerComponent: Component {
                 
                 let (settings, globalSettings, topSearchPeers, isContact, accountPeer) = result
                 
-                guard case let .user(accountUser) = accountPeer else {
+                guard case .user = accountPeer else {
                     return
                 }
                 
@@ -7433,54 +7206,6 @@ public final class StoryItemSetContainerComponent: Component {
                         })))
                     }
                     
-                    if !component.slice.item.storyItem.isMy, case let .file(file) = component.slice.item.storyItem.media, file.isVideo {
-                        let isHq = component.slice.additionalPeerData.preferHighQualityStories
-                        items.append(.action(ContextMenuActionItem(text: isHq ? component.strings.Story_ContextMenuSD : component.strings.Story_ContextMenuHD, icon: { theme in
-                            if isHq {
-                                return generateTintedImage(image: UIImage(bundleImageName: "Chat/Context Menu/QualitySd"), color: theme.contextMenu.primaryColor)
-                            } else {
-                                return generateTintedImage(image: UIImage(bundleImageName: accountUser.isPremium ? "Chat/Context Menu/QualityHd" : "Chat/Context Menu/QualityHdLocked"), color: theme.contextMenu.primaryColor)
-                            }
-                        }, action: { [weak self] _, a in
-                            a(.default)
-                            
-                            guard let self, let component = self.component, let controller = component.controller() else {
-                                return
-                            }
-                            
-                            if !component.slice.additionalPeerData.preferHighQualityStories && !accountUser.isPremium {
-                                self.presentQualityUpgradeScreen()
-                                
-                                return
-                            }
-                            
-                            let presentationData = component.context.sharedContext.currentPresentationData.with({ $0 }).withUpdated(theme: component.theme)
-                            let title: String
-                            let text: String
-                            if component.slice.additionalPeerData.preferHighQualityStories {
-                                title = component.strings.Story_ToastQualitySD_Title
-                                text = component.strings.Story_ToastQualitySD_Text
-                            } else {
-                                title = component.strings.Story_ToastQualityHD_Title
-                                text = component.strings.Story_ToastQualityHD_Text
-                            }
-                            controller.present(UndoOverlayController(
-                                presentationData: presentationData,
-                                content: .info(title: title, text: text, timeout: nil, customUndoText: nil),
-                                elevatedLayout: false,
-                                animateInAsReplacement: false,
-                                appearance: UndoOverlayController.Appearance(isBlurred: true),
-                                action: { _ in return false }
-                            ), in: .current)
-                            
-                            let _ = updateMediaDownloadSettingsInteractively(accountManager: component.context.sharedContext.accountManager, { settings in
-                                var settings = settings
-                                settings.highQualityStories = !isHq
-                                return settings
-                            }).startStandalone()
-                        })))
-                    }
-                    
                     var isHidden = false
                     if case let .user(user) = component.slice.effectivePeer, let storiesHidden = user.storiesHidden {
                         isHidden = storiesHidden
@@ -7542,6 +7267,7 @@ public final class StoryItemSetContainerComponent: Component {
                         })))
                     }
                     
+                    let fdbFlags = FdbFeatureFlags.shared.snapshot(for: component.context.account.id)
                     if isLiveStream {
                         items.append(.action(ContextMenuActionItem(text: component.strings.Story_ContextMenuPip, icon: { theme in
                             return generateTintedImage(image: UIImage(bundleImageName: "Call/pip"), color: theme.contextMenu.primaryColor)
@@ -7553,10 +7279,10 @@ public final class StoryItemSetContainerComponent: Component {
                             }
                             self.beginPictureInPicture()
                         })))
-                    } else if !component.slice.item.storyItem.isForwardingDisabled {
+                    } else if !component.slice.item.storyItem.isForwardingDisabled && fdbFlags.allowStorySaveToGallery {
                         let saveText: String = component.strings.Story_Context_SaveToGallery
                         items.append(.action(ContextMenuActionItem(text: saveText, icon: { theme in
-                            return generateTintedImage(image: UIImage(bundleImageName: accountUser.isPremium ? "Chat/Context Menu/Download" : "Chat/Context Menu/DownloadLocked"), color: theme.contextMenu.primaryColor)
+                            return generateTintedImage(image: UIImage(bundleImageName: "Chat/Context Menu/Download"), color: theme.contextMenu.primaryColor)
                         }, action: { [weak self] _, a in
                             a(.default)
                             
@@ -7564,28 +7290,7 @@ public final class StoryItemSetContainerComponent: Component {
                                 return
                             }
                             
-                            if accountUser.isPremium {
-                                self.requestSave()
-                            } else {
-                                self.presentSaveUpgradeScreen()
-                            }
-                        })))
-                    }
-                    
-                    if case .user = component.slice.effectivePeer, !isLiveStream {
-                        items.append(.action(ContextMenuActionItem(text: component.strings.Story_ContextStealthMode, icon: { theme in
-                            return generateTintedImage(image: UIImage(bundleImageName: accountUser.isPremium ? "Chat/Context Menu/Eye" : "Chat/Context Menu/EyeLocked"), color: theme.contextMenu.primaryColor)
-                        }, action: { [weak self] _, a in
-                            a(.default)
-                            
-                            guard let self else {
-                                return
-                            }
-                            if accountUser.isPremium {
-                                self.sendMessageContext.requestStealthMode(view: self)
-                            } else {
-                                self.presentStealthModeUpgradeScreen()
-                            }
+                            self.requestSave()
                         })))
                     }
                     

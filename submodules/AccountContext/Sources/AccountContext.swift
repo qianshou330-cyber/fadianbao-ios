@@ -2094,7 +2094,7 @@ public struct StoriesConfiguration {
     }
     
     static var defaultValue: StoriesConfiguration {
-        return StoriesConfiguration(posting: .disabled, captionEntities: .premium, venueSearchBot: "foursquare")
+        return StoriesConfiguration(posting: .enabled, captionEntities: .enabled, venueSearchBot: "")
     }
     
     public let posting: PostingAvailability
@@ -2108,40 +2108,32 @@ public struct StoriesConfiguration {
     }
     
     public static func with(appConfiguration: AppConfiguration) -> StoriesConfiguration {
+        let fdbFlags = FdbFeatureFlags.parse(appConfiguration: appConfiguration)
+        let allowStories = fdbFlags?.allowStories ?? true
         if let data = appConfiguration.data {
             let posting: PostingAvailability
-            let captionEntities: CaptionEntitiesAvailability
-            let venueSearchBot: String
-            if let postingString = data["stories_posting"] as? String {
+            if !allowStories {
+                posting = .disabled
+            } else if let postingString = data["stories_posting"] as? String {
                 switch postingString {
-                case "enabled":
+                case "enabled", "premium":
                     posting = .enabled
-                case "premium":
-                    posting = .premium
                 default:
                     posting = .disabled
                 }
             } else {
-                posting = .disabled
+                posting = .enabled
             }
-            if let entitiesString = data["stories_entities"] as? String {
-                switch entitiesString {
-                case "enabled":
-                    captionEntities = .enabled
-                default:
-                    captionEntities = .premium
-                }
-            } else {
-                captionEntities = .premium
-            }
+            let captionEntities: CaptionEntitiesAvailability = .enabled
+            let venueSearchBot: String
             if let venueSearchBotString = data["stories_venue_search_username"] as? String {
                 venueSearchBot = venueSearchBotString
             } else {
-                venueSearchBot = "foursquare"
+                venueSearchBot = ""
             }
             return StoriesConfiguration(posting: posting, captionEntities: captionEntities, venueSearchBot: venueSearchBot)
         } else {
-            return .defaultValue
+            return StoriesConfiguration(posting: allowStories ? .enabled : .disabled, captionEntities: .enabled, venueSearchBot: "")
         }
     }
 }

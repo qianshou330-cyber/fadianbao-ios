@@ -632,6 +632,7 @@ public class ChatListControllerImpl: TelegramBaseController, ChatListController,
             self.reloadFilters()
         }
         
+        let accountId = self.context.account.id
         self.storiesPostingAvailabilityDisposable = (self.context.engine.data.subscribe(TelegramEngine.EngineData.Item.Configuration.ApplicationSpecificPreference(key: PreferencesKeys.appConfiguration))
         |> map { view -> AppConfiguration in
             let appConfiguration: AppConfiguration = view?.get(AppConfiguration.self) ?? AppConfiguration.defaultValue
@@ -639,14 +640,25 @@ public class ChatListControllerImpl: TelegramBaseController, ChatListController,
         }
         |> distinctUntilChanged
         |> map { appConfiguration -> StoriesConfiguration.PostingAvailability in
+            let allowStories = FdbFeatureFlags.parse(appConfiguration: appConfiguration)?.allowStories ?? FdbFeatureFlags.shared.snapshot(for: accountId).allowStories
+            guard allowStories else {
+                return .disabled
+            }
             let storiesConfiguration = StoriesConfiguration.with(appConfiguration: appConfiguration)
             return storiesConfiguration.posting
         }
         |> deliverOnMainQueue
         ).startStrict(next: { [weak self] postingAvailability in
             if let self {
+                let changed = self.storyPostingAvailability != postingAvailability
                 self.storyPostingAvailability = postingAvailability
                 self.storyPostingAvailabilityValue.set(postingAvailability)
+                if changed {
+                    if postingAvailability == .disabled {
+                        self.chatListDisplayNode.scrollToTopIfStoriesAreExpanded()
+                    }
+                    self.requestLayout(transition: .animated(duration: 0.3, curve: .spring))
+                }
             }
         })
         
@@ -2876,6 +2888,9 @@ public class ChatListControllerImpl: TelegramBaseController, ChatListController,
     
     private weak var storyCameraTooltip: TooltipScreen?
     fileprivate func openStoryCamera(fromList: Bool, gesturePullOffset: CGFloat? = nil, sourceView: UIView? = nil) {
+        guard FdbFeatureFlags.shared.snapshot(for: self.context.account.id).allowStories else {
+            return
+        }
         guard !self.context.isFrozen else {
             let controller = self.context.sharedContext.makeAccountFreezeInfoScreen(context: self.context)
             self.push(controller)
@@ -2883,7 +2898,6 @@ public class ChatListControllerImpl: TelegramBaseController, ChatListController,
         }
                 
         var reachedCountLimit = false
-        var premiumNeeded = false
         var hasActiveCall = false
         var hasActiveGroupCall = false
         var hasLiveStream = false
@@ -2902,13 +2916,9 @@ public class ChatListControllerImpl: TelegramBaseController, ChatListController,
         }
         
         switch self.storyPostingAvailability {
-        case .premium:
-            if !self.isPremium {
-                premiumNeeded = true
-            }
         case .disabled:
             return
-        default:
+        case .enabled, .premium:
             break
         }
         
@@ -2920,24 +2930,7 @@ public class ChatListControllerImpl: TelegramBaseController, ChatListController,
             }
         }
         
-        if !hasLiveStream && reachedCountLimit {
-            let context = self.context
-            var replaceImpl: ((ViewController) -> Void)?
-            let controller = PremiumLimitScreen(context: context, subject: .expiringStories, count: Int32(storiesCount), action: {
-                let controller = PremiumIntroScreen(context: context, source: .stories)
-                replaceImpl?(controller)
-                return true
-            })
-            replaceImpl = { [weak controller] c in
-                controller?.replace(with: c)
-            }
-            if let navigationController = context.sharedContext.mainWindow?.viewController as? NavigationController {
-                navigationController.pushViewController(controller)
-            }
-            return
-        }
-        
-        if !hasLiveStream && (premiumNeeded || hasActiveCall || hasActiveGroupCall) {
+        if !hasLiveStream && (reachedCountLimit || hasActiveCall || hasActiveGroupCall) {
             if let storyCameraTooltip = self.storyCameraTooltip {
                 self.storyCameraTooltip = nil
                 storyCameraTooltip.dismiss()
@@ -2962,9 +2955,7 @@ public class ChatListControllerImpl: TelegramBaseController, ChatListController,
                     let location = CGRect(origin: CGPoint(x: sourceFrame.midX, y: sourceFrame.maxY), size: CGSize())
                     
                     let text: String
-                    if premiumNeeded {
-                        text = self.presentationData.strings.StoryFeed_TooltipPremiumPostingLimited
-                    } else if reachedCountLimit {
+                    if reachedCountLimit {
                         let valueText = self.presentationData.strings.StoryFeed_TooltipStoryLimitValue(Int32(storiesCountLimit))
                         text = self.presentationData.strings.StoryFeed_TooltipStoryLimit(valueText).string
                     } else if hasActiveCall {
@@ -2983,14 +2974,8 @@ public class ChatListControllerImpl: TelegramBaseController, ChatListController,
                         style: .customBlur(UIColor(rgb: 0x2a2a2a), 2.0),
                         icon: .none,
                         location: .point(location, .top),
-                        shouldDismissOnTouch: { [weak self] point, containerFrame in
-                            if containerFrame.contains(point), premiumNeeded {
-                                let controller = context.sharedContext.makePremiumIntroController(context: context, source: .stories, forceDark: false, dismissed: nil)
-                                self?.push(controller)
-                                return .dismiss(consume: true)
-                            } else {
-                                return .dismiss(consume: false)
-                            }
+                        shouldDismissOnTouch: { _, _ in
+                            return .dismiss(consume: false)
                         }
                     )
                     self.storyCameraTooltip = tooltipController
@@ -6661,14 +6646,15 @@ public class ChatListControllerImpl: TelegramBaseController, ChatListController,
     }
     
     var isStoryPostingAvailable: Bool {
+        guard FdbFeatureFlags.shared.snapshot(for: self.context.account.id).allowStories else {
+            return false
+        }
         guard !self.context.isFrozen else {
             return false
         }
         switch self.storyPostingAvailability {
-        case .enabled:
+        case .enabled, .premium:
             return true
-        case .premium:
-            return self.isPremium
         case .disabled:
             return false
         }

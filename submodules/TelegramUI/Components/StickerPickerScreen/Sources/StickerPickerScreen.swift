@@ -571,11 +571,7 @@ public class StickerPickerScreen: ViewController {
                     guard let self, let controller = self.controller else {
                         return
                     }
-                    if controller.context.isPremium {
-                        controller.addLink()
-                    } else {
-                        self.presentLinkPremiumSuggestion()
-                    }
+                    controller.addLink()
                 }
                 self.storyStickersContentView?.weatherAction = { [weak self] in
                     self?.controller?.addWeather()
@@ -2704,7 +2700,7 @@ final class StoryStickersContentView: UIView, EmojiCustomContentView {
                                     context: self.context,
                                     theme: theme,
                                     title: strings.MediaEditor_AddLink,
-                                    iconName: self.context.isPremium ? "Media Editor/Link" : "Media Editor/LinkLocked",
+                                    iconName: "Media Editor/Link",
                                     useOpaqueTheme: useOpaqueTheme,
                                     tintContainerView: self.tintContainerView
                                 )

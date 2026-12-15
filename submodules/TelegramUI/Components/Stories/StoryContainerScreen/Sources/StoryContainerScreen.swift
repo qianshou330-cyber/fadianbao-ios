@@ -1592,30 +1592,10 @@ private final class StoryContainerScreenComponent: Component {
             self.component = component
             self.state = state
             
-            var stealthModeTimeout: Int32?
-            if let stealthModeActiveUntilTimestamp = self.stealthModeActiveUntilTimestamp {
-                let timestamp = Int32(Date().timeIntervalSince1970)
-                if stealthModeActiveUntilTimestamp > timestamp {
-                    stealthModeTimeout = stealthModeActiveUntilTimestamp - timestamp
-                    
-                    if self.stealthModeTimer == nil {
-                        self.stealthModeTimer = Foundation.Timer.scheduledTimer(withTimeInterval: 0.5, repeats: true, block: { [weak self] _ in
-                            self?.state?.updated(transition: .immediate)
-                        })
-                    }
-                } else {
-                    stealthModeTimeout = nil
-                    if let stealthModeTimer = self.stealthModeTimer {
-                        self.stealthModeTimer = nil
-                        stealthModeTimer.invalidate()
-                    }
-                }
-            } else {
-                stealthModeTimeout = nil
-                if let stealthModeTimer = self.stealthModeTimer {
-                    self.stealthModeTimer = nil
-                    stealthModeTimer.invalidate()
-                }
+            let stealthModeTimeout: Int32? = nil
+            if let stealthModeTimer = self.stealthModeTimer {
+                self.stealthModeTimer = nil
+                stealthModeTimer.invalidate()
             }
             
             if let pendingNavigationToItemId = self.pendingNavigationToItemId {

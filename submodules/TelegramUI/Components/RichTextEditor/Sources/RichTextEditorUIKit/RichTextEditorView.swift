@@ -224,6 +224,9 @@ public final class RichTextEditorView: UIView, UIScrollViewDelegate {
     /// The software keyboard's Return is unaffected (it always inserts a newline).
     public var onHardwareReturn: ((UIKeyModifierFlags) -> Bool)? { didSet { canvas.onHardwareReturn = onHardwareReturn } }
 
+    /// Whether the underlying canvas currently has an active IME marked-text composition (e.g. Chinese Pinyin).
+    public var hasMarkedText: Bool { canvas.hasMarkedText }
+
     /// Configure each selection-handle ("knob") view. The closure is invoked once per handle view (start and
     /// end), passing it as a bare `UIView`. Use it to set host-framework properties the editor package can't
     /// reach — e.g. Display's `disablesInteractiveTransitionGestureRecognizer` (the navigation back-swipe a

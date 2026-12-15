@@ -329,7 +329,8 @@ public final class ChatListHeaderComponent: Component {
             guard let component = self.component else {
                 return nil
             }
-            if let _ = component.storySubscriptions, let primaryContent = component.primaryContent, let chatListTitle = primaryContent.chatListTitle, let peerStatus = chatListTitle.peerStatus, case let .emoji(emojiStatus) = peerStatus {
+            let allowStories = FdbFeatureFlags.shared.snapshot(for: component.context.account.id).allowStories
+            if allowStories, let _ = component.storySubscriptions, let primaryContent = component.primaryContent, let chatListTitle = primaryContent.chatListTitle, let peerStatus = chatListTitle.peerStatus, case let .emoji(emojiStatus) = peerStatus {
                 return emojiStatus
             } else if let peerStatus = self.findTitleView()?.title.peerStatus, case let .emoji(emojiStatus) = peerStatus {
                 return emojiStatus
@@ -359,8 +360,9 @@ public final class ChatListHeaderComponent: Component {
         /// primary title, so the bar's is empty. Exactly one title kind is set per content in practice: the chat
         /// list's root sets `chatListTitle`, a forum sets `titleComponent`.
         private func navigationBarContent(_ content: Content, isSecondary: Bool, component: ChatListHeaderComponent) -> NavigationBarComponent.Content {
+            let allowStories = FdbFeatureFlags.shared.snapshot(for: component.context.account.id).allowStories
             let title: NavigationBarComponent.Title
-            if !isSecondary && component.storySubscriptions != nil {
+            if !isSecondary && allowStories && component.storySubscriptions != nil {
                 title = .text("")
             } else if let chatListTitle = content.chatListTitle {
                 title = .custom(AnyComponent(ChatListTitleComponent(
@@ -451,8 +453,11 @@ public final class ChatListHeaderComponent: Component {
             let centeredContentFrame = navigationBarView.centeredContentFrame
             let symmetricInset = min(component.leftInset, component.rightInset)
 
+            let allowStories = FdbFeatureFlags.shared.snapshot(for: component.context.account.id).allowStories
+            let effectiveStorySubscriptions = allowStories ? component.storySubscriptions : nil
+
             var storyListTransition = transition
-            if let storySubscriptions = component.storySubscriptions {
+            if let storySubscriptions = effectiveStorySubscriptions {
                 let storyPeerList: ComponentView<Empty>
                 if let current = self.storyPeerList {
                     storyPeerList = current
@@ -538,6 +543,9 @@ public final class ChatListHeaderComponent: Component {
                     environment: {},
                     containerSize: CGSize(width: centeredContentFrame.width, height: ChatListNavigationBar.storiesScrollHeight)
                 )
+            } else if let storyPeerList = self.storyPeerList {
+                storyPeerList.view?.removeFromSuperview()
+                self.storyPeerList = nil
             }
 
             if let storyPeerList = self.storyPeerList, let storyPeerListComponentView = storyPeerList.view as? StoryPeerListComponent.View {

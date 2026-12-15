@@ -7421,8 +7421,8 @@
 "ChatList.Archive.ContextSettings" = "归档设置";
 "ChatList.Archive.ContextInfo" = "这是如何运作的？";
 "ChatList.ContextSelectChats" = "选择聊天";
-"StoryFeed.TooltipPremiumPosting" = "目前只有 [发电报 高级版]() 的订阅用户可以发布动态。";
-"StoryFeed.TooltipPremiumPostingLimited" = "目前，只有 [发电报 高级版]() 的订阅用户可以发布动态。";
+"StoryFeed.TooltipPremiumPosting" = "当前暂无法发布动态，请稍后再试。";
+"StoryFeed.TooltipPremiumPostingLimited" = "当前发布动态次数已达上限，请稍后再试。";
 "StoryFeed.TooltipStoryLimitValue_1" = "1 story";
 "StoryFeed.TooltipStoryLimitValue_any" = "%d 条动态";
 "StoryFeed.TooltipStoryLimit" = "您无法在 **24 小时内**发送超过 **%@ 条动态**。";
@@ -7587,7 +7587,7 @@
 "Story.Editor.ExpirationText" = "选择动态的可见时长。";
 "Story.Editor.ExpirationValue_1" = "1 Hour";
 "Story.Editor.ExpirationValue_any" = "%d 小时";
-"Story.Editor.TooltipPremiumExpiration" = "订阅 [发电报 高级版]() 后，可以让您的动态在 6、12 或 48 小时后消失。";
+"Story.Editor.TooltipPremiumExpiration" = "您可以自由选择动态在 6、12、24 或 48 小时后自动过期。";
 "Story.Editor.InputPlaceholderAddCaption" = "添加说明文字…";
 "Story.Editor.TooltipMuted" = "此动态将不会播放声音。";
 "Story.Editor.TooltipUnmuted" = "此动态将播放声音。";
@@ -7660,9 +7660,9 @@
 "Notification.LockScreenStoryPlaceholder" = "新动态";
 "Chat.OpenStory" = "查看动态";
 "Story.Editor.TooltipPremiumCaptionLimitTitle" = "已达最大长度上限";
-"Story.Editor.TooltipPremiumCaptionLimitText" = "订阅 [发电报 高级版]() 后可将此上限提高 10 倍至 2048 个字符。";
-"Story.Editor.TooltipPremiumCaptionEntities" = "订阅 [发电报 高级版]() 后可以在动态说明文字中添加链接和格式。";
-"Story.Context.TooltipPremiumSaveStories" = "订阅 [发电报 高级版]() 后可以保存其他用户未开启保护的动态。";
+"Story.Editor.TooltipPremiumCaptionLimitText" = "动态说明文字最多支持 2048 个字符。";
+"Story.Editor.TooltipPremiumCaptionEntities" = "您可以在动态说明文字中添加链接和富文本格式。";
+"Story.Context.TooltipPremiumSaveStories" = "当前动态开启了保护或管理员已禁止保存媒体。";
 "Story.Privacy.GroupTooLarge" = "群组过大";
 "Story.Privacy.GroupParticipantsLimit" = "您可以选择最多有 200 名成员的群组。";
 "ChatList.StoryFeedTooltipUsers" = "点击上面查看 %@ 的动态";
@@ -7716,8 +7716,8 @@
 "Story.ContextDeleteContact" = "删除联系人";
 "Story.ToastDeletedContact" = "**%@**\\u00a0已从您的联系人中移除。";
 "Story.ToastUserBlocked" = "**%@** 已被屏蔽。";
-"Story.ToastPremiumSaveToGallery" = "订阅 [发电报 高级版]() 后可以保存其他用户未开启保护的动态。";
-"Story.PremiumUpgradeStoriesButton" = "升级动态";
+"Story.ToastPremiumSaveToGallery" = "当前动态开启了保护或管理员已禁止保存媒体。";
+"Story.PremiumUpgradeStoriesButton" = "动态设置";
 "Story.ContextStealthMode" = "隐藏我的浏览记录";
 "Story.AlertStealthModeActiveTitle" = "您已开启隐身模式";
 "Story.AlertStealthModeActiveText" = "如果您发送回复或表情回应，动态的作者会在访客列表中看到您。";
@@ -7726,9 +7726,9 @@
 "Story.ToastStealthModeActiveText" = "在接下来的 %@ 内，您观看的动态创作者将无法在观看者列表中看到您。";
 "Story.ToastStealthModeActivatedTitle" = "隐身模式已开启";
 "Story.ToastStealthModeActivatedText" = "对于您在过去 **%1$@** 内或在接下来 **%2$@** 内查看的动态，其作者不会在访客列表中看到您。";
-"Story.ViewList.PremiumUpgradeText" = "动态过期后，访客列表将在 24 小时后消失。\n\n如要解锁已过期和已发布动态的访客列表，请订阅 [发电报 高级版]()。";
+"Story.ViewList.PremiumUpgradeText" = "动态过期 24 小时后，访客列表将不再显示。";
 "Story.ViewList.PremiumUpgradeAction" = "了解更多";
-"Story.ViewList.PremiumUpgradeInlineText" = "如要解锁已过期和已发布动态的访客列表，请订阅 [发电报 高级版]()。";
+"Story.ViewList.PremiumUpgradeInlineText" = "动态过期 24 小时后，访客列表将不再显示。";
 "Story.ViewList.NotFullyRecorded" = "未记录其他访客的信息。";
 "Story.ViewList.EmptyTextSearch" = "未找到浏览记录";
 "Story.ViewList.EmptyTextContacts" = "您的联系人中无人查看过此动态。";
@@ -7743,7 +7743,7 @@
 "Story.Footer.ViewCount_any" = "|%d| 次浏览";
 "Story.StealthMode.Title" = "隐身模式";
 "Story.StealthMode.ControlText" = "开启隐身模式浏览动态后，将不会出现在访客列表中。";
-"Story.StealthMode.UpgradeText" = "订阅 发电报 高级版，浏览动态后，将不会出现在访客列表中。";
+"Story.StealthMode.UpgradeText" = "浏览动态时将记录访客信息。";
 "Story.StealthMode.RecentTitle" = "隐藏最近的浏览记录";
 "Story.StealthMode.RecentText" = "隐藏我在过去 **%@** 内的浏览记录。";
 "Story.StealthMode.NextTitle" = "隐藏之后的浏览记录";
@@ -7765,7 +7765,7 @@
 "Story.Privacy.PostStoryAsHeader" = "已哪个身份发布动态";
 "Story.Privacy.KeepOnChannelPage" = "在频道资料页上发布";
 "Story.Privacy.KeepOnChannelPageInfo" = "即使该动态在 %@ 小时后过期，仍将其保留在频道资料页上。";
-"Story.Editor.TooltipPremiumReaction" = "订阅 [发电报 高级版]() 即可使用此表情回应。";
+"Story.Editor.TooltipPremiumReaction" = "当前暂不支持使用此表情回应。";
 "Story.Privacy.TooltipStoryArchivedChannel" = "即使动态过期，用户仍然可以在频道资料页上看到这个动态。";
 "Story.Editor.TooltipMutedWithAudio" = "原始音频将被移除";
 "Story.Editor.TooltipUnmutedWithAudio" = "原始音频将被保留";
@@ -7789,8 +7789,8 @@
 "WebApp.SharePhoneConfirmationUnblock" = "**%@** 将会知道您的手机号码，这有助于整合其他服务。\n\n同时也将解除对该机器人的屏蔽。";
 "Story.Editor.TooltipPremiumReactionLimitValue_1" = "**%@** 个回应贴纸";
 "Story.Editor.TooltipPremiumReactionLimitValue_any" = "**%@** 个回应贴纸";
-"Story.Editor.TooltipPremiumReactionLimitTitle" = "提高上限";
-"Story.Editor.TooltipPremiumReactionLimitText" = "订阅 **发电报 高级版** 既可为一条动态添加多达 %@ 个回应贴纸。";
+"Story.Editor.TooltipPremiumReactionLimitTitle" = "已达贴纸数量上限";
+"Story.Editor.TooltipPremiumReactionLimitText" = "每条动态最多可添加 %@。";
 "Story.Editor.TooltipReachedReactionLimitTitle" = "已达上限";
 "Story.Editor.TooltipReachedReactionLimitText" = "您不能为一条动态添加超过 %@。";
 "Gallery.ViewOncePhotoTooltip" = "该图片只能查看一次。";
@@ -8558,7 +8558,7 @@
 "Settings.Privacy.ReadTimePremiumFooter" = "如果您订阅了 发电报 高级版，您可以看到其他用户的最后上线时间及已读时间，即使您对其隐藏了自己的最后上线时间及已读时间（除非对方明确限制）。";
 "Chat.ToastMessagingRestrictedToPremium.Text" = "**%@** 仅接受来自联系人和 **高级版** 订阅用户的消息。";
 "Chat.ToastMessagingRestrictedToPremium.Action" = "查看";
-"Story.MessagingRestrictedPlaceholder" = "%@ 只接受来自联系人或高级版订阅用户的消息。";
+"Story.MessagingRestrictedPlaceholder" = "%@ 仅接受来自联系人的消息。";
 "Story.MessagingRestrictedPlaceholderAction" = "了解更多...";
 "Chat.ContextMenuTagsTitle" = "使用表情符号标签消息以便快速搜索";
 "Chat.ReactionContextMenu.FilterByTag" = "依据标签进行筛选";
@@ -8667,9 +8667,9 @@
 "Story.ToastQualityHD.Title" = "已提升画质";
 "Story.ToastQualityHD.Text" = "您可以稍后降低画质以加快下载速度。";
 "Story.UpgradeQuality.Title" = "高画质动态";
-"Story.UpgradeQuality.Text" = "订阅高级版以更高分辨率查看动态。";
+"Story.UpgradeQuality.Text" = "以高清晰度查看动态。";
 "Story.UpgradeQuality.Action" = "提升画质";
-"Story.UpgradeQuality.ActionSubtitle" = "需要高级版订阅";
+"Story.UpgradeQuality.ActionSubtitle" = "清晰度设置";
 "Chat.MessageContextMenu.NonPremiumTagsTitle" = "使用标签整理收藏的消息，以便快速访问。[了解更多...]()";
 "Chat.TooltipAddTagLabel" = "长按可为标签添加名称";
 "Chat.MessageContextMenu.Remove" = "移除";
@@ -8821,7 +8821,7 @@
 "Channel.AdminLog.MessageChangedGroupEmojiPack" = "%@ 已更改群组表情包";
 "Channel.AdminLog.MessageRemovedGroupEmojiPack" = "%@ 已移除群组的表情包";
 "Attachment.BoostToUnlock" = "助推以解锁";
-"Story.GroupCommentingRestrictedPlaceholder" = "评论受到限制，助推此群组可解锁。";
+"Story.GroupCommentingRestrictedPlaceholder" = "此群组暂未开放动态评论。";
 "Story.GroupCommentingRestrictedPlaceholderAction" = "了解更多...";
 "GroupBoost.Table.Group.VoiceToText" = "语音转文字";
 "GroupBoost.Table.Group.EmojiPack" = "自定义表情包";
@@ -9697,7 +9697,7 @@
 "MediaEditor.Link.LinkTo.Placeholder" = "输入链接，例如 https://aiwl2027.com";
 "MediaEditor.Link.LinkName.Title" = "链接名称 (可选)";
 "MediaEditor.Link.LinkName.Placeholder" = "输入名称";
-"Story.Editor.TooltipLinkPremium" = "订阅 [发电报 高级版]() 后可在动态中添加链接。";
+"Story.Editor.TooltipLinkPremium" = "您可以在动态中添加链接贴纸。";
 "Story.Editor.TooltipLinkLimitValue_1" = "**%@** 个链接";
 "Story.Editor.TooltipLinkLimitValue_any" = "**%@** 个链接";
 "Story.Editor.TooltipReachedLinkLimitText" = "动态最多只能添加其他 %@ 个链接。";

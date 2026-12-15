@@ -216,7 +216,7 @@ public final class PermissionController: ViewController {
         }
         self.controllerNode.openPrivacyPolicy = { [weak self] in
             if let strongSelf = self {
-                strongSelf.context.sharedContext.openExternalUrl(context: strongSelf.context, urlContext: .generic, url: "https://telegram.org/privacy", forceExternal: true, presentationData: strongSelf.context.sharedContext.currentPresentationData.with { $0 }, navigationController: nil, dismissInput: {})
+                strongSelf.context.sharedContext.openExternalUrl(context: strongSelf.context, urlContext: .generic, url: FdbServerConfig.enterpriseLink("privacy"), forceExternal: true, presentationData: strongSelf.context.sharedContext.currentPresentationData.with { $0 }, navigationController: nil, dismissInput: {})
             }
         }
     }

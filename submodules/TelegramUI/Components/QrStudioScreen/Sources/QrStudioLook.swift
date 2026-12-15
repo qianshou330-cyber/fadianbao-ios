@@ -240,7 +240,7 @@ struct QrStudioLook: Equatable {
     }
 
     var availableKinds: [Kind] {
-        return [.color, .emoji, .gift]
+        return [.color, .emoji]
     }
 
     var settings: QrStudioLookSettings {

@@ -3564,11 +3564,14 @@ public class ShareWithPeersScreen: ViewControllerComponentContainer {
                 actionTitle: selectedContactsSubtitle
             ))
             
+            let forceStoryNoForwards = FdbFeatureFlags.shared.snapshot(for: context.account.id).forceStoryNoForwards
             if !editing {
-                optionItems.append(ShareWithPeersScreenComponent.OptionItem(
-                    id: .screenshot,
-                    title: presentationData.strings.Story_Privacy_AllowScreenshots
-                ))
+                if !forceStoryNoForwards {
+                    optionItems.append(ShareWithPeersScreenComponent.OptionItem(
+                        id: .screenshot,
+                        title: presentationData.strings.Story_Privacy_AllowScreenshots
+                    ))
+                }
                 
                 optionItems.append(ShareWithPeersScreenComponent.OptionItem(
                     id: .pin,
@@ -3587,12 +3590,13 @@ public class ShareWithPeersScreen: ViewControllerComponentContainer {
         } else if case .channels = stateContext.subject {
             theme = .default
         }
+        let effectiveAllowScreenshots = FdbFeatureFlags.shared.snapshot(for: context.account.id).forceStoryNoForwards ? false : allowScreenshots
         super.init(context: context, component: ShareWithPeersScreenComponent(
             context: context,
             stateContext: stateContext,
             initialPrivacy: initialPrivacy,
             initialSendAsPeerId: initialSendAsPeerId,
-            screenshot: allowScreenshots,
+            screenshot: effectiveAllowScreenshots,
             pin: pin,
             timeout: timeout,
             mentions: mentions,

@@ -5663,6 +5663,9 @@ public class ChatTextInputPanelNode: ChatInputPanelNode, ASEditableTextNodeDeleg
     }
     
     public func chatInputTextNodeShouldReturn(modifierFlags: UIKeyModifierFlags) -> Bool {
+        if self.richTextInputNode?.hasMarkedText == true {
+            return true
+        }
         if let textInput = self.richTextInputNode?.inputView as? UITextInput, textInput.markedTextRange != nil {
             return true
         }

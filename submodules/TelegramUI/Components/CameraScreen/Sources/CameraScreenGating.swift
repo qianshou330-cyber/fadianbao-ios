@@ -175,25 +175,29 @@ public func chatCameraEffectiveCaptureKind(captureKind: CameraScreenCaptureKind,
     return captureKind
 }
 
-public func cameraScreenMaxRecordingDuration(mode: CameraScreenModeKind) -> Double? {
+public func cameraScreenMaxRecordingDuration(mode: CameraScreenModeKind, maxStoryDuration: Double? = nil) -> Double? {
     if case .chat = mode {
         return nil
+    }
+    if let maxStoryDuration, maxStoryDuration > 0.0 {
+        return maxStoryDuration
     }
     return storyMaxRecordingDuration
 }
 
-public func cameraScreenShouldStopRecording(mode: CameraScreenModeKind, duration: Double) -> Bool {
-    guard let maxDuration = cameraScreenMaxRecordingDuration(mode: mode) else {
+public func cameraScreenShouldStopRecording(mode: CameraScreenModeKind, duration: Double, maxStoryDuration: Double? = nil) -> Bool {
+    guard let maxDuration = cameraScreenMaxRecordingDuration(mode: mode, maxStoryDuration: maxStoryDuration) else {
         return false
     }
     return duration > maxDuration
 }
 
-public func cameraScreenHoldRecordingProgress(mode: CameraScreenModeKind, duration: Double) -> Float {
+public func cameraScreenHoldRecordingProgress(mode: CameraScreenModeKind, duration: Double, maxStoryDuration: Double? = nil) -> Float {
     if case .chat = mode {
         return 0.0
     }
-    return min(1.0, Float(duration / storyRecordingProgressDuration))
+    let progressDuration = (maxStoryDuration ?? 0.0) > 0.0 ? maxStoryDuration! : storyRecordingProgressDuration
+    return min(1.0, Float(duration / progressDuration))
 }
 
 public func cameraScreenTimecode(mode: CameraScreenModeKind, duration: Double) -> String {

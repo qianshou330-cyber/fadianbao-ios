@@ -1409,27 +1409,40 @@ class DocumentCanvasView: UIView {
         didJustBecomeFirstResponder = false               // don't carry a stale focusing-tap flag across a defocus
     }
 
+    final var hasMarkedText: Bool {
+        return self.markedRange != nil
+    }
+
     override final var keyCommands: [UIKeyCommand]? {
-        [UIKeyCommand(input: "\t", modifierFlags: [], action: #selector(handleTabKey)),
-         UIKeyCommand(input: "\t", modifierFlags: .shift, action: #selector(handleShiftTabKey)),
-         // HARDWARE Return (plain + ⌘) routes to the host's return handler (send-on-Enter / ⌘-Enter) before
-         // the editor inserts a newline — mirrors the legacy ChatInputTextViewImpl's own \r keyCommands. As the
-         // first responder these take precedence over the app-level empty-action \r shortcut (which only
-         // supplied the "Send Message" discoverability title). The SOFTWARE keyboard's Return doesn't fire
-         // keyCommands, so it still inserts a newline via insertText.
-         UIKeyCommand(input: "\r", modifierFlags: [], action: #selector(handleReturnKey(_:))),
-         UIKeyCommand(input: "\r", modifierFlags: .command, action: #selector(handleReturnKey(_:))),
-         // Formatting shortcuts owned by the editor. The app-level ones (ChatControllerKeyShortcuts) mutate
-         // the LEGACY ChatTextInputState (NSAttributedString), which the native editor doesn't use — so ⌘B
-         // etc. silently no-op'd once the editor became the composer. The editor is the first responder, so
-         // these keyCommands take precedence over KeyShortcutsController's (which sits higher in the chain),
-         // fixing BOTH the chat composer and the attachment/article editor (both embed this view). Inputs +
-         // modifiers match the app-level shortcuts.
-         UIKeyCommand(input: "B", modifierFlags: .command, action: #selector(keyToggleBold)),
-         UIKeyCommand(input: "I", modifierFlags: .command, action: #selector(keyToggleItalic)),
-         UIKeyCommand(input: "U", modifierFlags: .command, action: #selector(keyToggleUnderline)),
-         UIKeyCommand(input: "X", modifierFlags: [.command, .shift], action: #selector(keyToggleStrikethrough)),
-         UIKeyCommand(input: "M", modifierFlags: [.command, .shift], action: #selector(keyToggleMonospace))]
+        var commands: [UIKeyCommand] = [
+            UIKeyCommand(input: "\t", modifierFlags: [], action: #selector(handleTabKey)),
+            UIKeyCommand(input: "\t", modifierFlags: .shift, action: #selector(handleShiftTabKey)),
+        ]
+        // HARDWARE Return (plain + ⌘) routes to the host's return handler (send-on-Enter / ⌘-Enter) before
+        // the editor inserts a newline — mirrors the legacy ChatInputTextViewImpl's own \r keyCommands. As the
+        // first responder these take precedence over the app-level empty-action \r shortcut (which only
+        // supplied the "Send Message" discoverability title). The SOFTWARE keyboard's Return doesn't fire
+        // keyCommands, so it still inserts a newline via insertText.
+        // Skip claiming hardware Return while an IME marked-text composition is active (e.g. Chinese Pinyin)
+        // so pressing Return commits the IME candidate instead of misfiring send.
+        if self.markedRange == nil {
+            commands.append(UIKeyCommand(input: "\r", modifierFlags: [], action: #selector(handleReturnKey(_:))))
+            commands.append(UIKeyCommand(input: "\r", modifierFlags: .command, action: #selector(handleReturnKey(_:))))
+        }
+        // Formatting shortcuts owned by the editor. The app-level ones (ChatControllerKeyShortcuts) mutate
+        // the LEGACY ChatTextInputState (NSAttributedString), which the native editor doesn't use — so ⌘B
+        // etc. silently no-op'd once the editor became the composer. The editor is the first responder, so
+        // these keyCommands take precedence over KeyShortcutsController's (which sits higher in the chain),
+        // fixing BOTH the chat composer and the attachment/article editor (both embed this view). Inputs +
+        // modifiers match the app-level shortcuts.
+        commands.append(contentsOf: [
+            UIKeyCommand(input: "B", modifierFlags: .command, action: #selector(keyToggleBold)),
+            UIKeyCommand(input: "I", modifierFlags: .command, action: #selector(keyToggleItalic)),
+            UIKeyCommand(input: "U", modifierFlags: .command, action: #selector(keyToggleUnderline)),
+            UIKeyCommand(input: "X", modifierFlags: [.command, .shift], action: #selector(keyToggleStrikethrough)),
+            UIKeyCommand(input: "M", modifierFlags: [.command, .shift], action: #selector(keyToggleMonospace))
+        ])
+        return commands
     }
     @objc private final func handleTabKey() {
         // Inside a table cell → cell nav; otherwise a quote-aware Tab (body → author end, author → out).
@@ -1441,6 +1454,9 @@ class DocumentCanvasView: UIView {
     /// Ask the host first (send-on-Enter etc.). true (or no host) → insert a newline like a normal Return;
     /// false → the host consumed it (sent the message), so the editor does nothing.
     final func performHardwareReturn(_ modifierFlags: UIKeyModifierFlags) {
+        guard self.markedRange == nil else {
+            return
+        }
         if onHardwareReturn?(modifierFlags) ?? true { insertText("\n") }
     }
     @objc private final func keyToggleBold() { toggleBold() }

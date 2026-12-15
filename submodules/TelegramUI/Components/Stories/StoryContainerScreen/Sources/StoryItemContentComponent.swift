@@ -768,6 +768,11 @@ final class StoryItemContentComponent: Component {
             return nil
         }
         
+        private func effectiveCaptureProtected(component: StoryItemContentComponent) -> Bool {
+            let fdbFlags = FdbFeatureFlags.shared.snapshot(for: component.context.account.id)
+            return component.item.isForwardingDisabled || fdbFlags.globalProtectContent || !fdbFlags.allowMediaDownload
+        }
+
         private func updateOverlays(component: StoryItemContentComponent, size: CGSize, synchronousLoad: Bool, transition: ComponentTransition) {
             self.overlaysView.update(
                 context: component.context,
@@ -777,7 +782,7 @@ final class StoryItemContentComponent: Component {
                 availableReactions: component.availableReactions,
                 entityFiles: component.entityFiles,
                 size: size,
-                isCaptureProtected: component.item.isForwardingDisabled,
+                isCaptureProtected: self.effectiveCaptureProtected(component: component),
                 attemptSynchronous: synchronousLoad,
                 isActive: self.progressMode.mode == .play,
                 transition: transition
@@ -972,7 +977,7 @@ final class StoryItemContentComponent: Component {
                         storyId: component.item.id,
                         media: messageMedia,
                         size: availableSize,
-                        isCaptureProtected: component.item.isForwardingDisabled,
+                        isCaptureProtected: self.effectiveCaptureProtected(component: component),
                         attemptSynchronous: synchronousLoad,
                         transition: transition
                     )
@@ -1151,7 +1156,7 @@ final class StoryItemContentComponent: Component {
                         storyId: component.item.id,
                         media: messageMedia,
                         size: availableSize,
-                        isCaptureProtected: component.item.isForwardingDisabled,
+                        isCaptureProtected: self.effectiveCaptureProtected(component: component),
                         attemptSynchronous: synchronousLoad,
                         transition: transition
                     )

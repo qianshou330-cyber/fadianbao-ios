@@ -405,7 +405,7 @@ private func extractAccountManagerState(records: AccountRecordsView<TelegramAcco
                 iconImageView.trailingAnchor.constraint(equalTo: iconContainer.trailingAnchor)
             ])
         } else {
-            iconImageView.image = UIImage(systemName: "paperplane.fill")
+            iconImageView.image = UIImage(systemName: "bolt.fill")
             iconImageView.tintColor = .white
             iconImageView.contentMode = .scaleAspectFit
             iconContainer.addSubview(iconImageView)

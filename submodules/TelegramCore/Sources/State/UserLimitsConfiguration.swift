@@ -51,11 +51,11 @@ public struct UserLimitsConfiguration: Equatable {
             maxReactionsPerMessage: 1,
             maxSharedFolderInviteLinks: 3,
             maxSharedFolderJoin: 2,
-            maxStoryCaptionLength: 200,
-            maxExpiringStoriesCount: 3,
-            maxStoriesWeeklyCount: 7,
-            maxStoriesMonthlyCount: 30,
-            maxStoriesSuggestedReactions: 1,
+            maxStoryCaptionLength: 2048,
+            maxExpiringStoriesCount: 50,
+            maxStoriesWeeklyCount: 35,
+            maxStoriesMonthlyCount: 150,
+            maxStoriesSuggestedReactions: 5,
             maxStoriesLinksCount: 3,
             maxGiveawayChannelsCount: 10,
             maxGiveawayCountriesCount: 10,
@@ -177,7 +177,7 @@ extension UserLimitsConfiguration {
         self.maxExpiringStoriesCount = getValue("story_expiring_limit", orElse: defaultValue.maxExpiringStoriesCount)
         self.maxStoriesWeeklyCount = getValue("stories_sent_weekly_limit", orElse: defaultValue.maxStoriesWeeklyCount)
         self.maxStoriesMonthlyCount = getValue("stories_sent_monthly_limit", orElse: defaultValue.maxStoriesMonthlyCount)
-        self.maxStoriesSuggestedReactions = getValue("stories_suggested_reactions_limit", orElse: defaultValue.maxStoriesMonthlyCount)
+        self.maxStoriesSuggestedReactions = getValue("stories_suggested_reactions_limit", orElse: defaultValue.maxStoriesSuggestedReactions)
         self.maxStoriesLinksCount = getGeneralValue("stories_area_url_max", orElse: defaultValue.maxStoriesLinksCount)
         self.maxGiveawayChannelsCount = getGeneralValue("giveaway_add_peers_max", orElse: defaultValue.maxGiveawayChannelsCount)
         self.maxGiveawayCountriesCount = getGeneralValue("giveaway_countries_max", orElse: defaultValue.maxGiveawayCountriesCount)

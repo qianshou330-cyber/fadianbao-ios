@@ -696,52 +696,27 @@ private func chatFoldersSearchableItems(context: AccountContext) -> [SettingsSea
             breadcrumbs: [strings.Settings_ChatFolders],
             isVisible: false,
             present: { context, _, present in
-                let filtersWithCounts = context.engine.peers.updatedChatListFilters()
-                |> distinctUntilChanged
-                |> mapToSignal { filters -> Signal<[(ChatListFilter, Int)], NoError> in
-                    return .single(filters.map { filter -> (ChatListFilter, Int) in
-                        return (filter, 0)
-                    })
-                }
-                
-                let _ = combineLatest(
-                    queue: Queue.mainQueue(),
-                    context.engine.data.get(
-                        TelegramEngine.EngineData.Item.Peer.Peer(id: context.account.peerId),
-                        TelegramEngine.EngineData.Item.Configuration.UserLimits(isPremium: false),
-                        TelegramEngine.EngineData.Item.Configuration.UserLimits(isPremium: true)
-                    ),
-                    filtersWithCounts |> take(1)
-                ).start(next: { result, filters in
-                    let (accountPeer, limits, premiumLimits) = result
-                    let isPremium = accountPeer?.isPremium ?? false
-                    
-                    let filters = filters.filter { filter in
-                        if case .allChats = filter.0 {
+                let _ = (context.engine.peers.updatedChatListFilters()
+                |> take(1)
+                |> deliverOnMainQueue).start(next: { filters in
+                    let customFiltersCount = filters.filter { filter in
+                        if case .allChats = filter {
                             return false
                         }
                         return true
-                    }
-                    
-                    let limit = limits.maxFoldersCount
-                    let premiumLimit = premiumLimits.maxFoldersCount
-                    if filters.count >= premiumLimit {
-                        let controller = PremiumLimitScreen(context: context, subject: .folders, count: Int32(filters.count), action: {
-                            return true
-                        })
-                        present(.push, controller)
-                        return
-                    } else if filters.count >= limit && !isPremium {
-                        var replaceImpl: ((ViewController) -> Void)?
-                        let controller = PremiumLimitScreen(context: context, subject: .folders, count: Int32(filters.count), action: {
-                            let controller = PremiumIntroScreen(context: context, source: .folders)
-                            replaceImpl?(controller)
-                            return true
-                        })
-                        replaceImpl = { [weak controller] c in
-                            controller?.replace(with: c)
-                        }
-                        present(.push, controller)
+                    }.count
+                    let maxFolders = max(Int(context.userLimits.maxFoldersCount), 10)
+                    if customFiltersCount >= maxFolders {
+                        let presentationData = context.sharedContext.currentPresentationData.with { $0 }
+                        let controller = textAlertController(
+                            context: context,
+                            title: nil,
+                            text: "对话分组数量已达上限。",
+                            actions: [
+                                TextAlertAction(type: .defaultAction, title: presentationData.strings.Common_OK, action: {})
+                            ]
+                        )
+                        present(.modal, controller)
                         return
                     }
                     present(.push, chatListFilterPresetController(context: context, currentPreset: nil, updated: { _ in }))
@@ -3167,16 +3142,6 @@ private func appearanceSearchableItems(context: AccountContext) -> [SettingsSear
                     let settings = view.entries[ApplicationSpecificSharedDataKeys.presentationThemeSettings]?.get(PresentationThemeSettings.self) ?? PresentationThemeSettings.defaultSettings
                     present(.push, BubbleSettingsController(context: context, presentationThemeSettings: settings))
                 })
-            }
-        ),
-        SettingsSearchableItem(
-            id: "appearance/app-icon",
-            title: strings.Appearance_AppIcon.capitalized,
-            alternate: [],
-            icon: icon,
-            breadcrumbs: [strings.Settings_Appearance],
-            present: { context, _, present in
-                presentAppearanceSettings(context, present, .icon)
             }
         ),
         SettingsSearchableItem(

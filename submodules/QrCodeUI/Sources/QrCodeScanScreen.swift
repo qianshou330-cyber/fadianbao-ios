@@ -74,6 +74,67 @@ private func normalizedTonQrValue(_ value: String) -> String? {
     return nil
 }
 
+private let fdbQrInvalidMessage = "未识别到有效的发电报二维码"
+
+private let fdbQrReservedPortalPaths: Set<String> = [
+    "api", "admin", "static", "assets", "downloads", "miniapps", "dl",
+    "privacy", "terms", "about", "faq", "support", "help",
+    "login", "register", "get", "web", "app", ".well-known"
+]
+
+private func isSupportedFdbPeerQrCode(_ raw: String) -> Bool {
+    let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+    guard !trimmed.isEmpty else {
+        return false
+    }
+    let lower = trimmed.lowercased()
+    if lower.hasPrefix("fdb://") {
+        return trimmed.count > "fdb://".count
+    }
+    let candidate = (lower.hasPrefix("http://") || lower.hasPrefix("https://")) ? trimmed : "https://\(trimmed)"
+    guard let components = URLComponents(string: candidate),
+          let host = components.host?.lowercased() else {
+        return false
+    }
+    let enterpriseDomain = FdbServerConfig.enterpriseLinkDomain.lowercased()
+    let allowedHosts: Set<String> = [
+        enterpriseDomain,
+        "www.\(enterpriseDomain)",
+        "aiwl2027.com",
+        "www.aiwl2027.com",
+        "fdb.im",
+        "www.fdb.im",
+        "fadianbao.im",
+        "www.fadianbao.im"
+    ]
+    guard allowedHosts.contains(host) else {
+        return false
+    }
+    let pathSegments = components.path.split(separator: "/").map { String($0) }
+    guard let first = pathSegments.first, !first.isEmpty else {
+        return false
+    }
+    if fdbQrReservedPortalPaths.contains(first.lowercased()) {
+        return false
+    }
+    if first.lowercased() == "u" {
+        return pathSegments.count >= 2 && !pathSegments[1].isEmpty
+    }
+    return true
+}
+
+private func isSupportedAuthTransferQrCode(_ raw: String) -> Bool {
+    let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+    let lower = trimmed.lowercased()
+    guard lower.hasPrefix("tg://") || lower.hasPrefix("fdb://") else {
+        return false
+    }
+    guard let url = URL(string: trimmed), parseAuthTransferUrl(url) != nil else {
+        return false
+    }
+    return true
+}
+
 public final class QrCodeScanScreen: ViewController {
     public enum Subject {
         case authTransfer(activeSessionsContext: ActiveSessionsContext)
@@ -228,6 +289,42 @@ public final class QrCodeScanScreen: ViewController {
         }
     }
     
+    fileprivate func approveAuthTransferCode(_ code: String, completion: ((Bool) -> Void)? = nil) {
+        guard case let .authTransfer(activeSessionsContext) = self.subject else {
+            completion?(false)
+            return
+        }
+        let trimmed = code.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard isSupportedAuthTransferQrCode(trimmed),
+              let url = URL(string: trimmed),
+              let parsedToken = parseAuthTransferUrl(url) else {
+            completion?(false)
+            return
+        }
+        self.approveDisposable.set((approveAuthTransferToken(account: self.context.account, token: parsedToken, activeSessionsContext: activeSessionsContext)
+        |> deliverOnMainQueue).start(next: { [weak self] session in
+            guard let strongSelf = self else {
+                return
+            }
+            strongSelf.codeResolved = true
+            strongSelf.controllerNode.codeWithError = nil
+            if case let .authTransfer(activeSessionsContext) = strongSelf.subject {
+                Queue.mainQueue().after(1.5, {
+                    activeSessionsContext.loadMore()
+                })
+            }
+            completion?(true)
+            strongSelf.dismissWithSession(session: session)
+        }, error: { [weak self] _ in
+            guard let strongSelf = self else {
+                return
+            }
+            strongSelf.controllerNode.setErrorMessage(strongSelf.presentationData.strings.AuthSessions_AddDevice_InvalidQRCode, code: trimmed)
+            strongSelf.controllerNode.updateFocusedRect(nil)
+            completion?(false)
+        }))
+    }
+    
     override public func loadDisplayNode() {
         self.displayNode = QrCodeScanScreenNode(context: self.context, presentationData: self.presentationData, controller: self, subject: self.subject)
         
@@ -249,35 +346,21 @@ public final class QrCodeScanScreen: ViewController {
                 return
             }
             switch strongSelf.subject {
-                case let .authTransfer(activeSessionsContext):
-                    if let url = URL(string: code), let parsedToken = parseAuthTransferUrl(url) {
-                        strongSelf.approveDisposable.set((approveAuthTransferToken(account: strongSelf.context.account, token: parsedToken, activeSessionsContext: activeSessionsContext)
-                        |> deliverOnMainQueue).start(next: { session in
-                            guard let strongSelf = self else {
-                                return
-                            }
-                            strongSelf.controllerNode.codeWithError = nil
-                            if case let .authTransfer(activeSessionsContext) = strongSelf.subject {
-                                Queue.mainQueue().after(1.5, {
-                                    activeSessionsContext.loadMore()
-                                })
-                            }
-                            strongSelf.dismissWithSession(session: session)
-                        }, error: { _ in
-                            guard let strongSelf = self else {
-                                return
-                            }
-                            strongSelf.controllerNode.codeWithError = code
-                            strongSelf.controllerNode.updateFocusedRect(nil)
-                        }))
-                    }
+                case .authTransfer:
+                    strongSelf.approveAuthTransferCode(code)
                 case .cryptoAddress:
                     strongSelf.completeWithCode(code)
                 case .peer:
                     if let _ = URL(string: code) {
                         strongSelf.controllerNode.resolveCode(code: code, completion: { [weak self] result in
-                            if let strongSelf = self {
+                            guard let strongSelf = self else {
+                                return
+                            }
+                            if result {
                                 strongSelf.codeResolved = true
+                            } else {
+                                strongSelf.controllerNode.setErrorMessage(fdbQrInvalidMessage, code: code)
+                                strongSelf.controllerNode.updateFocusedRect(nil)
                             }
                         })
                     }
@@ -422,6 +505,15 @@ private final class QrCodeScanScreenNode: ViewControllerTracingNode, ASScrollVie
     
     private var validLayout: (ContainerViewLayout, CGFloat)?
     
+    private var supportsGalleryPicker: Bool {
+        switch self.subject {
+        case .peer, .authTransfer:
+            return true
+        default:
+            return false
+        }
+    }
+
     var codeWithError: String? {
         didSet {
             if self.codeWithError != oldValue {
@@ -432,6 +524,14 @@ private final class QrCodeScanScreenNode: ViewControllerTracingNode, ASScrollVie
                 }
             }
         }
+    }
+    
+    func setErrorMessage(_ message: String, code: String) {
+        self.errorTextNode.attributedText = NSAttributedString(string: message, font: Font.medium(16.0), textColor: .white)
+        if let (layout, navigationHeight) = self.validLayout {
+            self.containerLayoutUpdated(layout: layout, navigationHeight: navigationHeight, transition: .immediate)
+        }
+        self.codeWithError = code
     }
     
     private var highlightViews: [UIVisualEffectView] = []
@@ -504,7 +604,7 @@ private final class QrCodeScanScreenNode: ViewControllerTracingNode, ASScrollVie
         
         self.errorTextNode = ImmediateTextNode()
         self.errorTextNode.displaysAsynchronously = false
-        self.errorTextNode.attributedText = NSAttributedString(string: presentationData.strings.AuthSessions_AddDevice_InvalidQRCode, font: Font.medium(16.0), textColor: .white)
+        self.errorTextNode.attributedText = NSAttributedString(string: fdbQrInvalidMessage, font: Font.medium(16.0), textColor: .white)
         self.errorTextNode.maximumNumberOfLines = 0
         self.errorTextNode.textAlignment = .center
         self.errorTextNode.isHidden = true
@@ -528,7 +628,7 @@ private final class QrCodeScanScreenNode: ViewControllerTracingNode, ASScrollVie
         
         self.addSubnode(self.fadeNode)
         self.addSubnode(self.frameNode)
-        if case .peer = subject {
+        if self.supportsGalleryPicker {
             self.addSubnode(self.galleryButtonNode)
         }
         self.addSubnode(self.torchButtonNode)
@@ -607,36 +707,12 @@ private final class QrCodeScanScreenNode: ViewControllerTracingNode, ASScrollVie
             guard let strongSelf = self else {
                 return
             }
-            let enterpriseDomain = FdbServerConfig.enterpriseLinkDomain.lowercased()
             let filteredCodes: [CameraCode]
             switch strongSelf.subject {
                 case .authTransfer:
-                    filteredCodes = codes.filter {
-                        let lower = $0.message.lowercased()
-                        return lower.hasPrefix("tg://") || lower.hasPrefix("fdb://")
-                    }
+                    filteredCodes = codes.filter { isSupportedAuthTransferQrCode($0.message) }
                 case .peer:
-                    filteredCodes = codes.filter {
-                        let lower = $0.message.lowercased()
-                        return lower.hasPrefix("https://\(enterpriseDomain)/")
-                            || lower.hasPrefix("http://\(enterpriseDomain)/")
-                            || lower.hasPrefix("\(enterpriseDomain)/")
-                            || lower.hasPrefix("https://aiwl2027.com/")
-                            || lower.hasPrefix("http://aiwl2027.com/")
-                            || lower.hasPrefix("aiwl2027.com/")
-                            || lower.hasPrefix("https://www.aiwl2027.com/")
-                            || lower.hasPrefix("http://www.aiwl2027.com/")
-                            || lower.hasPrefix("www.aiwl2027.com/")
-                            || lower.hasPrefix("https://fdb.im/")
-                            || lower.hasPrefix("http://fdb.im/")
-                            || lower.hasPrefix("fdb.im/")
-                            || lower.hasPrefix("https://www.fdb.im/")
-                            || lower.hasPrefix("www.fdb.im/")
-                            || lower.hasPrefix("https://fadianbao.im/")
-                            || lower.hasPrefix("http://fadianbao.im/")
-                            || lower.hasPrefix("fadianbao.im/")
-                            || lower.hasPrefix("fdb://")
-                    }
+                    filteredCodes = codes.filter { isSupportedFdbPeerQrCode($0.message) }
                 case .cryptoAddress:
                     filteredCodes = codes.filter { normalizedTonQrValue($0.message) != nil }
                 case .custom:
@@ -644,7 +720,8 @@ private final class QrCodeScanScreenNode: ViewControllerTracingNode, ASScrollVie
                 case let .customValidated(_, validate):
                     filteredCodes = codes.filter { validate($0.message) }
             }
-            if let code = filteredCodes.first, CGRect(x: 0.3, y: 0.3, width: 0.4, height: 0.4).contains(code.boundingBox.center) {
+            let focusZone = CGRect(x: 0.3, y: 0.3, width: 0.4, height: 0.4)
+            if let code = filteredCodes.first, focusZone.contains(code.boundingBox.center) {
                 if strongSelf.codeWithError != code.message {
                     strongSelf.codeWithError = nil
                 }
@@ -655,6 +732,13 @@ private final class QrCodeScanScreenNode: ViewControllerTracingNode, ASScrollVie
                     strongSelf.focusedCode.set(code)
                     strongSelf.updateFocusedRect(code.boundingBox)
                 }
+            } else if strongSelf.supportsGalleryPicker,
+                      let unrecognized = codes.first(where: { focusZone.contains($0.boundingBox.center) }) {
+                if strongSelf.codeWithError != unrecognized.message {
+                    strongSelf.setErrorMessage(fdbQrInvalidMessage, code: unrecognized.message)
+                }
+                strongSelf.focusedCode.set(nil)
+                strongSelf.updateFocusedRect(nil)
             } else {
                 strongSelf.codeWithError = nil
                 strongSelf.focusedCode.set(nil)
@@ -920,7 +1004,7 @@ private final class QrCodeScanScreenNode: ViewControllerTracingNode, ASScrollVie
         torchFrame.origin.y = updatedTorchY
         
         var galleryFrame = torchFrame
-        if case .peer = self.subject {
+        if self.supportsGalleryPicker {
             galleryFrame.origin.x -= buttonSize.width
             torchFrame.origin.x += buttonSize.width
         }
@@ -976,8 +1060,8 @@ private final class QrCodeScanScreenNode: ViewControllerTracingNode, ASScrollVie
         let context = self.context
         let presentationData = context.sharedContext.currentPresentationData.with { $0 }
         
-        let presentError = { [weak self] in
-            let alertController = textAlertController(context: context, title: nil, text: presentationData.strings.Contacts_QrCode_NoCodeFound, actions: [TextAlertAction(type: .defaultAction, title: presentationData.strings.Common_OK, action: {})])
+        let presentError: (String) -> Void = { [weak self] message in
+            let alertController = textAlertController(context: context, title: nil, text: message, actions: [TextAlertAction(type: .defaultAction, title: presentationData.strings.Common_OK, action: {})])
             self?.present(alertController)
         }
         
@@ -992,13 +1076,13 @@ private final class QrCodeScanScreenNode: ViewControllerTracingNode, ASScrollVie
                 }
                 |> deliverOnMainQueue).start(next: { result in
                     if let result, let self {
-                        self.resolveCode(code: result, completion: { result in
-                            if !result {
-                                presentError()
+                        self.resolveCode(code: result, completion: { resolved in
+                            if !resolved {
+                                presentError(fdbQrInvalidMessage)
                             }
                         })
                     } else {
-                        presentError()
+                        presentError(presentationData.strings.Contacts_QrCode_NoCodeFound)
                     }
                 })
             })
@@ -1024,22 +1108,20 @@ private final class QrCodeScanScreenNode: ViewControllerTracingNode, ASScrollVie
                             let _ = (recognizeQRCode(in: image)
                             |> deliverOnMainQueue).start(next: { [weak self] result in
                                 if let result = result, let strongSelf = self {
-                                    strongSelf.resolveCode(code: result, completion: { result in
-                                        if result {
-                                            
-                                        } else {
-                                            presentError()
+                                    strongSelf.resolveCode(code: result, completion: { resolved in
+                                        if !resolved {
+                                            presentError(fdbQrInvalidMessage)
                                         }
                                     })
                                 } else {
-                                    presentError()
+                                    presentError(presentationData.strings.Contacts_QrCode_NoCodeFound)
                                 }
                             })
                         } else {
-                            presentError()
+                            presentError(presentationData.strings.Contacts_QrCode_NoCodeFound)
                         }
                     }, error: { _ in
-                        presentError()
+                        presentError(presentationData.strings.Contacts_QrCode_NoCodeFound)
                     }, completed: {
                     })
                     
@@ -1062,6 +1144,18 @@ private final class QrCodeScanScreenNode: ViewControllerTracingNode, ASScrollVie
     
     fileprivate func resolveCode(code: String, completion: @escaping (Bool) -> Void) {
         switch self.subject {
+        case .authTransfer:
+            if let controller = self.controller {
+                controller.approveAuthTransferCode(code, completion: completion)
+            } else {
+                completion(false)
+            }
+            return
+        case .peer:
+            guard isSupportedFdbPeerQrCode(code) else {
+                completion(false)
+                return
+            }
         case .cryptoAddress, .customValidated:
             completion(self.controller?.completeWithCode(code) == true)
             return

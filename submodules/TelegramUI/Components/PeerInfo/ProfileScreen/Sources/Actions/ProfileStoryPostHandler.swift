@@ -16,7 +16,6 @@ import ProfileModel
 final class ProfileStoryPostHandler: ProfileActionHandler {
     private let environment: ProfileActionEnvironment
     private let availabilityDisposable = MetaDisposable()
-    private var hapticFeedback: HapticFeedback?
 
     init(environment: ProfileActionEnvironment) {
         self.environment = environment
@@ -41,6 +40,9 @@ final class ProfileStoryPostHandler: ProfileActionHandler {
     private func openPostStory(sourceView: UIView?) {
         let environment = self.environment
         let context = environment.context
+        guard FdbFeatureFlags.shared.snapshot(for: context.account.id).allowStories else {
+            return
+        }
         guard !environment.presentAccountFrozenInfoIfNeeded(), let peerId = environment.data?.peer?.id else {
             return
         }
@@ -50,14 +52,12 @@ final class ProfileStoryPostHandler: ProfileActionHandler {
                 return
             }
             switch status {
-            case .available:
+            case .available, .premiumRequired, .unknownLimit:
                 self.openCamera(peerId: peerId)
+            case .monthlyLimit, .weeklyLimit, .expiringLimit:
+                self.showLimitTooltip(sourceView: sourceView, text: "动态发布数量已达上限，请稍后再试。")
             case .channelBoostRequired:
-                self.openBoostLevels(peerId: peerId)
-            case .premiumRequired, .monthlyLimit, .weeklyLimit, .expiringLimit:
-                self.showLimitTooltip(sourceView: sourceView)
-            default:
-                break
+                self.showLimitTooltip(sourceView: sourceView, text: "当前暂不支持在此发布动态。")
             }
         }))
     }
@@ -90,40 +90,7 @@ final class ProfileStoryPostHandler: ProfileActionHandler {
         coordinator?.animateIn()
     }
 
-    private func openBoostLevels(peerId: EnginePeer.Id) {
-        let context = self.environment.context
-        self.availabilityDisposable.set(combineLatest(
-            queue: Queue.mainQueue(),
-            context.engine.data.get(TelegramEngine.EngineData.Item.Peer.Peer(id: peerId)),
-            context.engine.peers.getChannelBoostStatus(peerId: peerId),
-            context.engine.peers.getMyBoostStatus()
-        ).startStrict(next: { [weak self] peer, boostStatus, myBoostStatus in
-            guard let self, let peer, let boostStatus, let myBoostStatus else {
-                return
-            }
-            let environment = self.environment
-            if let navigationController = environment.navigationController {
-                if let previousController = navigationController.viewControllers.last as? ShareWithPeersScreen {
-                    previousController.dismiss()
-                }
-                let controller = context.sharedContext.makePremiumBoostLevelsController(context: context, peerId: peer.id, subject: .stories, boostStatus: boostStatus, myBoostStatus: myBoostStatus, forceDark: false, openStats: { [weak environment] in
-                    // Today's `openStats(section: .boosts, boostStatus:)`.
-                    guard let environment else {
-                        return
-                    }
-                    environment.push(channelStatsController(context: context, updatedPresentationData: environment.updatedPresentationData, peerId: peer.id, section: .boosts, boostStatus: boostStatus))
-                })
-                navigationController.pushViewController(controller)
-            }
-            if self.hapticFeedback == nil {
-                self.hapticFeedback = HapticFeedback()
-            }
-            self.hapticFeedback?.impact(.light)
-        }))
-    }
-
-    /// Today's tooltip under the key; a tap on it opens the Premium intro for stories.
-    private func showLimitTooltip(sourceView: UIView?) {
+    private func showLimitTooltip(sourceView: UIView?, text: String) {
         let environment = self.environment
         guard let controller = environment.controller, let sourceView else {
             return
@@ -135,17 +102,12 @@ final class ProfileStoryPostHandler: ProfileActionHandler {
             context: context,
             account: context.account,
             sharedContext: context.sharedContext,
-            text: .markdown(text: environment.presentationData.strings.StoryFeed_TooltipPremiumPostingLimited),
+            text: .plain(text: text),
             style: .customBlur(UIColor(rgb: 0x2a2a2a), 2.0),
             icon: .none,
             location: .point(location, .top),
-            shouldDismissOnTouch: { [weak environment] point, containerFrame in
-                if containerFrame.contains(point) {
-                    environment?.push(context.sharedContext.makePremiumIntroController(context: context, source: .stories, forceDark: false, dismissed: nil))
-                    return .dismiss(consume: true)
-                } else {
-                    return .dismiss(consume: false)
-                }
+            shouldDismissOnTouch: { _, _ in
+                return .dismiss(consume: false)
             }
         )
         controller.present(tooltipController, in: .current)

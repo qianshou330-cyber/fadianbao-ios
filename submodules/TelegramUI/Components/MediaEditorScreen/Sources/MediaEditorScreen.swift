@@ -1158,7 +1158,7 @@ final class MediaEditorScreenComponent: Component {
                         timeoutSelected: false,
                         displayGradient: false,
                         bottomInset: 0.0,
-                        isFormattingLocked: !state.isPremium,
+                        isFormattingLocked: false,
                         hideKeyboard: self.currentInputMode == .emoji,
                         customInputView: nil,
                         forceIsEditing: self.currentInputMode == .emoji,
@@ -1679,7 +1679,7 @@ final class MediaEditorScreenComponent: Component {
                     
                     let minDuration: Double
                     let maxDuration: Double
-                    var segmentDuration: Double?
+                    let segmentDuration: Double? = nil
                     if playerState.isAudioOnly {
                         minDuration = 5.0
                         maxDuration = 15.0
@@ -1688,16 +1688,7 @@ final class MediaEditorScreenComponent: Component {
                         if case .avatarEditor = controller.mode {
                             maxDuration = avatarMaxVideoDuration
                         } else {
-                            if controller.node.items.count > 0 {
-                                maxDuration = storyMaxVideoDuration
-                            } else {
-                                if case let .storyEditor(remainingCount) = controller.mode, remainingCount > 1 {
-                                    maxDuration = min(storyMaxCombinedVideoDuration, Double(remainingCount) * storyMaxVideoDuration)
-                                    segmentDuration = storyMaxVideoDuration
-                                } else {
-                                    maxDuration = storyMaxVideoDuration
-                                }
-                            }
+                            maxDuration = FdbFeatureFlags.shared.snapshot(for: controller.context.account.id).storyMaxVideoSec
                         }
                     }
                     
@@ -2691,9 +2682,13 @@ final class MediaEditorScreenComponent: Component {
 }
 
 let storyDimensions = CGSize(width: 1080.0, height: 1920.0)
-let storyMaxVideoDuration: Double = 60.0
+var storyMaxVideoDuration: Double {
+    return FdbFeatureFlags.shared.storyMaxVideoSec
+}
 let storyMaxCombinedVideoCount: Int = 3
-let storyMaxCombinedVideoDuration: Double = storyMaxVideoDuration * Double(storyMaxCombinedVideoCount)
+var storyMaxCombinedVideoDuration: Double {
+    return storyMaxVideoDuration * Double(storyMaxCombinedVideoCount)
+}
 
 let avatarMaxVideoDuration: Double = 10.0
 
@@ -2764,7 +2759,7 @@ public final class MediaEditorScreenImpl: ViewController, MediaEditorScreen, UID
             sendAsPeerId: nil,
             privacy: EngineStoryPrivacy(base: .everyone, additionallyIncludePeers: []),
             timeout: 86400,
-            isForwardingDisabled: false,
+            isForwardingDisabled: FdbFeatureFlags.shared.defaultStoryNoForwards,
             pin: true,
             folderIds: []
         )
@@ -3546,8 +3541,8 @@ public final class MediaEditorScreenImpl: ViewController, MediaEditorScreen, UID
                 values: initialValues,
                 hasHistogram: true
             )
-            if case let .storyEditor(remainingCount) = controller.mode, self.items.isEmpty {
-                mediaEditor.maxDuration = min(storyMaxCombinedVideoDuration, Double(remainingCount) * storyMaxVideoDuration)
+            if case .storyEditor = controller.mode, self.items.isEmpty {
+                mediaEditor.maxDuration = FdbFeatureFlags.shared.snapshot(for: self.context.account.id).storyMaxVideoSec
             } else if case .avatarEditor = controller.mode {
                 mediaEditor.maxDuration = avatarMaxVideoDuration
             }
@@ -5541,31 +5536,6 @@ public final class MediaEditorScreenImpl: ViewController, MediaEditorScreen, UID
         }
         
         func addInitialLink(_ link: (url: String, name: String?)) {
-            guard self.context.isPremium else {
-                Queue.mainQueue().after(0.3) { [weak self] in
-                    guard let self else {
-                        return
-                    }
-
-                    let context = self.context
-                    var replaceImpl: ((ViewController) -> Void)?
-                    let demoController = context.sharedContext.makePremiumDemoController(context: context, subject: .stories, forceDark: true, action: {
-                        let controller = context.sharedContext.makePremiumIntroController(context: context, source: .storiesLinks, forceDark: true, dismissed: {})
-                        replaceImpl?(controller)
-                    }, dismissed: {})
-                    replaceImpl = { [weak self, weak demoController] c in
-                        demoController?.dismiss(animated: true, completion: {
-                            guard let self else {
-                                return
-                            }
-                            self.controller?.push(c)
-                        })
-                    }
-                    self.controller?.push(demoController)
-                }
-                return
-            }
-            
             let entity = DrawingLinkEntity(url: link.url, name: link.name ?? "", webpage: nil, positionBelowText: false, largeMedia: nil, style: .white)
             self.interaction?.insertEntity(entity, position: CGPoint(x: storyDimensions.width / 2.0, y: storyDimensions.width / 3.0 * 4.0), select: false)
         }
@@ -6046,22 +6016,7 @@ public final class MediaEditorScreenImpl: ViewController, MediaEditorScreen, UID
                                         }
                                     }
                                     
-                                    let editorConfiguration = MediaEditorConfiguration.with(appConfiguration: self.context.currentAppConfiguration.with { $0 })
-                                    
-                                    var weatherSignal: Signal<StickerPickerScreen.Weather, NoError>
-                                    if hasInteractiveStickers {
-                                        let weatherPromise: Promise<StickerPickerScreen.Weather>
-                                        if let current = self.weatherPromise {
-                                            weatherPromise = current
-                                        } else {
-                                            weatherPromise = Promise()
-                                            weatherPromise.set(getWeather(context: self.context, load: editorConfiguration.preloadWeather))
-                                            self.weatherPromise = weatherPromise
-                                        }
-                                        weatherSignal = weatherPromise.get()
-                                    } else {
-                                        weatherSignal = .single(.none)
-                                    }
+                                    let weatherSignal: Signal<StickerPickerScreen.Weather, NoError> = .single(.none)
                                     
                                     let controller = StickerPickerScreen(context: self.context, inputData: self.stickerPickerInputData.get(), forceDark: true, defaultToEmoji: self.defaultToEmoji, hasGifs: true, hasInteractiveStickers: hasInteractiveStickers, weather: weatherSignal)
                                     controller.completion = { [weak self] content in
@@ -7046,30 +7001,43 @@ public final class MediaEditorScreenImpl: ViewController, MediaEditorScreen, UID
         self.supportedOrientations = ViewControllerSupportedOrientations(regularSize: .all, compactSize: .portrait)
         self.statusBar.statusBarStyle = .White
         
+        let fdbFlags = FdbFeatureFlags.shared.snapshot(for: self.context.account.id)
         if isEditing {
             if let initialPrivacy {
                 self.state.privacy = MediaEditorResultPrivacy(
                     sendAsPeerId: nil,
                     privacy: initialPrivacy,
                     timeout: 86400,
-                    isForwardingDisabled: false,
+                    isForwardingDisabled: fdbFlags.defaultStoryNoForwards,
                     pin: false,
                     folderIds: []
                 )
             }
         } else {
-            let _ = combineLatest(
-                queue: Queue.mainQueue(),
-                mediaEditorStoredState(engine: self.context.engine),
-                self.context.engine.data.get(TelegramEngine.EngineData.Item.Peer.Peer(id: self.context.account.peerId))
-            ).start(next: { [weak self] state, peer in
-                if let self, var privacy = state?.privacy {
-                    if case let .user(user) = peer, !user.isPremium && privacy.timeout != 86400 {
-                        privacy = MediaEditorResultPrivacy(sendAsPeerId: nil, privacy: privacy.privacy, timeout: 86400, isForwardingDisabled: privacy.isForwardingDisabled, pin: privacy.pin, folderIds: privacy.folderIds)
-                    } else {
-                        privacy = MediaEditorResultPrivacy(sendAsPeerId: nil, privacy: privacy.privacy, timeout: privacy.timeout, isForwardingDisabled: privacy.isForwardingDisabled, pin: privacy.pin, folderIds: privacy.folderIds)
-                    }
-                    self.state.privacy = privacy
+            self.state.privacy = MediaEditorResultPrivacy(
+                sendAsPeerId: nil,
+                privacy: EngineStoryPrivacy(base: .everyone, additionallyIncludePeers: []),
+                timeout: 86400,
+                isForwardingDisabled: fdbFlags.defaultStoryNoForwards,
+                pin: false,
+                folderIds: []
+            )
+            let _ = (mediaEditorStoredState(engine: self.context.engine)
+            |> deliverOnMainQueue).start(next: { [weak self] state in
+                guard let self else {
+                    return
+                }
+                let currentFlags = FdbFeatureFlags.shared.snapshot(for: self.context.account.id)
+                if let privacy = state?.privacy {
+                    let effectiveNoForwards = currentFlags.forceStoryNoForwards ? true : privacy.isForwardingDisabled
+                    self.state.privacy = MediaEditorResultPrivacy(
+                        sendAsPeerId: nil,
+                        privacy: privacy.privacy,
+                        timeout: privacy.timeout,
+                        isForwardingDisabled: effectiveNoForwards,
+                        pin: privacy.pin,
+                        folderIds: privacy.folderIds
+                    )
                 }
             })
         }
@@ -7144,51 +7112,30 @@ public final class MediaEditorScreenImpl: ViewController, MediaEditorScreen, UID
             guard let self else {
                 return
             }
-            if case .available = availability {
-                return
-            }
-            
-            let subject: PremiumLimitSubject
+            let limitMessage: String
             switch availability {
+            case .available, .unknownLimit, .premiumRequired, .channelBoostRequired:
+                return
             case .expiringLimit:
-                subject = .expiringStories
+                limitMessage = "当前活跃动态数量已达上限，请等待旧动态过期或删除后再发布。"
             case .weeklyLimit:
-                subject = .storiesWeekly
+                limitMessage = "本周发布的动态数量已达上限，请稍后再试。"
             case .monthlyLimit:
-                subject = .storiesMonthly
-            default:
-                subject = .expiringStories
+                limitMessage = "本月发布的动态数量已达上限，请稍后再试。"
             }
             
-            let context = self.context
-            var replaceImpl: ((ViewController) -> Void)?
-            let controller = self.context.sharedContext.makePremiumLimitController(context: self.context, subject: subject, count: 10, forceDark: true, cancel: { [weak self] in
-                self?.requestDismiss(saveDraft: false, animated: true)
-            }, action: { [weak self] in
-                let controller = context.sharedContext.makePremiumIntroController(context: context, source: .stories, forceDark: true, dismissed: { [weak self] in
-                    guard let self else {
-                        return
-                    }
-                    let _ = (self.context.engine.data.get(TelegramEngine.EngineData.Item.Peer.Peer(id: self.context.account.peerId))
-                    |> deliverOnMainQueue).start(next: { [weak self] peer in
-                        guard let self else {
-                            return
-                        }
-                        let isPremium = peer?.isPremium ?? false
-                        if !isPremium {
-                            self.requestDismiss(saveDraft: false, animated: true)
-                        }
+            let presentationData = self.context.sharedContext.currentPresentationData.with { $0 }
+            let alertController = textAlertController(
+                context: self.context,
+                title: nil,
+                text: limitMessage,
+                actions: [
+                    TextAlertAction(type: .defaultAction, title: presentationData.strings.Common_OK, action: { [weak self] in
+                        self?.requestDismiss(saveDraft: false, animated: true)
                     })
-                })
-                replaceImpl?(controller)
-                return true
-            })
-            replaceImpl = { [weak controller] c in
-                controller?.replace(with: c)
-            }
-            if let navigationController = self.context.sharedContext.mainWindow?.viewController as? NavigationController {
-                navigationController.pushViewController(controller)
-            }
+                ]
+            )
+            self.present(alertController, in: .window(.root))
         })
     }
     
@@ -7260,9 +7207,11 @@ public final class MediaEditorScreenImpl: ViewController, MediaEditorScreen, UID
             guard let self else {
                 return
             }
+            let fdbFlags = FdbFeatureFlags.shared.snapshot(for: self.context.account.id)
             let sendAsPeerId = privacy.sendAsPeerId
             let initialPrivacy = privacy.privacy
             let timeout = privacy.timeout
+            let initialAllowScreenshots = fdbFlags.forceStoryNoForwards ? false : !privacy.isForwardingDisabled
             
             var editCoverImpl: (() -> Void)?
             
@@ -7270,7 +7219,7 @@ public final class MediaEditorScreenImpl: ViewController, MediaEditorScreen, UID
                 context: self.context,
                 initialPrivacy: initialPrivacy,
                 initialSendAsPeerId: self.customTarget,
-                allowScreenshots: !privacy.isForwardingDisabled,
+                allowScreenshots: initialAllowScreenshots,
                 pin: privacy.pin,
                 timeout: privacy.timeout,
                 mentions: mentions,
@@ -7280,11 +7229,13 @@ public final class MediaEditorScreenImpl: ViewController, MediaEditorScreen, UID
                     guard let self else {
                         return
                     }
+                    let currentFlags = FdbFeatureFlags.shared.snapshot(for: self.context.account.id)
+                    let effectiveNoForwards = currentFlags.forceStoryNoForwards ? true : !allowScreenshots
                     self.state.privacy = MediaEditorResultPrivacy(
                         sendAsPeerId: sendAsPeerId,
                         privacy: privacy,
                         timeout: timeout,
-                        isForwardingDisabled: !allowScreenshots,
+                        isForwardingDisabled: effectiveNoForwards,
                         pin: pin,
                         folderIds: folders
                     )
@@ -7296,7 +7247,9 @@ public final class MediaEditorScreenImpl: ViewController, MediaEditorScreen, UID
                     guard let self else {
                         return
                     }
-                    self.openEditCategory(privacy: privacy, isForwardingDisabled: !allowScreenshots, pin: pin, blockedPeers: false, completion: { [weak self] privacy in
+                    let currentFlags = FdbFeatureFlags.shared.snapshot(for: self.context.account.id)
+                    let effectiveNoForwards = currentFlags.forceStoryNoForwards ? true : !allowScreenshots
+                    self.openEditCategory(privacy: privacy, isForwardingDisabled: effectiveNoForwards, pin: pin, blockedPeers: false, completion: { [weak self] privacy in
                         guard let self else {
                             return
                         }
@@ -7304,7 +7257,7 @@ public final class MediaEditorScreenImpl: ViewController, MediaEditorScreen, UID
                             sendAsPeerId: sendAsPeerId,
                             privacy: privacy,
                             timeout: timeout,
-                            isForwardingDisabled: !allowScreenshots,
+                            isForwardingDisabled: effectiveNoForwards,
                             pin: pin,
                             folderIds: folders
                         ), completion: completion)
@@ -7314,7 +7267,9 @@ public final class MediaEditorScreenImpl: ViewController, MediaEditorScreen, UID
                     guard let self else {
                         return
                     }
-                    self.openEditCategory(privacy: privacy, isForwardingDisabled: !allowScreenshots, pin: pin, blockedPeers: true, completion: { [weak self] privacy in
+                    let currentFlags = FdbFeatureFlags.shared.snapshot(for: self.context.account.id)
+                    let effectiveNoForwards = currentFlags.forceStoryNoForwards ? true : !allowScreenshots
+                    self.openEditCategory(privacy: privacy, isForwardingDisabled: effectiveNoForwards, pin: pin, blockedPeers: true, completion: { [weak self] privacy in
                         guard let self else {
                             return
                         }
@@ -7322,7 +7277,7 @@ public final class MediaEditorScreenImpl: ViewController, MediaEditorScreen, UID
                             sendAsPeerId: sendAsPeerId,
                             privacy: privacy,
                             timeout: timeout,
-                            isForwardingDisabled: !allowScreenshots,
+                            isForwardingDisabled: effectiveNoForwards,
                             pin: pin,
                             folderIds: folders
                         ), completion: completion)
@@ -7414,15 +7369,13 @@ public final class MediaEditorScreenImpl: ViewController, MediaEditorScreen, UID
             
             self?.node.presentGallery()
         })))
-        if self.context.isPremium {
-            items.append(.action(ContextMenuActionItem(text: presentationData.strings.MediaEditor_Shortcut_Link, icon: { theme in
-                return generateTintedImage(image: UIImage(bundleImageName: "Chat/Context Menu/Link"), color: theme.contextMenu.primaryColor)
-            }, action: { [weak self] _, a in
-                a(.default)
-                
-                self?.node.addOrEditLink()
-            })))
-        }
+        items.append(.action(ContextMenuActionItem(text: presentationData.strings.MediaEditor_Shortcut_Link, icon: { theme in
+            return generateTintedImage(image: UIImage(bundleImageName: "Chat/Context Menu/Link"), color: theme.contextMenu.primaryColor)
+        }, action: { [weak self] _, a in
+            a(.default)
+            
+            self?.node.addOrEditLink()
+        })))
         items.append(.action(ContextMenuActionItem(text: presentationData.strings.MediaEditor_Shortcut_Location, icon: { theme in
             return generateTintedImage(image: UIImage(bundleImageName: "Media Editor/LocationSmall"), color: theme.contextMenu.primaryColor)
         }, action: { [weak self] _, a in
@@ -7452,7 +7405,6 @@ public final class MediaEditorScreenImpl: ViewController, MediaEditorScreen, UID
     func presentTimeoutSetup(sourceView: UIView, gesture: ContextGesture?) {
         self.hapticFeedback.impact(.light)
         
-        let hasPremium = self.context.isPremium
         let presentationData = self.context.sharedContext.currentPresentationData.with({ $0 }).withUpdated(theme: defaultDarkPresentationTheme)
         let currentValue = self.state.privacy.timeout
         let emptyAction: ((ContextMenuActionItem.Action) -> Void)? = nil
@@ -7471,12 +7423,7 @@ public final class MediaEditorScreenImpl: ViewController, MediaEditorScreen, UID
             )
         }
         
-        let timeoutOptions: [(hours: Int, requiresPremium: Bool)] = [
-            (6, true),
-            (12, true),
-            (24, false),
-            (48, true)
-        ]
+        let timeoutOptions: [Int] = [6, 12, 24, 48]
         
         var items: [ContextMenuItem] = [
             .action(ContextMenuActionItem(
@@ -7488,19 +7435,14 @@ public final class MediaEditorScreenImpl: ViewController, MediaEditorScreen, UID
             ))
         ]
         
-        for option in timeoutOptions {
-            let text = presentationData.strings.Story_Editor_ExpirationValue(Int32(option.hours))
-            let value = option.hours * 3600
+        for hours in timeoutOptions {
+            let text = presentationData.strings.Story_Editor_ExpirationValue(Int32(hours))
+            let value = hours * 3600
 
             items.append(.action(ContextMenuActionItem(
                 text: text,
                 icon: { theme in
-                    if option.requiresPremium && !hasPremium {
-                        return generateTintedImage(
-                            image: UIImage(bundleImageName: "Chat/Input/Accessory Panels/TextLockIcon"),
-                            color: theme.contextMenu.secondaryColor
-                        )
-                    } else if currentValue == value {
+                    if currentValue == value {
                         return generateTintedImage(
                             image: UIImage(bundleImageName: "Chat/Context Menu/Check"),
                             color: theme.contextMenu.primaryColor
@@ -7509,14 +7451,9 @@ public final class MediaEditorScreenImpl: ViewController, MediaEditorScreen, UID
                         return UIImage()
                     }
                 },
-                action: { [weak self] _, a in
+                action: { _, a in
                     a(.default)
-                    
-                    if !option.requiresPremium || hasPremium {
-                        updateTimeout(value)
-                    } else {
-                        self?.presentTimeoutPremiumSuggestion()
-                    }
+                    updateTimeout(value)
                 }
             )))
         }
@@ -7527,20 +7464,6 @@ public final class MediaEditorScreenImpl: ViewController, MediaEditorScreen, UID
     
     fileprivate func presentTimeoutPremiumSuggestion() {
         self.dismissAllTooltips()
-        
-        let context = self.context
-        let presentationData = context.sharedContext.currentPresentationData.with { $0 }
-
-        let text = presentationData.strings.Story_Editor_TooltipPremiumExpiration
-                
-        let controller = UndoOverlayController(presentationData: presentationData, content: .autoDelete(isOn: true, title: nil, text: text, customUndoText: nil), elevatedLayout: false, position: .top, animateInAsReplacement: false, action: { [weak self] action in
-            if case .info = action, let self {
-                let controller = context.sharedContext.makePremiumIntroController(context: context, source: .storiesExpirationDurations, forceDark: true, dismissed: nil)
-                self.push(controller)
-            }
-            return false
-        })
-        self.present(controller, in: .current)
     }
     
     fileprivate func presentReactionPremiumSuggestion() {
@@ -7549,48 +7472,19 @@ public final class MediaEditorScreenImpl: ViewController, MediaEditorScreen, UID
         self.dismissAllTooltips()
         
         let context = self.context
-        let _ = (context.engine.data.get(TelegramEngine.EngineData.Item.Configuration.UserLimits(isPremium: true))
-        |> deliverOnMainQueue).start(next: { [weak self] premiumLimits in
-            guard let self else {
-                return
-            }
-          
-            let presentationData = context.sharedContext.currentPresentationData.with { $0 }
-            let limit = context.userLimits.maxStoriesSuggestedReactions
-            
-            let content: UndoOverlayContent
-            if context.isPremium {
-                let value = presentationData.strings.Story_Editor_TooltipPremiumReactionLimitValue(limit)
-                content = .info(
-                    title: presentationData.strings.Story_Editor_TooltipReachedReactionLimitTitle,
-                    text: presentationData.strings.Story_Editor_TooltipReachedReactionLimitText(value).string,
-                    timeout: nil,
-                    customUndoText: nil
-                )
-            } else {
-                let value = presentationData.strings.Story_Editor_TooltipPremiumReactionLimitValue(premiumLimits.maxStoriesSuggestedReactions)
-                content = .premiumPaywall(
-                    title: presentationData.strings.Story_Editor_TooltipPremiumReactionLimitTitle,
-                    text: presentationData.strings.Story_Editor_TooltipPremiumReactionLimitText(value).string,
-                    customUndoText: nil,
-                    timeout: nil,
-                    linkAction: nil
-                )
-            }
-                    
-            let controller = UndoOverlayController(presentationData: presentationData, content: content, elevatedLayout: true, position: .top, animateInAsReplacement: false, action: { [weak self] action in
-                if case .info = action, let self {
-                    if let stickerScreen = self.node.stickerScreen {
-                        self.node.stickerScreen = nil
-                        stickerScreen.dismiss(animated: true)
-                    }
-                    let controller = context.sharedContext.makePremiumIntroController(context: context, source: .storiesSuggestedReactions, forceDark: true, dismissed: nil)
-                    self.push(controller)
-                }
-                return true
-            })
-            self.present(controller, in: .window(.root))
+        let presentationData = context.sharedContext.currentPresentationData.with { $0 }
+        let limit = context.userLimits.maxStoriesSuggestedReactions
+        let value = presentationData.strings.Story_Editor_TooltipPremiumReactionLimitValue(limit)
+        let content: UndoOverlayContent = .info(
+            title: presentationData.strings.Story_Editor_TooltipReachedReactionLimitTitle,
+            text: presentationData.strings.Story_Editor_TooltipReachedReactionLimitText(value).string,
+            timeout: nil,
+            customUndoText: nil
+        )
+        let controller = UndoOverlayController(presentationData: presentationData, content: content, elevatedLayout: true, position: .top, animateInAsReplacement: false, action: { _ in
+            return true
         })
+        self.present(controller, in: .window(.root))
     }
     
     fileprivate func presentUnavailableReactionPremiumSuggestion(file: TelegramMediaFile) {
@@ -7601,32 +7495,23 @@ public final class MediaEditorScreenImpl: ViewController, MediaEditorScreen, UID
         let context = self.context
         let presentationData = context.sharedContext.currentPresentationData.with { $0 }
         
-        let controller = UndoOverlayController(presentationData: presentationData, content: .sticker(context: context, file: file, loop: true, title: nil, text: presentationData.strings.Story_Editor_TooltipPremiumReaction, undoText: nil, customAction: nil), elevatedLayout: true, position: .top, animateInAsReplacement: false, appearance: UndoOverlayController.Appearance(isBlurred: true), action: { [weak self] action in
-            if case .info = action, let self {
-                let controller = context.sharedContext.makePremiumIntroController(context: context, source: .storiesExpirationDurations, forceDark: true, dismissed: nil)
-                self.push(controller)
-            }
+        let controller = UndoOverlayController(presentationData: presentationData, content: .sticker(context: context, file: file, loop: true, title: nil, text: presentationData.strings.Story_Editor_TooltipPremiumReaction, undoText: nil, customAction: nil), elevatedLayout: true, position: .top, animateInAsReplacement: false, appearance: UndoOverlayController.Appearance(isBlurred: true), action: { _ in
             return false
         })
         self.present(controller, in: .window(.root))
     }
 
     fileprivate func presentCaptionLimitPremiumSuggestion(isPremium: Bool) {
+        _ = isPremium
         self.dismissAllTooltips()
         
         let context = self.context
         let presentationData = context.sharedContext.currentPresentationData.with { $0 }
 
         let title = presentationData.strings.Story_Editor_TooltipPremiumCaptionLimitTitle
-        let text =  presentationData.strings.Story_Editor_TooltipPremiumCaptionLimitText
+        let text = presentationData.strings.Story_Editor_TooltipPremiumCaptionLimitText
                 
-        let controller = UndoOverlayController(presentationData: presentationData, content: .universal(animation: "anim_read", scale: 0.25, colors: [:], title: title, text: text, customUndoText: nil, timeout: nil), elevatedLayout: false, position: .top, animateInAsReplacement: false, action: { [weak self] action in
-            if case .info = action, let self {
-                let controller = context.sharedContext.makePremiumIntroController(context: context, source: .stories, forceDark: true, dismissed: {
-                    
-                })
-                self.push(controller)
-            }
+        let controller = UndoOverlayController(presentationData: presentationData, content: .universal(animation: "anim_read", scale: 0.25, colors: [:], title: title, text: text, customUndoText: nil, timeout: nil), elevatedLayout: false, position: .top, animateInAsReplacement: false, action: { _ in
             return false
         })
         self.present(controller, in: .current)
@@ -7634,20 +7519,6 @@ public final class MediaEditorScreenImpl: ViewController, MediaEditorScreen, UID
     
     fileprivate func presentCaptionEntitiesPremiumSuggestion() {
         self.dismissAllTooltips()
-        
-        let context = self.context
-        let presentationData = context.sharedContext.currentPresentationData.with { $0 }
-
-        let text = presentationData.strings.Story_Editor_TooltipPremiumCaptionEntities
-                
-        let controller = UndoOverlayController(presentationData: presentationData, content: .linkCopied(title: nil, text: text), elevatedLayout: false, position: .top, animateInAsReplacement: false, action: { [weak self] action in
-            if case .info = action, let self {
-                let controller = context.sharedContext.makePremiumIntroController(context: context, source: .storiesFormatting, forceDark: true, dismissed: nil)
-                self.push(controller)
-            }
-            return false }
-        )
-        self.present(controller, in: .current)
     }
     
     fileprivate func presentLinkLimitTooltip() {
@@ -7826,15 +7697,6 @@ public final class MediaEditorScreenImpl: ViewController, MediaEditorScreen, UID
     }
     
     func checkIfCompletionIsAllowed() -> Bool {
-        if !self.context.isPremium {
-            let entities = self.node.entitiesView.entities.filter { !($0 is DrawingMediaEntity) }
-            for entity in entities {
-                if let stickerEntity = entity as? DrawingStickerEntity, case let .file(file, type) = stickerEntity.content, case let .reaction(reaction, _) = type, case .custom = reaction {
-                    self.presentUnavailableReactionPremiumSuggestion(file: file.media)
-                    return false
-                }
-            }
-        }
         return true
     }
     
@@ -9459,7 +9321,7 @@ private func stickerFile(resource: TelegramMediaResource, thumbnailResource: Tel
 
 private struct MediaEditorConfiguration {
     static var defaultValue: MediaEditorConfiguration {
-        return MediaEditorConfiguration(preloadWeather: true)
+        return MediaEditorConfiguration(preloadWeather: false)
     }
     
     let preloadWeather: Bool
@@ -9469,44 +9331,15 @@ private struct MediaEditorConfiguration {
     }
     
     static func with(appConfiguration: AppConfiguration) -> MediaEditorConfiguration {
-        if let data = appConfiguration.data {
-            var preloadWeather = false
-            if let value = data["story_weather_preload"] as? Bool {
-                preloadWeather = value
-            }
-            return MediaEditorConfiguration(preloadWeather: preloadWeather)
-        } else {
-            return .defaultValue
-        }
+        _ = appConfiguration
+        return .defaultValue
     }
 }
 
 private func getWeather(context: AccountContext, load: Bool) -> Signal<StickerPickerScreen.Weather, NoError> {
-    return Weather.getWeatherData(context: context, load: load)
-    |> map { state -> StickerPickerScreen.Weather in
-        switch state {
-        case .none:
-            return .none
-        case .notDetermined:
-            return .notDetermined
-        case .notAllowed:
-            return .notAllowed
-        case .notPreloaded:
-            return .notPreloaded
-        case .fetching:
-            return .fetching
-        case let .loaded(weather):
-            if let match = context.animatedEmojiStickersValue[weather.emoji]?.first {
-                return .loaded(StickerPickerScreen.Weather.LoadedWeather(
-                    emoji: weather.emoji,
-                    emojiFile: match.file._parse(),
-                    temperature: weather.temperature
-                ))
-            } else {
-                return .none
-            }
-        }
-    }
+    _ = context
+    _ = load
+    return .single(.none)
 }
 
 final class MediaEditorBottomControlsHostView: UIView {

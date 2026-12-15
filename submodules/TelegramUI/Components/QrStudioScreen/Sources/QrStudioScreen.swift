@@ -1664,9 +1664,7 @@ final class QrStudioScreenComponent: Component {
                 emojiTab.push = { [weak self] controller in
                     (self?.environment?.controller() as? ViewController)?.push(controller)
                 }
-                emojiTab.premiumRequired = { [weak self] in
-                    self?.presentPremiumEmojiToast()
-                }
+                emojiTab.premiumRequired = {}
                 emojiTab.requestLayout = { [weak self] in
                     self?.requestUpdate(transition: .immediate)
                 }
@@ -1695,28 +1693,12 @@ final class QrStudioScreenComponent: Component {
                 giftsTab.loadMore = { [weak self] in
                     self?.giftsContext?.loadMore()
                 }
-                giftsTab.browse = { [weak self] in
-                    self?.openGiftShop()
-                }
+                giftsTab.browse = {}
                 self.giftsTab = giftsTab
                 self.sheetView.setContent(giftsTab, for: .gift)
                 self.sheetView.attachScrollView(giftsTab.scrollView)
             }
             giftsTab.update(size: sheetSize, context: component.context, theme: self.sheetTheme(environment.theme), strings: environment.strings, gifts: self.look.gifts, isLoaded: self.areGiftsLoaded, selectedId: self.look.kind == .gift || shownTab == .gift ? self.look.giftId : nil, revealSelection: revealTab == .gift, scrollsToSelection: self.pinnedGiftId == nil || self.look.giftId != self.pinnedGiftId)
-        }
-
-        private func presentPremiumEmojiToast() {
-            guard let component = self.component else {
-                return
-            }
-            let context = component.context
-            let strings = context.sharedContext.currentPresentationData.with { $0 }.strings
-            self.showToast(.star, strings.QrStudio_Toast_PremiumEmoji, action: QrStudioToast.Action(title: strings.QrStudio_Toast_Subscribe, perform: { [weak self] in
-                guard let controller = self?.environment?.controller() as? ViewController else {
-                    return
-                }
-                controller.push(context.sharedContext.makePremiumIntroController(context: context, source: .animatedEmoji, forceDark: false, dismissed: nil))
-            }))
         }
 
         private var emojiStripItems: [QrStudioEmojiItem] {
@@ -1760,15 +1742,6 @@ final class QrStudioScreenComponent: Component {
             }
             self.emojiStripView.update(context: component.context, emoji: items, isDark: !self.look.backdrop.isLight, glassTint: QrStudioGlass.tint(self.look.backdrop), size: size, transition: stripTransition)
             self.updateEmojiStripVisibility()
-        }
-
-        private func openGiftShop() {
-            guard let component = self.component, let controller = self.environment?.controller() else {
-                return
-            }
-            let context = component.context
-            let giftsController = context.sharedContext.makeGiftCollectiblesController(context: context, peerId: context.account.peerId)
-            controller.push(giftsController)
         }
 
         /// VoiceOver's escape closes the open style sheet, as a tap beside it does (with the keyboard up, it ends

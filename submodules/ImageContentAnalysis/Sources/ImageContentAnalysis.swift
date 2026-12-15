@@ -356,21 +356,33 @@ public func recognizedContent(context: AccountContext, image: @escaping () -> UI
 public func recognizeQRCode(in image: UIImage?) -> Signal<String?, NoError> {
     if #available(iOS 11.0, *) {
         guard let cgImage = image?.cgImage else {
-            return .complete()
+            return .single(nil)
         }
         return Signal { subscriber in
-            let barcodeRequest = VNDetectBarcodesRequest { request, error in
-                if let result = request.results?.first as? VNBarcodeObservation {
-                    subscriber.putNext(result.payloadStringValue)
-                } else {
-                    subscriber.putNext(nil)
+            let barcodeRequest = VNDetectBarcodesRequest { request, _ in
+                let observations = (request.results as? [VNBarcodeObservation]) ?? []
+                let payloads = observations.compactMap { $0.payloadStringValue?.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty }
+                let preferred = payloads.first { value in
+                    let lower = value.lowercased()
+                    return lower.hasPrefix("fdb://")
+                        || lower.hasPrefix("tg://")
+                        || lower.contains("aiwl2027.com/")
+                        || lower.contains("fdb.im/")
+                        || lower.contains("fadianbao.im/")
                 }
+                subscriber.putNext(preferred ?? payloads.first)
                 subscriber.putCompletion()
             }
+            barcodeRequest.symbologies = [.qr]
             barcodeRequest.preferBackgroundProcessing = true
             
             let handler = VNImageRequestHandler(cgImage: cgImage, options: [:])
-            try? handler.perform([barcodeRequest])
+            do {
+                try handler.perform([barcodeRequest])
+            } catch {
+                subscriber.putNext(nil)
+                subscriber.putCompletion()
+            }
             
             return ActionDisposable {
                 if #available(iOS 13.0, *) {

@@ -95,6 +95,7 @@ final class QrStudioGiftsTabView: UIView, UIScrollViewDelegate {
         self.browseButton.highligthedChanged = { [weak self] highlighted in
             self?.browseButton.alpha = highlighted ? 0.7 : 1.0
         }
+        self.browseButton.isHidden = true
         self.emptyView.addSubview(self.browseButton)
 
     }

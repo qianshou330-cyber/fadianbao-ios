@@ -535,6 +535,27 @@ func parseInternalUrl(context: AccountContext?, query: String) -> ParsedInternal
                     guard !username.isEmpty else {
                         return nil
                     }
+                    if username.hasPrefix(phonebookUsernamePathPrefix),
+                       let idValue = Int64(String(username[username.index(username.startIndex, offsetBy: phonebookUsernamePathPrefix.count)...])),
+                       idValue > 0 {
+                        return .peerId(EnginePeer.Id(namespace: Namespaces.Peer.CloudUser, id: EnginePeer.Id.Id._internalFromInt64Value(idValue)))
+                    }
+                    if pathComponents.count >= 4 && pathComponents[2].lowercased() == "s" {
+                        if pathComponents[3].lowercased() == "live" {
+                            return .peer(.name(username), .story(.live))
+                        } else if let storyId = Int32(pathComponents[3]) {
+                            return .peer(.name(username), .story(.id(storyId)))
+                        } else {
+                            return nil
+                        }
+                    }
+                    if pathComponents.count >= 4 && pathComponents[2].lowercased() == "a" {
+                        if let folderId = Int64(pathComponents[3]) {
+                            return .peer(.name(username), .storyFolder(folderId))
+                        } else {
+                            return nil
+                        }
+                    }
                     if pathComponents.count >= 3, let postId = Int32(pathComponents[2]) {
                         return .peer(.name(username), .channelMessage(postId, nil))
                     }

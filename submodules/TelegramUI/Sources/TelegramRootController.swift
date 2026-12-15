@@ -543,7 +543,8 @@ public final class TelegramRootController: NavigationController, TelegramRootCon
                                 guard let self else { return }
                                 let has777000 = peers.contains(where: { $0.id.namespace == Namespaces.Peer.CloudUser && $0.id.id._internalGetInt64Value() == 777000 })
                                 let tabCount = self.rootTabController?.controllers.count ?? -1
-                                Logger.shared.log("FdbSim", "chat_list conn=\(connStatus) tabCount=\(tabCount) dialogs=\(peers.count) has777000=\(has777000)")
+                                let fdbFlags = FdbFeatureFlags.shared.snapshot(for: self.context.account.id)
+                                Logger.shared.log("FdbSim", "chat_list conn=\(connStatus) tabCount=\(tabCount) dialogs=\(peers.count) has777000=\(has777000) allowStories=\(fdbFlags.allowStories) storyMaxVideoSec=\(Int(fdbFlags.storyMaxVideoSec)) defaultNoForwards=\(fdbFlags.defaultStoryNoForwards)")
                                 self.fdbSimSignalReady(screen: screen, settle: 1.2)
                             })
                         }
@@ -969,6 +970,26 @@ public final class TelegramRootController: NavigationController, TelegramRootCon
                     }
                 })
             }
+        case "stories_ribbon":
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) { [weak self] in
+                guard let self else { return }
+                self.openChats()
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) { [weak self] in
+                    guard let self else { return }
+                    self.chatListController?.scrollToStories(peerId: nil)
+                    let fdbFlags = FdbFeatureFlags.shared.snapshot(for: self.context.account.id)
+                    Logger.shared.log("FdbSim", "stories_ribbon allowStories=\(fdbFlags.allowStories) storyMaxVideoSec=\(Int(fdbFlags.storyMaxVideoSec)) defaultNoForwards=\(fdbFlags.defaultStoryNoForwards)")
+                    self.fdbSimSignalReady(screen: screen, settle: 1.5)
+                }
+            }
+        case "stories_my_grid":
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { [weak self] in
+                guard let self else { return }
+                let gridController = PeerInfoStoryGridScreen(context: self.context, peerId: self.context.account.peerId, scope: .saved)
+                self.pushViewController(gridController, animated: false)
+                Logger.shared.log("FdbSim", "stories_my_grid opened peerId=\(self.context.account.peerId.toInt64())")
+                self.fdbSimSignalReady(screen: screen, settle: 1.5)
+            }
         default:
             self.fdbSimSignalReady(screen: screen, settle: 1.0)
         }
@@ -1121,6 +1142,9 @@ public final class TelegramRootController: NavigationController, TelegramRootCon
     
     @discardableResult
     public func openStoryCamera(mode: StoryCameraMode, customTarget: Stories.PendingTarget?, resumeLiveStream: Bool, transitionIn: StoryCameraTransitionIn?, transitionedIn: @escaping () -> Void, transitionOut: @escaping (Stories.PendingTarget?, Bool) -> StoryCameraTransitionOut?) -> StoryCameraTransitionInCoordinator? {
+        guard FdbFeatureFlags.shared.snapshot(for: self.context.account.id).allowStories else {
+            return nil
+        }
         guard let controller = self.viewControllers.last as? ViewController else {
             return nil
         }
@@ -1597,6 +1621,7 @@ public final class TelegramRootController: NavigationController, TelegramRootCon
                     }
                     #endif
                     
+                    let effectiveNoForwards = FdbFeatureFlags.shared.snapshot(for: context.account.id).forceStoryNoForwards ? true : result.options.isForwardingDisabled
                     let _ = (context.engine.messages.uploadStory(
                         target: target,
                         media: media,
@@ -1605,7 +1630,7 @@ public final class TelegramRootController: NavigationController, TelegramRootCon
                         entities: generateChatInputTextEntities(result.caption),
                         pin: result.options.pin,
                         privacy: result.options.privacy,
-                        isForwardingDisabled: result.options.isForwardingDisabled,
+                        isForwardingDisabled: effectiveNoForwards,
                         period: result.options.timeout,
                         randomId: result.randomId,
                         forwardInfo: forwardInfo,

@@ -137,8 +137,6 @@ final class ProfileSharingHandler: ProfileActionHandler {
             if let initialData {
                 environment.controller?.view.endEditing(true)
                 environment.push(context.sharedContext.makeCollectibleItemInfoScreen(context: context, initialData: initialData))
-            } else {
-                context.sharedContext.openExternalUrl(context: context, urlContext: .generic, url: "https://fragment.com/numbers", forceExternal: true, presentationData: environment.presentationData, navigationController: nil, dismissInput: {})
             }
         })
     }

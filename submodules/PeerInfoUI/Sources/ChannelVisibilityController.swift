@@ -1826,10 +1826,8 @@ public func channelVisibilityController(context: AccountContext, updatedPresenta
                 let _ = context.engine.peers.toggleAddressNameActive(domain: .peer(peerId), name: name, active: false).start()
             })]), nil)
         })
-    }, openAuction: { username in
+    }, openAuction: { _ in
         dismissInputImpl?()
-       
-        context.sharedContext.openExternalUrl(context: context, urlContext: .generic, url: "https://fragment.com/username/\(username)", forceExternal: true, presentationData: context.sharedContext.currentPresentationData.with { $0 }, navigationController: nil, dismissInput: {})
     })
     
     let peerView = context.account.viewTracker.peerView(peerId)

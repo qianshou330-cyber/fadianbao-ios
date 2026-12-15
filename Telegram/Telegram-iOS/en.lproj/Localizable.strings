@@ -7232,7 +7232,7 @@
 "PeerInfo.Bot.EditIntro" = "Edit Intro";
 "PeerInfo.Bot.EditCommands" = "Edit Commands";
 "PeerInfo.Bot.ChangeSettings" = "Change Bot Settings";
-"PeerInfo.Bot.BotFatherInfo" = "Use [@BotFather]() to manage this bot.";
+"PeerInfo.Bot.BotFatherInfo" = "Use the [FaDianBao Bot Manager]() to manage this bot.";
 "WallpaperPreview.NotAppliedInfo" = "**%@** will be able to apply this wallpaper";
 "WallpaperPreview.ChatTopText" = "Apply the wallpaper in this chat.";
 "WallpaperPreview.ChatBottomText" = "Enjoy the view.";
@@ -7421,8 +7421,8 @@
 "ChatList.Archive.ContextSettings" = "Archive Settings";
 "ChatList.Archive.ContextInfo" = "How Does It Work?";
 "ChatList.ContextSelectChats" = "Select Chats";
-"StoryFeed.TooltipPremiumPosting" = "Posting stories is currently available only\nto subscribers of [FaDianBao Premium]().";
-"StoryFeed.TooltipPremiumPostingLimited" = "This month, posting stories is only available to subscribers of [FaDianBao Premium]().";
+"StoryFeed.TooltipPremiumPosting" = "Posting stories is currently unavailable. Please try again later.";
+"StoryFeed.TooltipPremiumPostingLimited" = "You have reached the story posting limit. Please try again later.";
 "StoryFeed.TooltipStoryLimitValue_1" = "1 story";
 "StoryFeed.TooltipStoryLimitValue_any" = "%d stories";
 "StoryFeed.TooltipStoryLimit" = "You can't post more than **%@** stories in **24 hours**.";
@@ -7587,7 +7587,7 @@
 "Story.Editor.ExpirationText" = "Choose how long the story will be visible.";
 "Story.Editor.ExpirationValue_1" = "1 Hour";
 "Story.Editor.ExpirationValue_any" = "%d Hours";
-"Story.Editor.TooltipPremiumExpiration" = "Subscribe to [FaDianBao Premium]() to make your stories disappear after 6, 12 or 48 hours.";
+"Story.Editor.TooltipPremiumExpiration" = "Choose whether your story expires after 6, 12, 24 or 48 hours.";
 "Story.Editor.InputPlaceholderAddCaption" = "Add a caption...";
 "Story.Editor.TooltipMuted" = "The story will have no sound";
 "Story.Editor.TooltipUnmuted" = "The story will have sound";
@@ -7660,9 +7660,9 @@
 "Notification.LockScreenStoryPlaceholder" = "New Story";
 "Chat.OpenStory" = "OPEN STORY";
 "Story.Editor.TooltipPremiumCaptionLimitTitle" = "Maximum Length Reached";
-"Story.Editor.TooltipPremiumCaptionLimitText" = "Increase this limit 10 times to 2048 symbols by subscribing to [FaDianBao Premium]().";
-"Story.Editor.TooltipPremiumCaptionEntities" = "Subscribe to [FaDianBao Premium]() to add links and formatting in captions to your stories.";
-"Story.Context.TooltipPremiumSaveStories" = "Subscribe to [FaDianBao Premium]() to save other people's unprotected stories to your Gallery.";
+"Story.Editor.TooltipPremiumCaptionLimitText" = "Story captions can contain up to 2048 characters.";
+"Story.Editor.TooltipPremiumCaptionEntities" = "You can add links and text formatting to your story captions.";
+"Story.Context.TooltipPremiumSaveStories" = "Saving this story is disabled by privacy settings or organization policy.";
 "Story.Privacy.GroupTooLarge" = "Group Too Large";
 "Story.Privacy.GroupParticipantsLimit" = "You can select groups that are up to 200 members.";
 "ChatList.StoryFeedTooltipUsers" = "Tap above to view stories from %@";
@@ -7716,8 +7716,8 @@
 "Story.ContextDeleteContact" = "Delete Contact";
 "Story.ToastDeletedContact" = "**%@** has been removed from your contacts.";
 "Story.ToastUserBlocked" = "**%@** has been blocked.";
-"Story.ToastPremiumSaveToGallery" = "Subscribe to [FaDianBao Premium]() to save other people's unprotected stories to your Gallery.";
-"Story.PremiumUpgradeStoriesButton" = "Upgrade Stories";
+"Story.ToastPremiumSaveToGallery" = "Saving this story is disabled by privacy settings or organization policy.";
+"Story.PremiumUpgradeStoriesButton" = "Story Settings";
 "Story.ContextStealthMode" = "Stealth Mode";
 "Story.AlertStealthModeActiveTitle" = "You are in Stealth Mode now";
 "Story.AlertStealthModeActiveText" = "If you send a reply or reaction, the creator of the story will also see you in the list of viewers.";
@@ -7726,9 +7726,9 @@
 "Story.ToastStealthModeActiveText" = "The creators of stories you will view in the next **%@** won't see you in the viewers' lists.";
 "Story.ToastStealthModeActivatedTitle" = "Stealth Mode On";
 "Story.ToastStealthModeActivatedText" = "The creators of stories you viewed in the last **%1$@** or will view in the next **%2$@** won’t see you in the viewers’ lists.";
-"Story.ViewList.PremiumUpgradeText" = "List of viewers isn't available after 24 hours of story expiration.\n\nTo unlock viewers' lists for expired and saved stories, subscribe to [FaDianBao Premium]().";
+"Story.ViewList.PremiumUpgradeText" = "The list of viewers is no longer available 24 hours after a story expires.";
 "Story.ViewList.PremiumUpgradeAction" = "Learn More";
-"Story.ViewList.PremiumUpgradeInlineText" = "To unlock viewers' lists for expired and saved stories, subscribe to [FaDianBao Premium]().";
+"Story.ViewList.PremiumUpgradeInlineText" = "The list of viewers is no longer available 24 hours after a story expires.";
 "Story.ViewList.NotFullyRecorded" = "Information about the other viewers wasn’t recorded.";
 "Story.ViewList.EmptyTextSearch" = "No views found";
 "Story.ViewList.EmptyTextContacts" = "None of your contacts viewed this story.";
@@ -7743,7 +7743,7 @@
 "Story.Footer.ViewCount_any" = "|%d| Views";
 "Story.StealthMode.Title" = "Stealth Mode";
 "Story.StealthMode.ControlText" = "Turn Stealth Mode on to hide the fact that you viewed peoples' stories from them.";
-"Story.StealthMode.UpgradeText" = "Subscribe to FaDianBao Premium to hide the fact that you viewed peoples' stories from them.";
+"Story.StealthMode.UpgradeText" = "Story views are recorded according to workspace policy.";
 "Story.StealthMode.RecentTitle" = "Hide Recent Views";
 "Story.StealthMode.RecentText" = "Hide my views in the last **%@**.";
 "Story.StealthMode.NextTitle" = "Hide Next Views";
@@ -7765,7 +7765,7 @@
 "Story.Privacy.PostStoryAsHeader" = "POST STORY AS";
 "Story.Privacy.KeepOnChannelPage" = "Post to Channel Profile";
 "Story.Privacy.KeepOnChannelPageInfo" = "Keep this story on channel profile even after it expires in %@.";
-"Story.Editor.TooltipPremiumReaction" = "Subscribe to [FaDianBao Premium]() to use this reaction.";
+"Story.Editor.TooltipPremiumReaction" = "This reaction is currently unavailable.";
 "Story.Privacy.TooltipStoryArchivedChannel" = "Users will see this story on the channel page even after it expires.";
 "Story.Editor.TooltipMutedWithAudio" = "Original audio will be removed";
 "Story.Editor.TooltipUnmutedWithAudio" = "Original audio will be preserved";
@@ -7789,8 +7789,8 @@
 "WebApp.SharePhoneConfirmationUnblock" = "**%@** will know your phone number. This can be useful for integration with other services.\n\nThis will also unblock the bot.";
 "Story.Editor.TooltipPremiumReactionLimitValue_1" = "**%@** reaction tag";
 "Story.Editor.TooltipPremiumReactionLimitValue_any" = "**%@** reactions tags";
-"Story.Editor.TooltipPremiumReactionLimitTitle" = "Increase Limit";
-"Story.Editor.TooltipPremiumReactionLimitText" = "Upgrade to [FaDianBao Premium]() to add up to %@ to a story.";
+"Story.Editor.TooltipPremiumReactionLimitTitle" = "Limit Reached";
+"Story.Editor.TooltipPremiumReactionLimitText" = "You can add up to %@ to a single story.";
 "Story.Editor.TooltipReachedReactionLimitTitle" = "Limit Reached";
 "Story.Editor.TooltipReachedReactionLimitText" = "You can't add up more than %@ to a story.";
 "Gallery.ViewOncePhotoTooltip" = "This photo can only be viewed once.";
@@ -8558,7 +8558,7 @@
 "Settings.Privacy.ReadTimePremiumFooter" = "It you subscribe to FaDianBao Premium, you will still see other users' last seen and read time even if you hid yours from them (unless they specifically restricted it).";
 "Chat.ToastMessagingRestrictedToPremium.Text" = "**%@** only accepts messages from contacts and **Premium** users.";
 "Chat.ToastMessagingRestrictedToPremium.Action" = "View";
-"Story.MessagingRestrictedPlaceholder" = "Only Premium users can message %@.";
+"Story.MessagingRestrictedPlaceholder" = "%@ only accepts messages from contacts.";
 "Story.MessagingRestrictedPlaceholderAction" = "Learn more...";
 "Chat.ContextMenuTagsTitle" = "Tag the message with an emoji for quick access later";
 "Chat.ReactionContextMenu.FilterByTag" = "Filter by Tag";
@@ -8667,9 +8667,9 @@
 "Story.ToastQualityHD.Title" = "Quality Increased";
 "Story.ToastQualityHD.Text" = "You can lower the quality later for faster downloads.";
 "Story.UpgradeQuality.Title" = "High-Quality Stories";
-"Story.UpgradeQuality.Text" = "Subscribe to premium to view stories in higher resolution.";
+"Story.UpgradeQuality.Text" = "View stories in high quality.";
 "Story.UpgradeQuality.Action" = "Increase Quality";
-"Story.UpgradeQuality.ActionSubtitle" = "Premium Required";
+"Story.UpgradeQuality.ActionSubtitle" = "Quality Settings";
 "Chat.MessageContextMenu.NonPremiumTagsTitle" = "Organize your Saved Messages with tags for quicker access. [Learn more...]()";
 "Chat.TooltipAddTagLabel" = "Tap and hold to add a name to your tag";
 "Chat.MessageContextMenu.Remove" = "Remove";
@@ -8821,7 +8821,7 @@
 "Channel.AdminLog.MessageChangedGroupEmojiPack" = "%@ changed group emoji pack";
 "Channel.AdminLog.MessageRemovedGroupEmojiPack" = "%@ removed group emoji pack";
 "Attachment.BoostToUnlock" = "Boost to Unlock";
-"Story.GroupCommentingRestrictedPlaceholder" = "Comments restricted. Boost the group to unlock.";
+"Story.GroupCommentingRestrictedPlaceholder" = "Comments are currently restricted in this group.";
 "Story.GroupCommentingRestrictedPlaceholderAction" = "Learn More...";
 "GroupBoost.Table.Group.VoiceToText" = "Voice-to-Text Conversion";
 "GroupBoost.Table.Group.EmojiPack" = "Custom Emojipack";
@@ -9697,7 +9697,7 @@
 "MediaEditor.Link.LinkTo.Placeholder" = "https://somesite.com";
 "MediaEditor.Link.LinkName.Title" = "LINK NAME (OPTIONAL)";
 "MediaEditor.Link.LinkName.Placeholder" = "Enter a Name";
-"Story.Editor.TooltipLinkPremium" = "Subscribe to [FaDianBao Premium]() to add links.";
+"Story.Editor.TooltipLinkPremium" = "You can add link stickers to your stories.";
 "Story.Editor.TooltipLinkLimitValue_1" = "**%@** link";
 "Story.Editor.TooltipLinkLimitValue_any" = "**%@** links";
 "Story.Editor.TooltipReachedLinkLimitText" = "You can't add more than %@ to a story.";
@@ -10236,7 +10236,7 @@
 "Chat.BotAd.WhatIsThis" = "what's this?";
 "ChatList.Search.TopAppsInfo" = "Which apps are included here? [Learn >]()";
 "TopApps.Info.Title" = "Top Mini Apps";
-"TopApps.Info.Text" = "This catalogue ranks mini apps based on their daily revenue, measured in Stars. To be listed, developers must set their main mini app in [@botfather]() (as described [here](https://core.fadianbao/bots/webapps#launching-the-main-mini-app)), have over **1,000** daily users, and earn a daily revenue above **1,000** Stars, based on weekly average.";
+"TopApps.Info.Text" = "This catalogue ranks mini apps based on their activity and daily usage. Developers can configure their main mini app via the [FaDianBao Bot Manager]().";
 "TopApps.Info.Done" = "Understood";
 "Stars.Intro.Transaction.TelegramBotApi.Title" = "Paid Broadcast";
 "Stars.Intro.Transaction.TelegramBotApi.Messages_1" = "%@ Message";
@@ -10943,7 +10943,7 @@
 "FrozenAccount.ReadOnly.Title" = "Read-Only Mode";
 "FrozenAccount.ReadOnly.Text" = "You can access your account but can't send messages or take actions.";
 "FrozenAccount.Appeal.Title" = "Appeal Before Deactivation";
-"FrozenAccount.Appeal.Text" = "Appeal via [@SpamBot]() before %@, or your account will be deleted.";
+"FrozenAccount.Appeal.Text" = "Contact [Official Support]() to appeal before %@, or your account will be deleted.";
 "FrozenAccount.SubmitAppeal" = "Submit an Appeal";
 "FrozenAccount.Understood" = "Understood";
 "AdsInfo.Search.Respect.Text" = "Ads like this do not use your personal information and are based on the search query you entered.";
@@ -12750,7 +12750,7 @@
 "ChatList.ClearSearchHistory.Confirm" = "Clear";
 "ChatList.RemoveFolderConfirmationTitle" = "Remove %@?";
 "SocksProxySetup.QrCode.TgLink" = "fdb:// link";
-"SocksProxySetup.QrCode.TMeLink" = "t.me link";
+"SocksProxySetup.QrCode.TMeLink" = "FaDianBao link";
 "WebBrowser.OpenLinksInfo" = "Open links inside FaDianBao instead of your default browser for more privacy.";
 "WebBrowser.Exceptions.OpenInApp" = "OPEN IN-APP";
 "WebBrowser.Exceptions.DontOpenInApp" = "DON'T OPEN IN-APP";

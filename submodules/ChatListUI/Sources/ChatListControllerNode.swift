@@ -1878,7 +1878,9 @@ final class ChatListControllerNode: ASDisplayNode, ASGestureRecognizerDelegate {
         }
 
         var effectiveStorySubscriptions: EngineStorySubscriptions?
-        if let controller = self.controller, case .forum = controller.location {
+        if !FdbFeatureFlags.shared.snapshot(for: self.context.account.id).allowStories {
+            effectiveStorySubscriptions = nil
+        } else if let controller = self.controller, case .forum = controller.location {
             effectiveStorySubscriptions = nil
         } else if let controller = self.controller, case .savedMessagesChats = controller.location {
             // A thread list, like a forum's: stories would take the header's title.

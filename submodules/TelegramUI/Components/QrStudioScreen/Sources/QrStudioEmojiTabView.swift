@@ -375,11 +375,6 @@ final class QrStudioEmojiTabView: UIView {
             resolved = self.resolveUnicode?(emoji)
         } else if let itemFile = item.itemFile {
             let file = itemFile._parse()
-            if file.isPremiumEmoji && !self.context.isPremium {
-                self.hapticFeedback.error()
-                self.premiumRequired?()
-                return
-            }
             resolved = QrStudioEmojiItem(file: file, unicode: nil)
         }
         guard let resolved, let toggle = self.toggle, toggle(resolved) else {

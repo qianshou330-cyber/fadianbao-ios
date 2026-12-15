@@ -4991,6 +4991,9 @@ final class PeerInfoScreenNode: ViewControllerTracingNode, PeerInfoScreenNodePro
     }
     
     private func openPostStory(sourceFrame: CGRect?) {
+        guard FdbFeatureFlags.shared.snapshot(for: self.context.account.id).allowStories else {
+            return
+        }
         guard let controller = self.controller, !controller.presentAccountFrozenInfoIfNeeded() else {
             return
         }
@@ -5032,7 +5035,7 @@ final class PeerInfoScreenNode: ViewControllerTracingNode, PeerInfoScreenNodePro
                     return
                 }
                 switch status {
-                case .available:
+                case .available, .premiumRequired, .unknownLimit:
                     var cameraTransitionIn: StoryCameraTransitionIn?
                     if let rightButtonView = self.navigationButtonView(for: .postStory) {
                         cameraTransitionIn = StoryCameraTransitionIn(
@@ -5048,62 +5051,41 @@ final class PeerInfoScreenNode: ViewControllerTracingNode, PeerInfoScreenNodePro
                         coordinator?.animateIn()
                     }
                 case .channelBoostRequired:
-                    self.postingAvailabilityDisposable?.dispose()
-                    
-                    self.postingAvailabilityDisposable = combineLatest(
-                        queue: Queue.mainQueue(),
-                        self.context.engine.data.get(TelegramEngine.EngineData.Item.Peer.Peer(id: self.peerId)),
-                        self.context.engine.peers.getChannelBoostStatus(peerId: self.peerId),
-                        self.context.engine.peers.getMyBoostStatus()
-                    ).startStrict(next: { [weak self] peer, boostStatus, myBoostStatus in
-                        guard let self, let peer, let boostStatus, let myBoostStatus else {
-                            return
-                        }
-                        
-                        if let navigationController = self.controller?.navigationController as? NavigationController {
-                            if let previousController = navigationController.viewControllers.last as? ShareWithPeersScreen {
-                                previousController.dismiss()
-                            }
-                            let controller = self.context.sharedContext.makePremiumBoostLevelsController(context: self.context, peerId: peer.id, subject: .stories, boostStatus: boostStatus, myBoostStatus: myBoostStatus, forceDark: false, openStats: { [weak self] in
-                                if let self {
-                                    self.openStats(section: .boosts, boostStatus: boostStatus)
-                                }
-                            })
-                            navigationController.pushViewController(controller)
-                        }
-                        
-                        self.hapticFeedback.impact(.light)
-                    }).strict()
-                case .premiumRequired, .monthlyLimit, .weeklyLimit, .expiringLimit:
                     if let sourceFrame {
                         let context = self.context
                         let location = CGRect(origin: CGPoint(x: sourceFrame.midX, y: sourceFrame.maxY), size: CGSize())
-                        
-                        let text: String
-                        text = self.presentationData.strings.StoryFeed_TooltipPremiumPostingLimited
-                        
                         let tooltipController = TooltipScreen(
                             context: context,
                             account: context.account,
                             sharedContext: context.sharedContext,
-                            text: .markdown(text: text),
+                            text: .plain(text: "当前暂不支持在此发布动态。"),
                             style: .customBlur(UIColor(rgb: 0x2a2a2a), 2.0),
                             icon: .none,
                             location: .point(location, .top),
-                            shouldDismissOnTouch: { [weak self] point, containerFrame in
-                                if containerFrame.contains(point) {
-                                    let controller = context.sharedContext.makePremiumIntroController(context: context, source: .stories, forceDark: false, dismissed: nil)
-                                    self?.controller?.push(controller)
-                                    return .dismiss(consume: true)
-                                } else {
-                                    return .dismiss(consume: false)
-                                }
+                            shouldDismissOnTouch: { _, _ in
+                                return .dismiss(consume: false)
                             }
                         )
                         self.controller?.present(tooltipController, in: .current)
                     }
-                default:
-                    break
+                case .monthlyLimit, .weeklyLimit, .expiringLimit:
+                    if let sourceFrame {
+                        let context = self.context
+                        let location = CGRect(origin: CGPoint(x: sourceFrame.midX, y: sourceFrame.maxY), size: CGSize())
+                        let tooltipController = TooltipScreen(
+                            context: context,
+                            account: context.account,
+                            sharedContext: context.sharedContext,
+                            text: .plain(text: "动态发布数量已达上限，请稍后再试。"),
+                            style: .customBlur(UIColor(rgb: 0x2a2a2a), 2.0),
+                            icon: .none,
+                            location: .point(location, .top),
+                            shouldDismissOnTouch: { _, _ in
+                                return .dismiss(consume: false)
+                            }
+                        )
+                        self.controller?.present(tooltipController, in: .current)
+                    }
                 }
             }).strict()
         }
@@ -6255,7 +6237,7 @@ final class PeerInfoScreenNode: ViewControllerTracingNode, PeerInfoScreenNodePro
         navigationFlags.isSettings = self.isSettings
         navigationFlags.isMyProfile = self.isMyProfile
         navigationFlags.canEdit = peerInfoCanEdit(peer: self.data?.peer, chatLocation: self.chatLocation, threadData: self.data?.threadData, cachedData: self.data?.cachedData, isContact: self.data?.isContact)
-        if let data = self.data, !data.isPremiumRequiredForStoryPosting || data.accountIsPremium, case let .channel(channel) = data.peer, channel.hasPermission(.postStories) {
+        if FdbFeatureFlags.shared.snapshot(for: self.context.account.id).allowStories, let data = self.data, case let .channel(channel) = data.peer, channel.hasPermission(.postStories) {
             navigationFlags.channelCanPostStories = true
         }
         navigationFlags.paneKey = self.paneContainerNode.currentPaneKey

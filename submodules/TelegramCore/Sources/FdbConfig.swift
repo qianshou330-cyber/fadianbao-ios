@@ -474,6 +474,8 @@ public final class FdbFeatureFlags: @unchecked Sendable {
             // Username one-time lock (Round 5, per-viewer)
             "fdb_username_locked": false,
             "fdb_username_one_time_only": false,
+            // Stories defaults (Round 16 D5/D6)
+            "fdb_story_default_noforwards": true,
         ]
 
         /// Default contact note (备注栏) length when the server does not send `contact_note_length_limit`.
@@ -506,6 +508,8 @@ public final class FdbFeatureFlags: @unchecked Sendable {
         }
 
         public static let defaultContactNoteLengthLimit: Int = 256
+        public static let defaultStoryDailyLimit: Int = 5
+        public static let defaultStoryMaxVideoSec: Double = 30.0
 
         public var flags: [String: Bool]
         public var isAdmin: Bool
@@ -519,6 +523,8 @@ public final class FdbFeatureFlags: @unchecked Sendable {
         public var voiceCallPolicy: String
         public var miniappInsecureHosts: Set<String>
         public var miniappRoutes: [MiniAppRoute]
+        public var storyDailyLimit: Int
+        public var storyMaxVideoSec: Double
 
         public init(
             flags: [String: Bool] = Snapshot.defaultFlags,
@@ -532,7 +538,9 @@ public final class FdbFeatureFlags: @unchecked Sendable {
             mediaCdnUrls: [String] = [],
             voiceCallPolicy: String = "",
             miniappInsecureHosts: Set<String> = [],
-            miniappRoutes: [MiniAppRoute] = []
+            miniappRoutes: [MiniAppRoute] = [],
+            storyDailyLimit: Int = Snapshot.defaultStoryDailyLimit,
+            storyMaxVideoSec: Double = Snapshot.defaultStoryMaxVideoSec
         ) {
             self.flags = flags
             self.isAdmin = isAdmin
@@ -546,6 +554,8 @@ public final class FdbFeatureFlags: @unchecked Sendable {
             self.voiceCallPolicy = voiceCallPolicy
             self.miniappInsecureHosts = miniappInsecureHosts
             self.miniappRoutes = miniappRoutes
+            self.storyDailyLimit = storyDailyLimit
+            self.storyMaxVideoSec = storyMaxVideoSec
         }
 
         public var effectiveMediaCdnUrls: [String] {
@@ -666,6 +676,12 @@ public final class FdbFeatureFlags: @unchecked Sendable {
         // Username one-time lock (Round 5). Admins are never locked.
         public var usernameLocked: Bool { !isAdmin && flag("fdb_username_locked", defaultValue: false) }
         public var usernameOneTimeOnly: Bool { !isAdmin && flag("fdb_username_one_time_only", defaultValue: false) }
+
+        // Stories commercial policy (Round 16 D5/D6)
+        public var storyDefaultNoForwards: Bool { flag("fdb_story_default_noforwards", defaultValue: true) }
+        public var forceStoryNoForwards: Bool { globalProtectContent || !allowMediaDownload }
+        public var defaultStoryNoForwards: Bool { forceStoryNoForwards || storyDefaultNoForwards }
+        public var allowStorySaveToGallery: Bool { allowMediaDownload && !globalProtectContent }
     }
 
     private let lock = NSLock()
@@ -909,6 +925,8 @@ public final class FdbFeatureFlags: @unchecked Sendable {
         var parsedVoiceCallPolicy = ""
         var parsedMiniappInsecureHosts: Set<String> = []
         var parsedMiniappRoutes: [Snapshot.MiniAppRoute] = []
+        var parsedStoryDailyLimit = Snapshot.defaultStoryDailyLimit
+        var parsedStoryMaxVideoSec = Snapshot.defaultStoryMaxVideoSec
         var sawFdbKey = false
 
         func parseHttpsUrlList(_ value: JSON) -> [String] {
@@ -998,11 +1016,21 @@ public final class FdbFeatureFlags: @unchecked Sendable {
             } else if key == "fdb_miniapp_routes" {
                 sawFdbKey = true
                 parsedMiniappRoutes = Self.parseMiniappRoutes(value)
+            } else if key == "fdb_story_daily_limit" {
+                sawFdbKey = true
+                if case let .number(n) = value, n.isFinite, n >= 1.0 {
+                    parsedStoryDailyLimit = min(max(Int(n), 1), 500)
+                }
+            } else if key == "fdb_story_max_video_sec" {
+                sawFdbKey = true
+                if case let .number(n) = value, n.isFinite, n >= 5.0 {
+                    parsedStoryMaxVideoSec = min(max(n, 5.0), 300.0)
+                }
             } else if key == "contact_note_length_limit" {
                 if case let .number(n) = value, n.isFinite, n >= 1.0 {
                     parsedContactNoteLengthLimit = min(Int(n), 4096)
                 }
-            } else if key == "fdb_global_protect_content" || key == "fdb_require_invite_code" || key == "fdb_sms_register_enabled" || key == "fdb_username_locked" || key == "fdb_username_one_time_only" || key.hasPrefix("fdb_allow_") {
+            } else if key == "fdb_global_protect_content" || key == "fdb_require_invite_code" || key == "fdb_sms_register_enabled" || key == "fdb_username_locked" || key == "fdb_username_one_time_only" || key == "fdb_story_default_noforwards" || key.hasPrefix("fdb_allow_") {
                 sawFdbKey = true
                 if let b = parseBool(value) {
                     parsedFlags[key] = b
@@ -1032,7 +1060,9 @@ public final class FdbFeatureFlags: @unchecked Sendable {
             mediaCdnUrls: parsedMediaCdnUrls,
             voiceCallPolicy: parsedVoiceCallPolicy,
             miniappInsecureHosts: parsedMiniappInsecureHosts,
-            miniappRoutes: parsedMiniappRoutes
+            miniappRoutes: parsedMiniappRoutes,
+            storyDailyLimit: parsedStoryDailyLimit,
+            storyMaxVideoSec: parsedStoryMaxVideoSec
         )
     }
 
@@ -1244,6 +1274,12 @@ public final class FdbFeatureFlags: @unchecked Sendable {
     public var usernameLocked: Bool { currentSnapshot.usernameLocked }
     public var usernameOneTimeOnly: Bool { currentSnapshot.usernameOneTimeOnly }
     public var contactNoteLengthLimit: Int { currentSnapshot.contactNoteLengthLimit }
+    public var storyDailyLimit: Int { currentSnapshot.storyDailyLimit }
+    public var storyMaxVideoSec: Double { currentSnapshot.storyMaxVideoSec }
+    public var storyDefaultNoForwards: Bool { currentSnapshot.storyDefaultNoForwards }
+    public var forceStoryNoForwards: Bool { currentSnapshot.forceStoryNoForwards }
+    public var defaultStoryNoForwards: Bool { currentSnapshot.defaultStoryNoForwards }
+    public var allowStorySaveToGallery: Bool { currentSnapshot.allowStorySaveToGallery }
 
     public func setUsernameLocked(_ locked: Bool, for accountId: AccountRecordId) {
         var shouldNotify = false

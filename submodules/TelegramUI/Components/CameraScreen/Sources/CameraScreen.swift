@@ -493,7 +493,7 @@ private final class CameraScreenComponent: CombinedComponent {
             }
             
             if case .story = mode {
-                self.canLivestream = true
+                self.canLivestream = false
             }
             
             if let controller = getController() {
@@ -1079,7 +1079,8 @@ private final class CameraScreenComponent: CombinedComponent {
                     if let self, let controller = self.getController() {
                         self.hasChatRecordingData = true
                         controller.updateCameraState({ $0.updatedDuration(recordingData.duration) }, transition: .easeInOut(duration: 0.1))
-                        if cameraScreenShouldStopRecording(mode: modeKind, duration: recordingData.duration) {
+                        let maxStoryDuration = FdbFeatureFlags.shared.snapshot(for: self.context.account.id).storyMaxVideoSec
+                        if cameraScreenShouldStopRecording(mode: modeKind, duration: recordingData.duration, maxStoryDuration: maxStoryDuration) {
                             self.stopVideoRecording()
                         }
                     }
@@ -1699,7 +1700,8 @@ private final class CameraScreenComponent: CombinedComponent {
                 case .handsFree:
                     shutterState = .stopRecording
                 case .holding:
-                    shutterState = .holdRecording(progress: cameraScreenHoldRecordingProgress(mode: modeKind, duration: component.cameraState.duration))
+                    let maxStoryDuration = FdbFeatureFlags.shared.snapshot(for: component.context.account.id).storyMaxVideoSec
+                    shutterState = .holdRecording(progress: cameraScreenHoldRecordingProgress(mode: modeKind, duration: component.cameraState.duration, maxStoryDuration: maxStoryDuration))
                 case .none:
                     switch component.cameraState.mode {
                     case .photo:
@@ -5559,54 +5561,28 @@ public class CameraScreenImpl: ViewController, CameraScreen {
                 guard let self else {
                     return
                 }
-                if case let .available(remainingCount) = availability {
-                    self.remainingStoryCount = remainingCount
-                    return
-                }
-                self.node.postingAvailable = false
-                
-                let subject: PremiumLimitSubject
                 switch availability {
-                case .expiringLimit:
-                    subject = .expiringStories
-                case .weeklyLimit:
-                    subject = .storiesWeekly
-                case .monthlyLimit:
-                    subject = .storiesMonthly
-                default:
-                    subject = .expiringStories
-                }
-                
-                let context = self.context
-                var replaceImpl: ((ViewController) -> Void)?
-                let controller = self.context.sharedContext.makePremiumLimitController(context: self.context, subject: subject, count: 10, forceDark: true, cancel: { [weak self] in
-                    self?.requestDismiss(animated: true)
-                }, action: { [weak self] in
-                    let controller = context.sharedContext.makePremiumIntroController(context: context, source: .stories, forceDark: true, dismissed: { [weak self] in
-                        guard let self else {
-                            return
-                        }
-                        let _ = (self.context.engine.data.get(TelegramEngine.EngineData.Item.Peer.Peer(id: self.context.account.peerId))
-                        |> deliverOnMainQueue).start(next: { [weak self] peer in
-                            guard let self else {
-                                return
-                            }
-                            let isPremium = peer?.isPremium ?? false
-                            if isPremium {
-                                self.node.postingAvailable = true
-                            } else {
-                                self.requestDismiss(animated: true)
-                            }
-                        })
-                    })
-                    replaceImpl?(controller)
-                    return true
-                })
-                replaceImpl = { [weak controller] c in
-                    controller?.replace(with: c)
-                }
-                if let navigationController = self.context.sharedContext.mainWindow?.viewController as? NavigationController {
-                    navigationController.pushViewController(controller)
+                case let .available(remainingCount):
+                    self.remainingStoryCount = remainingCount
+                    self.node.postingAvailable = true
+                    return
+                case .unknownLimit, .premiumRequired, .channelBoostRequired:
+                    self.node.postingAvailable = true
+                    return
+                case .expiringLimit, .weeklyLimit, .monthlyLimit:
+                    self.node.postingAvailable = false
+                    let presentationData = self.context.sharedContext.currentPresentationData.with { $0 }
+                    let alertController = textAlertController(
+                        context: self.context,
+                        title: "动态发布已达上限",
+                        text: "今日或近期动态发布数量已达上限，请稍后再试。",
+                        actions: [
+                            TextAlertAction(type: .defaultAction, title: presentationData.strings.Common_OK, action: { [weak self] in
+                                self?.requestDismiss(animated: true)
+                            })
+                        ]
+                    )
+                    self.present(alertController, in: .window(.root))
                 }
             })
         }

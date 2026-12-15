@@ -300,6 +300,9 @@ public protocol ChatRichTextInputNode: AnyObject {
     /// agnostic: a direct backend returns its own content view (== `asNode.view` there).
     var inputView: UIView { get }
 
+    /// Whether the editor currently has an active IME marked-text composition (e.g. Pinyin / CJK).
+    var hasMarkedText: Bool { get }
+
     /// The caret/selection tint. Distinct from `inputTintColor` (the node-level tint):
     /// this is the inner editor's caret color, toggled to hide the caret during snapshots.
     var inputCaretColor: UIColor { get set }
@@ -464,6 +467,10 @@ public extension ChatRichTextInputNode {
     
     var glyphHostTextView: UITextView? {
         return nil
+    }
+
+    var hasMarkedText: Bool {
+        return (self.inputView as? UITextInput)?.markedTextRange != nil
     }
 
     var inputContentIsEmpty: Bool {
@@ -1054,6 +1061,10 @@ final class ChatRichTextInputNodeImpl: ASDisplayNode, ChatRichTextInputNode {
 
     var inputView: UIView {
         return self.textInputNodeImpl.view
+    }
+
+    var hasMarkedText: Bool {
+        return self.textInputNodeImpl.textView.markedTextRange != nil
     }
 
     var inputCaretColor: UIColor {
