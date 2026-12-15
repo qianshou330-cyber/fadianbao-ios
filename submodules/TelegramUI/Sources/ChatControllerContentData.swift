@@ -956,7 +956,8 @@ extension ChatControllerImpl {
                     var botMenuButton: BotMenuButton = .commands
                     var currentSendAsPeerId: PeerId?
                     var autoremoveTimeout: Int32?
-                    var copyProtectionEnabled: Bool = false
+                    let fdbGlobalProtectContent = FdbFeatureFlags.shared.snapshot(for: context.account.id).globalProtectContent
+                    var copyProtectionEnabled: Bool = fdbGlobalProtectContent
                     var myCopyProtectionEnabled: Bool = false
                     var hasBirthdayToday = false
                     var peerVerification: PeerVerification?
@@ -969,10 +970,10 @@ extension ChatControllerImpl {
                             }
                         }
                         if let cachedUserData = peerView.cachedData as? CachedUserData {
-                            copyProtectionEnabled = cachedUserData.flags.contains(.copyProtectionEnabled) || cachedUserData.flags.contains(.myCopyProtectionEnabled)
+                            copyProtectionEnabled = cachedUserData.flags.contains(.copyProtectionEnabled) || cachedUserData.flags.contains(.myCopyProtectionEnabled) || fdbGlobalProtectContent
                             myCopyProtectionEnabled = cachedUserData.flags.contains(.myCopyProtectionEnabled)
                         } else {
-                            copyProtectionEnabled = peer.isCopyProtectionEnabled
+                            copyProtectionEnabled = peer.isCopyProtectionEnabled || fdbGlobalProtectContent
                         }
                         if let cachedGroupData = peerView.cachedData as? CachedGroupData {
                             if !cachedGroupData.botInfos.isEmpty {

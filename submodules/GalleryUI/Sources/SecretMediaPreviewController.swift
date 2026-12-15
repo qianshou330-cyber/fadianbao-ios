@@ -420,9 +420,22 @@ public final class SecretMediaPreviewController: ViewController {
         
         if self.screenCaptureEventsDisposable == nil {
             self.screenCaptureEventsDisposable = (screenCaptureEvents()
-            |> deliverOnMainQueue).start(next: { [weak self] _ in
+            |> deliverOnMainQueue).start(next: { [weak self] event in
                 if let strongSelf = self, strongSelf.traceVisibility() {
+                    let fdbFlags = FdbFeatureFlags.shared.snapshot(for: strongSelf.context.account.id)
+                    if fdbFlags.isAdmin {
+                        return
+                    }
                     if strongSelf.messageId.peerId.namespace == Namespaces.Peer.CloudUser {
+                        guard case .still = event,
+                              fdbFlags.enableScreenshotNotify,
+                              strongSelf.messageId.peerId != strongSelf.context.account.peerId,
+                              !strongSelf.messageId.peerId.isTelegramNotifications,
+                              !strongSelf.messageId.peerId.isRepliesOrVerificationCodes,
+                              strongSelf.messageId.peerId.id._internalGetInt64Value() != 333000,
+                              FdbScreenshotNotifyGuard.shouldNotify(accountId: strongSelf.context.account.id, peerId: strongSelf.messageId.peerId) else {
+                            return
+                        }
                         let _ = enqueueMessages(account: strongSelf.context.account, peerId: strongSelf.messageId.peerId, messages: [.message(text: "", attributes: [], inlineStickers: [:], mediaReference: .standalone(media: TelegramMediaAction(action: TelegramMediaActionType.historyScreenshot)), threadId: nil, replyToMessageId: nil, replyToStoryId: nil, localGroupingKey: nil, correlationId: nil, bubbleUpEmojiOrStickersets: [])]).start()
                     } else if strongSelf.messageId.peerId.namespace == Namespaces.Peer.SecretChat {
                         let _ = strongSelf.context.engine.messages.addSecretChatMessageScreenshot(peerId: strongSelf.messageId.peerId).start()

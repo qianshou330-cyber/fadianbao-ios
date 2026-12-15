@@ -1172,7 +1172,7 @@ private final class QrCodeScanScreenNode: ViewControllerTracingNode, ASScrollVie
     
     private func openResolved(_ result: ResolvedUrl) -> Bool {
         switch result {
-            case .peer, .stickerPack, .join, .wallpaper, .theme, .noPaidMessagesToken:
+            case .peer, .stickerPack, .join, .wallpaper, .theme, .noPaidMessagesToken, .story, .storyFolder, .chatFolder, .channelMessage:
                 break
             default:
                 return false
@@ -1185,7 +1185,11 @@ private final class QrCodeScanScreenNode: ViewControllerTracingNode, ASScrollVie
             guard let strongSelf = self else {
                 return
             }
-            strongSelf.context.sharedContext.navigateToChatController(NavigateToChatControllerParams(navigationController: navigationController, context: strongSelf.context, chatLocation: .peer(peer), subject: nil, keepStack: .always, peekData: nil, completion: { [weak navigationController] _ in
+            var subject: ChatControllerSubject?
+            if case let .chat(_, chatSubject, _) = navigation {
+                subject = chatSubject
+            }
+            strongSelf.context.sharedContext.navigateToChatController(NavigateToChatControllerParams(navigationController: navigationController, context: strongSelf.context, chatLocation: .peer(peer), subject: subject, keepStack: .always, peekData: nil, completion: { [weak navigationController] _ in
                 if let navigationController = navigationController {
                     var viewControllers = navigationController.viewControllers
                     viewControllers = viewControllers.filter { controller in

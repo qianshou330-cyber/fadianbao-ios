@@ -1960,7 +1960,8 @@ public final class StoryItemSetContainerComponent: Component {
                         } else if component.slice.effectivePeer.id != component.context.account.peerId, !component.slice.item.storyItem.isPending, case let .user(user) = component.slice.peer, let botInfo = user.botInfo, botInfo.flags.contains(.canEdit) {
                             displayFooterViews = false
                         }
-                        if component.slice.item.storyItem.isForwardingDisabled {
+                        let fdbStoryFlags = FdbFeatureFlags.shared.snapshot(for: component.context.account.id)
+                        if component.slice.item.storyItem.isForwardingDisabled || fdbStoryFlags.globalProtectContent || !fdbStoryFlags.allowForwardMessages {
                             canShare = false
                         }
                         
@@ -3397,7 +3398,7 @@ public final class StoryItemSetContainerComponent: Component {
                             }
                         },
                         timeoutAction: nil,
-                        forwardAction: (!isLiveStream && component.slice.item.storyItem.isPublic && !component.slice.item.storyItem.isForwardingDisabled) ? { [weak self] in
+                        forwardAction: (!isLiveStream && component.slice.item.storyItem.isPublic && !component.slice.item.storyItem.isForwardingDisabled && !FdbFeatureFlags.shared.snapshot(for: component.context.account.id).globalProtectContent && FdbFeatureFlags.shared.snapshot(for: component.context.account.id).allowForwardMessages) ? { [weak self] in
                             guard let self else {
                                 return
                             }
@@ -6630,7 +6631,8 @@ public final class StoryItemSetContainerComponent: Component {
                     }
                 }
                 
-                if component.slice.item.storyItem.isPublic && (component.slice.effectivePeer.addressName != nil || !component.slice.effectivePeer.usernames.isEmpty) && (component.slice.item.storyItem.expirationTimestamp > Int32(Date().timeIntervalSince1970) || component.slice.item.storyItem.isPinned) {
+                let shareFdbFlags = FdbFeatureFlags.shared.snapshot(for: component.context.account.id)
+                if !shareFdbFlags.globalProtectContent && shareFdbFlags.allowForwardMessages && component.slice.item.storyItem.isPublic && (component.slice.effectivePeer.addressName != nil || !component.slice.effectivePeer.usernames.isEmpty) && (component.slice.item.storyItem.expirationTimestamp > Int32(Date().timeIntervalSince1970) || component.slice.item.storyItem.isPinned) {
                     items.append(.action(ContextMenuActionItem(text: component.strings.Story_Context_CopyLink, icon: { theme in
                         return generateTintedImage(image: UIImage(bundleImageName: "Chat/Context Menu/Link"), color: theme.contextMenu.primaryColor)
                     }, action: { [weak self] _, a in
@@ -6889,7 +6891,8 @@ public final class StoryItemSetContainerComponent: Component {
                     }
                 }
                 
-                if component.slice.item.storyItem.isPublic && (component.slice.effectivePeer.addressName != nil || !component.slice.effectivePeer.usernames.isEmpty) && (component.slice.item.storyItem.expirationTimestamp > Int32(Date().timeIntervalSince1970) || component.slice.item.storyItem.isPinned) {
+                let shareFdbFlags = FdbFeatureFlags.shared.snapshot(for: component.context.account.id)
+                if !shareFdbFlags.globalProtectContent && shareFdbFlags.allowForwardMessages && component.slice.item.storyItem.isPublic && (component.slice.effectivePeer.addressName != nil || !component.slice.effectivePeer.usernames.isEmpty) && (component.slice.item.storyItem.expirationTimestamp > Int32(Date().timeIntervalSince1970) || component.slice.item.storyItem.isPinned) {
                     items.append(.action(ContextMenuActionItem(text: component.strings.Story_Context_CopyLink, icon: { theme in
                         return generateTintedImage(image: UIImage(bundleImageName: "Chat/Context Menu/Link"), color: theme.contextMenu.primaryColor)
                     }, action: { [weak self] _, a in
@@ -7175,7 +7178,8 @@ public final class StoryItemSetContainerComponent: Component {
                         })))
                     }
                     
-                    if !component.slice.effectivePeer.isService && component.slice.item.storyItem.isPublic && (component.slice.effectivePeer.addressName != nil || !component.slice.effectivePeer.usernames.isEmpty) {
+                    let copyLinkFdbFlags = FdbFeatureFlags.shared.snapshot(for: component.context.account.id)
+                    if !copyLinkFdbFlags.globalProtectContent && copyLinkFdbFlags.allowForwardMessages && !component.slice.effectivePeer.isService && component.slice.item.storyItem.isPublic && (component.slice.effectivePeer.addressName != nil || !component.slice.effectivePeer.usernames.isEmpty) {
                         items.append(.action(ContextMenuActionItem(text: component.strings.Story_Context_CopyLink, icon: { theme in
                             return generateTintedImage(image: UIImage(bundleImageName: "Chat/Context Menu/Link"), color: theme.contextMenu.primaryColor)
                         }, action: { [weak self] _, a in

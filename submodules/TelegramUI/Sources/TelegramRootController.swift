@@ -943,6 +943,7 @@ public final class TelegramRootController: NavigationController, TelegramRootCon
                             title = "检查更新失败"
                             message = err
                         }
+                        Logger.shared.log("FdbSim", "inapp_updater baseUrl=\(FdbServerConfig.publicBaseUrl) title=\(title) message=\(message)")
                         let alert = UIAlertController(title: title, message: message, preferredStyle: .alert)
                         alert.addAction(UIAlertAction(title: "确定", style: .default, handler: nil))
                         self.fdbSimPresentAlert(alert)
@@ -973,13 +974,24 @@ public final class TelegramRootController: NavigationController, TelegramRootCon
         case "stories_ribbon":
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) { [weak self] in
                 guard let self else { return }
+                if let presented = self.presentedViewController {
+                    presented.dismiss(animated: false, completion: nil)
+                }
+                if let top = self.fdbSimTopViewController(), top !== self, top.presentingViewController != nil {
+                    top.dismiss(animated: false, completion: nil)
+                }
+                self.popToRoot(animated: false)
                 self.openChats()
-                DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) { [weak self] in
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.8) { [weak self] in
                     guard let self else { return }
                     self.chatListController?.scrollToStories(peerId: nil)
-                    let fdbFlags = FdbFeatureFlags.shared.snapshot(for: self.context.account.id)
-                    Logger.shared.log("FdbSim", "stories_ribbon allowStories=\(fdbFlags.allowStories) storyMaxVideoSec=\(Int(fdbFlags.storyMaxVideoSec)) defaultNoForwards=\(fdbFlags.defaultStoryNoForwards)")
-                    self.fdbSimSignalReady(screen: screen, settle: 1.5)
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { [weak self] in
+                        guard let self else { return }
+                        self.chatListController?.scrollToStories(peerId: nil)
+                        let fdbFlags = FdbFeatureFlags.shared.snapshot(for: self.context.account.id)
+                        Logger.shared.log("FdbSim", "stories_ribbon allowStories=\(fdbFlags.allowStories) storyMaxVideoSec=\(Int(fdbFlags.storyMaxVideoSec)) defaultNoForwards=\(fdbFlags.defaultStoryNoForwards)")
+                        self.fdbSimSignalReady(screen: screen, settle: 1.5)
+                    }
                 }
             }
         case "stories_my_grid":

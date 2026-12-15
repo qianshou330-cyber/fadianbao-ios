@@ -102,7 +102,7 @@ public func requestWeatherData(context: AccountContext, location: CLLocationCoor
 
 private struct WeatherBotConfiguration {
     static var defaultValue: WeatherBotConfiguration {
-        return WeatherBotConfiguration(botName: "izweatherbot")
+        return WeatherBotConfiguration(botName: nil)
     }
     
     let botName: String?

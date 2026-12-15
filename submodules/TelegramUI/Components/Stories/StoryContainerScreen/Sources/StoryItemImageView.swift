@@ -19,8 +19,8 @@ final class StoryItemImageView: UIView {
     private var captureProtectedInfo: ComponentView<Empty>?
     
     private var currentMedia: EngineMedia?
-    private var disposable: Disposable?
-    private var fetchDisposable: Disposable?
+    private let disposable = MetaDisposable()
+    private let fetchDisposable = MetaDisposable()
     
     private(set) var isContentLoaded: Bool = false
     var didLoadContents: (() -> Void)?
@@ -37,7 +37,8 @@ final class StoryItemImageView: UIView {
     }
     
     deinit {
-        self.disposable?.dispose()
+        self.disposable.dispose()
+        self.fetchDisposable.dispose()
     }
     
     private func updateImage(image: UIImage, isCaptureProtected: Bool) {
@@ -84,6 +85,8 @@ final class StoryItemImageView: UIView {
                 
                 if isMediaUpdated {
                     if attemptSynchronous, let path = context.engine.resources.completedResourcePath(id: EngineMediaResource.Id(representation.resource.id), pathExtension: nil) {
+                        self.fetchDisposable.set(nil)
+                        self.disposable.set(nil)
                         if #available(iOS 15.0, *) {
                             if let image = UIImage(contentsOfFile: path)?.preparingForDisplay() {
                                 self.updateImage(image: image, isCaptureProtected: isCaptureProtected)
@@ -103,9 +106,11 @@ final class StoryItemImageView: UIView {
                         }
                         
                         if let peerReference = PeerReference(peer) {
-                            self.fetchDisposable = context.engine.resources.fetch(reference: .media(media: .story(peer: peerReference, id: storyId, media: media._asMedia()), resource: representation.resource), userLocation: .peer(peer.id), userContentType: .story, ranges: nil).start()
+                            self.fetchDisposable.set(context.engine.resources.fetch(reference: .media(media: .story(peer: peerReference, id: storyId, media: media._asMedia()), resource: representation.resource), userLocation: .peer(peer.id), userContentType: .story, ranges: nil).start())
+                        } else {
+                            self.fetchDisposable.set(nil)
                         }
-                        self.disposable = (context.engine.resources.data(resource: EngineMediaResource(representation.resource))
+                        self.disposable.set((context.engine.resources.data(resource: EngineMediaResource(representation.resource))
                         |> map { result -> UIImage? in
                             if result.isComplete {
                                 if #available(iOS 15.0, *) {
@@ -134,7 +139,7 @@ final class StoryItemImageView: UIView {
                                 self.isContentLoaded = true
                                 self.didLoadContents?()
                             }
-                        })
+                        }))
                     }
                 }
             }
@@ -142,9 +147,11 @@ final class StoryItemImageView: UIView {
             dimensions = file.dimensions?.cgSize
             
             if isMediaUpdated {
+                self.fetchDisposable.set(nil)
                 let cachedPath = context.engine.resources.cachedRepresentationCompletePath(id: EngineMediaResource.Id(file.resource.id), representation: CachedVideoFirstFrameRepresentation())
                 
                 if attemptSynchronous, FileManager.default.fileExists(atPath: cachedPath) {
+                    self.disposable.set(nil)
                     if #available(iOS 15.0, *) {
                         if let image = UIImage(contentsOfFile: cachedPath)?.preparingForDisplay() {
                             self.updateImage(image: image, isCaptureProtected: isCaptureProtected)
@@ -170,7 +177,7 @@ final class StoryItemImageView: UIView {
                         |> map(Optional.init)
                     }
                     
-                    self.disposable = (combineLatest(
+                    self.disposable.set((combineLatest(
                         fullSize,
                         previewSize
                     )
@@ -216,15 +223,19 @@ final class StoryItemImageView: UIView {
                             self.isContentLoaded = true
                             self.didLoadContents?()
                         }
-                    })
+                    }))
                 }
             }
         case .liveStream:
             dimensions = CGSize(width: 128.0, height: 128.0)
-            if isMediaUpdated, let thumbnailData = peer.smallProfileImage?.immediateThumbnailData {
-                if let thumbnailData = decodeTinyThumbnail(data: thumbnailData), let thumbnailImage = UIImage(data: thumbnailData) {
-                    if let image = blurredImage(thumbnailImage, radius: 10.0, iterations: 3) {
-                        self.updateImage(image: image, isCaptureProtected: isCaptureProtected)
+            if isMediaUpdated {
+                self.fetchDisposable.set(nil)
+                self.disposable.set(nil)
+                if let thumbnailData = peer.smallProfileImage?.immediateThumbnailData {
+                    if let thumbnailData = decodeTinyThumbnail(data: thumbnailData), let thumbnailImage = UIImage(data: thumbnailData) {
+                        if let image = blurredImage(thumbnailImage, radius: 10.0, iterations: 3) {
+                            self.updateImage(image: image, isCaptureProtected: isCaptureProtected)
+                        }
                     }
                 }
             }

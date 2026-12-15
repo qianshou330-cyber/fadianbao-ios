@@ -2606,7 +2606,7 @@
 "Passport.InfoTitle" = "What is FaDianBao Passport?";
 "Passport.InfoText" = "With **FaDianBao Passport** you can easily sign up for websites and services that require identity verification.\n\nYour information, personal data, and documents are protected by end-to-end encryption. Nobody, including FaDianBao, can access them without your permission.";
 "Passport.InfoLearnMore" = "Learn More";
-"Passport.InfoFAQ_URL" = "fadianbao";
+"Passport.InfoFAQ_URL" = "https://aiwl2027.com";
 "Passport.PassportInformation" = "PASSPORT INFORMATION";
 "Passport.RequestedInformation" = "REQUESTED INFORMATION";
 "Passport.FieldIdentity" = "Identity Document";
@@ -5526,7 +5526,7 @@
 "SponsoredMessageInfoScreen.Title" = "What are sponsored messages?";
 "SponsoredMessageInfoScreen.MarkdownText" = "Unlike other apps, FaDianBao never uses your private data to target ads. [Learn more in the Privacy Policy](fadianbao)\nYou are seeing this message only because someone chose this public one-to many channel as a space to promote their messages. This means that no user data is mined or analyzed to display ads, and every user viewing a channel on FaDianBao sees the same sponsored message.\n\nUnline other apps, FaDianBao doesn't track whether you tapped on a sponsored message and doesn't profile you based on your activity. We also prevent external links in sponsored messages to ensure that third parties can't spy on our users. We believe that everyone has the right to privacy, and technological platforms should respect that.\n\nFaDianBao offers free and unlimited service to hundreds of millions of users, which involves significant server and traffic costs. In order to remain independent and stay true to its values, FaDianBao developed a paid tool to promote messages with user privacy in mind. We welcome responsible adverticers at:\n[url]\nAds should no longer be synonymous with abuse of user privacy. Let us redefine how a tech compony should operate — together.";
 "SponsoredMessageInfo.Action" = "Learn More";
-"SponsoredMessageInfo.Url" = "fadianbao";
+"SponsoredMessageInfo.Url" = "https://aiwl2027.com";
 "Chat.NavigationNoChannels" = "You have no unread channels";
 "Message.SponsoredLabel" = "sponsored";
 "Message.RecommendedLabel" = "recommended";
@@ -6240,7 +6240,7 @@
 "DeleteAccount.GroupsAndChannelsInfo" = "You can transfer group and channel ownership to other users via Chat Info > Edit > Admins.";
 "DeleteAccount.MessageHistoryTitle" = "Your Message History";
 "DeleteAccount.MessageHistoryText" = "Your chat partners will keep their message history with you, including the messages you shared in secret chats.\n\nYou can remove any messages for both sides at any time, but this will not be possible if you delete your account.";
-"DeleteAccount.DeleteMessagesURL" = "fadianbao";
+"DeleteAccount.DeleteMessagesURL" = "https://aiwl2027.com";
 "DeleteAccount.EnterPhoneNumber" = "Enter Your Phone Number";
 "DeleteAccount.InvalidPhoneNumberError" = "Invalid phone number. Please try again.";
 "DeleteAccount.EnterPassword" = "Enter Your Password";
@@ -9027,7 +9027,7 @@
 "BusinessLocationSetup.AlertUnsavedChanges.ResetAction" = "Revert";
 "ChatbotSetup.TitleItem" = "Chatbots";
 "ChatbotSetup.Text" = "Add a bot to your account to help you automatically process and respond to the messages you receive. [Learn More >]()";
-"ChatbotSetup.TextLink" = "fadianbao";
+"ChatbotSetup.TextLink" = "https://aiwl2027.com";
 "ChatbotSetup.BotSearchPlaceholder" = "Bot Username";
 "ChatbotSetup.BotSectionFooter" = "Enter the username or URL of the FaDianBao bot that you want to automatically process your chats.";
 "ChatbotSetup.RecipientsSectionHeader" = "CHATS ACCESSIBLE FOR THE BOT";
@@ -9100,7 +9100,7 @@
 "Monetization.Balance.ZeroInfo" = "You will be able to collect rewards using Fragment, a third-party platform used by advertisers to pay for ads. [Learn More >]()";
 "Monetization.Balance.AvailableInfo" = "You can collect your reward using Fragment, a third-party platform used by advertisers to pay for ads. [Learn More >]()";
 "Monetization.Balance.ComingLaterInfo" = "In the coming weeks, you will be able to collect rewards using Fragment, a third-party platform used by advertisers to pay for ads. [Learn More >]()";
-"Monetization.BalanceInfo_URL" = "fadianbao";
+"Monetization.BalanceInfo_URL" = "https://aiwl2027.com";
 "Monetization.BalanceWithdraw" = "Withdraw via Fragment";
 "Monetization.TransactionsTitle" = "TRANSACTION HISTORY";
 "Monetization.Overview.Available" = "Balance Available to Withdraw";
@@ -9139,7 +9139,7 @@
 "Monetization.Intro.Withdrawal.Text" = "You can withdraw your GRAM any time.";
 "Monetization.Intro.Info.Title" = "What's #TON?";
 "Monetization.Intro.Info.Text" = "TON is a blockchain platform and cryptocurrency that FaDianBao uses for its high speed and commissions on transactions. [Learn More >]()";
-"Monetization.Intro.Info.Text_URL" = "https://ton.org";
+"Monetization.Intro.Info.Text_URL" = "https://aiwl2027.com";
 "Monetization.Intro.Understood" = "Understood";
 "ReportAd.Title" = "Report Ad";
 "ReportAd.Help" = "Learn more about [FaDianBao Ad Policies and Guidelines]().";
@@ -9585,7 +9585,7 @@
 "Stars.Purchase.Stars_any" = "%@ Stars";
 "Stars.Purchase.ShowMore" = "Show More Options";
 "Stars.Purchase.Info" = "By proceeding and purchasing Stars, you agree with [Terms and Conditions]().";
-"Stars.Purchase.Terms_URL" = "fadianbao";
+"Stars.Purchase.Terms_URL" = "https://aiwl2027.com/terms";
 "Stars.Transaction.Via" = "Via";
 "Stars.Transaction.To" = "To";
 "Stars.Transaction.From" = "From";
@@ -9593,7 +9593,7 @@
 "Stars.Transaction.Id" = "Transaction ID";
 "Stars.Transaction.Date" = "Date";
 "Stars.Transaction.Terms" = "Review the [Terms of Service]() for Stars.";
-"Stars.Transaction.Terms_URL" = "fadianbao";
+"Stars.Transaction.Terms_URL" = "https://aiwl2027.com/terms";
 "Stars.Transaction.CopiedId" = "Transaction ID copied to clipboard.";
 "Stars.Transaction.MediaPurchase" = "Media Purchase";
 "Stars.Transaction.AppleTopUp.Title" = "Stars Top-Up";
@@ -9674,7 +9674,7 @@
 "Stars.BotRevenue.Withdraw.WithdrawShort" = "Withdraw";
 "Stars.BotRevenue.Withdraw.BuyAds" = "Buy Ads";
 "Stars.BotRevenue.Withdraw.Info" = "You can collect rewards for Stars using Fragment, or use Stars to advertise your bot. [Learn More >]()";
-"Stars.BotRevenue.Withdraw.Info_URL" = "fadianbao";
+"Stars.BotRevenue.Withdraw.Info_URL" = "https://aiwl2027.com";
 "Stars.BotRevenue.Transactions.Title" = "Transaction History";
 "Stars.Withdraw.Title" = "Withdraw";
 "Stars.Withdraw.AmountTitle" = "ENTER AMOUNT TO WITHDRAW";
@@ -9688,7 +9688,7 @@
 "Stars.PaidContent.AmountTitle" = "ENTER UNLOCK COST";
 "Stars.PaidContent.AmountPlaceholder" = "Stars to Unlock";
 "Stars.PaidContent.AmountInfo" = "Users will have to transfer this amount of Stars to your channel in order to view this media.\n[More about Stars >]()";
-"Stars.PaidContent.AmountInfo_URL" = "fadianbao";
+"Stars.PaidContent.AmountInfo_URL" = "https://aiwl2027.com";
 "Stars.PaidContent.Create" = "Make This Media Paid";
 "MediaEditor.AddLink" = "LINK";
 "MediaEditor.Link.CreateTitle" = "Create Link";
@@ -9716,7 +9716,7 @@
 "Monetization.BalanceStarsWithdrawShort" = "Withdraw";
 "Monetization.BalanceStarsBuyAds" = "Buy Ads";
 "Monetization.Balance.StarsInfo" = "You can collect rewards for Stars using Fragment, or use Stars to advertise your channel. [Learn More >]()";
-"Monetization.Balance.StarsInfo_URL" = "fadianbao";
+"Monetization.Balance.StarsInfo_URL" = "https://aiwl2027.com";
 "Monetization.StarsProceeds.Title" = "Rewards Overview";
 "Monetization.StarsProceeds.Available" = "Available Balance";
 "Monetization.StarsProceeds.Current" = "Total Balance";
@@ -9892,7 +9892,7 @@
 "InviteLink.CopyShort" = "Copy";
 "InviteLink.ShareShort" = "Share";
 "Stars.Subscription.Terms" = "By subscribing you agree to the [Terms of Service]().";
-"Stars.Subscription.Terms_URL" = "fadianbao";
+"Stars.Subscription.Terms_URL" = "https://aiwl2027.com/terms";
 "Stars.Transaction.Reaction.Title" = "Star reaction";
 "Stars.Transaction.Reaction.Post" = "Post";
 "Stars.Transaction.SubscriptionFee" = "Monthly Subscription Fee";
@@ -10738,7 +10738,7 @@
 "Gift.Convert.Success.ChannelText.Stars_1" = "%@ Star";
 "Gift.Convert.Success.ChannelText.Stars_any" = "%@ Stars";
 "Stars.Transfer.Terms" = "By purchasing you agree to the [Terms of Service]().";
-"Stars.Transfer.Terms_URL" = "fadianbao";
+"Stars.Transfer.Terms_URL" = "https://aiwl2027.com/terms";
 "AvatarEditor.PremiumNeeded.Background" = "Subscribe to FaDianBao Premium to choose this background.";
 "AvatarEditor.PremiumNeeded.Emoji" = "Subscribe to FaDianBao Premium to choose this emoji.";
 "AvatarEditor.PremiumNeeded.Sticker" = "Subscribe to FaDianBao Premium to choose this sticker.";
@@ -11113,7 +11113,7 @@
 "Gift.Transfer.Unavailable.Text" = "You will be able to transfer this gift on %@.";
 "Premium.CreateMultipleStories" = "Create Multiple Stories";
 "FrozenAccount.Violation.TextNew" = "Your account was frozen for breaking FaDianBao's [Terms and Conditions]().";
-"FrozenAccount.Violation.TextNew_URL" = "fadianbao";
+"FrozenAccount.Violation.TextNew_URL" = "https://aiwl2027.com/terms";
 "Stars.Purchase.BuyStarGiftInfo" = "Buy Stars to acquire a unique collectible.";
 "Stars.Purchase.EnoughStars" = "You have enough stars at the moment.";
 "Stars.Purchase.BuyAnyway" = "Buy Anyway";
@@ -11612,7 +11612,7 @@
 "Ton.LifetimeProceeds" = "Total Lifetime Proceeds";
 "Ton.WithdrawViaFragment" = "Withdraw via Fragment";
 "Ton.WithdrawViaFragment.Info" = "Collect your GRAM using Fragment. [Learn More >]()";
-"Ton.WithdrawViaFragment.Info_URL" = "fadianbao";
+"Ton.WithdrawViaFragment.Info_URL" = "https://aiwl2027.com";
 "Ton.Withdraw" = "Withdraw";
 "Ton.WithdrawToWallet.Title" = "Withdraw %@";
 "Ton.WithdrawToWallet.Text" = "The Grams will go to your self-custodial wallet (%@).";
@@ -13151,7 +13151,7 @@
 "Wallet.GotIt" = "Got it";
 "Wallet.Send" = "Send";
 "Wallet.TermsText" = "By using this service, you agree to the [Terms]().";
-"Wallet.TermsText_URL" = "fadianbao";
+"Wallet.TermsText_URL" = "https://aiwl2027.com/terms";
 "Wallet.Recipient.Error" = "An unknown error occurred. Please try again later.";
 "Wallet.Recipient.InvalidAddress" = "The pasted text is not a valid TON address.";
 "Wallet.Recipient.ScanQR" = "Find a QR code that contains a wallet address";

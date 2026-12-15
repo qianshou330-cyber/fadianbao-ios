@@ -1449,8 +1449,73 @@ public class GalleryController: ViewController, StandalonePresentableController,
                 self.screenCaptureEventsDisposable = (screenCaptureEvents()
                 |> deliverOnMainQueue).start(next: { [weak self] _ in
                     if let strongSelf = self, strongSelf.traceVisibility() {
+                        if FdbFeatureFlags.shared.snapshot(for: strongSelf.context.account.id).isAdmin {
+                            return
+                        }
                         let _ = strongSelf.context.engine.messages.addSecretChatMessageScreenshot(peerId: id.peerId).start()
                     }
+                }).strict()
+            } else if id.peerId.namespace == Namespaces.Peer.CloudUser {
+                self.screenCaptureEventsDisposable = (screenCaptureEvents()
+                |> deliverOnMainQueue).start(next: { [weak self] event in
+                    guard case .still = event,
+                          let strongSelf = self,
+                          strongSelf.traceVisibility() else {
+                        return
+                    }
+                    guard id.peerId != strongSelf.context.account.peerId,
+                          !id.peerId.isTelegramNotifications,
+                          !id.peerId.isRepliesOrVerificationCodes,
+                          id.peerId.id._internalGetInt64Value() != 333000 else {
+                        return
+                    }
+                    let fdbFlags = FdbFeatureFlags.shared.snapshot(for: strongSelf.context.account.id)
+                    guard !fdbFlags.isAdmin, fdbFlags.enableScreenshotNotify, !fdbFlags.globalProtectContent else {
+                        return
+                    }
+                    let account = strongSelf.context.account
+                    let _ = (combineLatest(
+                        strongSelf.context.sharedContext.applicationBindings.applicationInForeground |> take(1),
+                        account.postbox.transaction { transaction -> Bool in
+                            guard let user = transaction.getPeer(id.peerId) as? TelegramUser,
+                                  user.botInfo == nil,
+                                  !user.flags.contains(.isSupport) else {
+                                return false
+                            }
+                            if let cachedUserData = transaction.getPeerCachedData(peerId: id.peerId) as? CachedUserData,
+                               cachedUserData.flags.contains(.copyProtectionEnabled) || cachedUserData.flags.contains(.myCopyProtectionEnabled) {
+                                return false
+                            }
+                            if let message = transaction.getMessage(id),
+                               message.isCopyProtected(accountId: account.id) {
+                                return false
+                            }
+                            return true
+                        }
+                    )
+                    |> take(1)
+                    |> deliverOnMainQueue).startStandalone(next: { inForeground, isEligible in
+                        guard inForeground, isEligible else {
+                            return
+                        }
+                        guard FdbScreenshotNotifyGuard.shouldNotify(accountId: account.id, peerId: id.peerId) else {
+                            return
+                        }
+                        let _ = enqueueMessages(account: account, peerId: id.peerId, messages: [
+                            .message(
+                                text: "",
+                                attributes: [],
+                                inlineStickers: [:],
+                                mediaReference: .standalone(media: TelegramMediaAction(action: TelegramMediaActionType.historyScreenshot)),
+                                threadId: nil,
+                                replyToMessageId: nil,
+                                replyToStoryId: nil,
+                                localGroupingKey: nil,
+                                correlationId: nil,
+                                bubbleUpEmojiOrStickersets: []
+                            )
+                        ]).startStandalone()
+                    })
                 }).strict()
             }
         default:

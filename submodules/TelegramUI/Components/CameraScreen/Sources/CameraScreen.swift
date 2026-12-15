@@ -3942,13 +3942,46 @@ public class CameraScreenImpl: ViewController, CameraScreen {
                     guard let self else {
                         return
                     }
+                    let enterpriseDomain = FdbServerConfig.enterpriseLinkDomain.lowercased()
+                    let allowedHosts: Set<String> = [
+                        enterpriseDomain,
+                        "www.\(enterpriseDomain)",
+                        "aiwl2027.com",
+                        "www.aiwl2027.com",
+                        "fdb.im",
+                        "www.fdb.im",
+                        "fadianbao.im",
+                        "www.fadianbao.im"
+                    ]
+                    let reservedPortalPaths: Set<String> = [
+                        "downloads", "download", "api", "app", "help", "privacy", "terms", "faq", "portal", "dl", "static", "assets"
+                    ]
                     let filteredCodes = codes.filter {
-                        let message = $0.message.replacingOccurrences(of: "https://", with: "")
-                        if message.hasPrefix("t.me/c/") || message.hasPrefix("t.me/+") || message.hasPrefix("t.me/contact/") || message.hasPrefix("t.me/") {
-                            return true
-                        } else {
+                        let raw = $0.message.trimmingCharacters(in: .whitespacesAndNewlines)
+                        guard !raw.isEmpty else {
                             return false
                         }
+                        let lower = raw.lowercased()
+                        if lower.hasPrefix("fdb://") {
+                            return raw.count > "fdb://".count
+                        }
+                        let candidate = (lower.hasPrefix("http://") || lower.hasPrefix("https://")) ? raw : "https://\(raw)"
+                        guard let components = URLComponents(string: candidate),
+                              let host = components.host?.lowercased(),
+                              allowedHosts.contains(host) else {
+                            return false
+                        }
+                        let pathSegments = components.path.split(separator: "/").map { String($0) }
+                        guard let first = pathSegments.first, !first.isEmpty else {
+                            return false
+                        }
+                        if reservedPortalPaths.contains(first.lowercased()) {
+                            return false
+                        }
+                        if first.lowercased() == "u" {
+                            return pathSegments.count >= 2 && !pathSegments[1].isEmpty
+                        }
+                        return true
                     }
                     if let code = filteredCodes.first, !self.cameraState.isCollageEnabled && self.cameraState.recording == CameraState.Recording.none && self.cameraState.mode != .live {
                         self.controller?.updateFocusedCode(code)

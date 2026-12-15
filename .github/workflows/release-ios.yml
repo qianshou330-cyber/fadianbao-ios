@@ -4,13 +4,13 @@ on:
   workflow_dispatch:
     inputs:
       version:
-        description: "Release version (e.g. 4.0.15)"
+        description: "Release version (e.g. 4.0.16)"
         required: false
-        default: "4.0.15"
+        default: "4.0.16"
       build_number:
-        description: "Numeric build number (e.g. 4000015)"
+        description: "Numeric build number (e.g. 4000016)"
         required: false
-        default: "4000015"
+        default: "4000016"
       publish_release:
         description: "Publish GitHub Release with unsigned arm64 IPA and SHA256SUMS"
         type: boolean
@@ -70,8 +70,8 @@ jobs:
           FDB_MTPROTO_PORT: ${{ secrets.FDB_MTPROTO_PORT }}
           FDB_PUBLIC_BASE_URL: ${{ secrets.FDB_PUBLIC_BASE_URL }}
           FDB_RSA_PUBKEY_PEM: ${{ secrets.FDB_RSA_PUBKEY_PEM }}
-          FDB_APP_VERSION: ${{ inputs.version || '4.0.15' }}
-          FDB_VERSION_CODE: ${{ inputs.build_number || '4000015' }}
+          FDB_APP_VERSION: ${{ inputs.version || '4.0.16' }}
+          FDB_VERSION_CODE: ${{ inputs.build_number || '4000016' }}
         run: |
           set -e
           cd /Users/Shared/fadianbao-ios
@@ -593,9 +593,9 @@ jobs:
             "- **应用标识**：\`com.fadianbao.im\`（发电报 · 仅注册 \`fdb://\` 协议，与官方 Telegram 零冲突共存）" \
             "- **架构**：原生 Swift/ObjC \`arm64\`（\`${FDB_IPA_SUFFIX}\` 纯净单主包 IPA，已彻底清除主程序与 6 个 Framework 的 Mach-O \`LC_CODE_SIGNATURE\`、\`_CodeSignature\` 与占位 \`embedded.mobileprovision\`，并通过 CI \`com.resign.gate.test\` 7/7 递归重签名严格验签门禁）" \
             "- **核心升级特性 (${TAG})**：" \
-            "  - **原生动态 (Stories) 商业化全量激活与安全可控**：实时接入 \`allow_stories\`（总控开关隐藏/恢复顶部动态栏与发布入口）、\`global_protect_content\` / \`allow_media_download\`（截图/录屏屏蔽与保存相册拦截）；动态发布默认开启禁止转发/截图保护（\`fdb_story_default_noforwards\` 默认开启）；默认 30 秒视频时长限制（\`fdb_story_max_video_sec\`）；全量免费解锁 6/12/24/48h 有效期、2048 字富文本说明、链接贴纸与多表情回应贴纸；隐藏直播 Stars、隐身模式、HD 清晰度付费墙、频道助推与 \`@izweatherbot\` 天气贴纸；支持 \`/u/<user>/s/<id>\` 自有域名动态深链" \
-            "  - **P1 高优交互与隐私修复 (IOS-1 ~ IOS-3)**：修复 \`RichTextEditor\` 硬件键盘中文 IME 组词回车误发消息（透传 \`hasMarkedText\` 与 \`markedRange == nil\` 守卫）；修复同步系统通讯录品牌泄露（标签切换 \`发电报\`、链接切换 \`https://aiwl2027.com/u/@id\` 并兼容旧链接读取）与隐私政策页切换自有域名；聊天分组分享支持 \`aiwl2027.com/addlist/\`" \
-            "  - **扫码与品牌深度净化**：桌面端扫码登录支持相册选图，\`ImageContentAnalysis\` 限定 \`.qr\` 码制并遍历全量识别结果，过滤官网保留路径并在扫描非发电报二维码时明确中文提示「未识别到有效的发电报二维码」；\`QrStudioScreen\` 隐藏礼物商店与 Premium 订阅跳转；设置搜索隐藏「应用图标」（7 个纸飞机）与 Premium 限制页；清理残留 \`fragment.com\`/\`t.me\`/\`telegram.org\` 外链、启动页兜底图标替换及英文语言包残留词条" \
+            "  - **1v1 普通私聊截屏实时提醒 + 管理员静默豁免 (R17-D2/D3/D4)**：支持在普通私聊会话页、全屏媒体查看器与阅后即焚预览中仅针对真实截屏（\`.still\`，零 AirPlay/录屏误报）发送标准截屏灰条提醒（「XXX 截取了屏幕截图」/「您截取了屏幕截图」），并内置 3 秒防抖、热控开关 \`fdb_enable_screenshot_notify\`、管理员静默豁免及普通用户禁删禁改防抹证" \
+            "  - **P0 关键根治 (P0-IOS-1 ~ P0-IOS-2)**：保持 \`NSAllowsArbitraryLoads=false\` 安全红线不变，放宽 \`.aiwl2027.com\` HTTPS 归一化并接入 \`FdbUpdater\` 与登录 Logo 云端拉取 HTTPS CDN 回退链，彻底消除应用内检查更新 ATS \`-1022\` 报错；全面替换推送解析中 10 处 \`as! NSString\` 强转为类型安全 \`notificationInt64(_:)\` 杜绝单主包推送 \`SIGABRT\` 闪退" \
+            "  - **P1 全量缺陷清零 (P1-IOS-1 ~ P1-IOS-7)**：全局防截屏覆盖文字聊天/置顶栏/双指缩放与视频动态播放器；动态分享与外链复制接入 \`globalProtectContent\`/\`allowForwardMessages\` 门控；修复 \`StoryItemImageView\` 资源拉取与订阅泄漏；相机扫码支持自有域 \`aiwl2027.com\` 与 \`fdb://\`，扫码解析补齐 \`.story\`/\`.storyFolder\`/\`.chatFolder\`/\`.channelMessage\`；修复删除账号 FAQ 非法 URL 校验；清零剩余 5 处 \`t.me/\` 与 \`izweatherbot\` 残留并补齐简体中文高频弹窗与动态/二维码词条" \
             "- **安装包体积**：${SIZE}" \
             "- **SHA-256**：\`${SHA}\`" \
             > /tmp/ios_release_notes.md
@@ -660,8 +660,8 @@ jobs:
           FDB_MTPROTO_PORT: ${{ secrets.FDB_MTPROTO_PORT }}
           FDB_PUBLIC_BASE_URL: ${{ secrets.FDB_PUBLIC_BASE_URL }}
           FDB_RSA_PUBKEY_PEM: ${{ secrets.FDB_RSA_PUBKEY_PEM }}
-          FDB_APP_VERSION: ${{ inputs.version || '4.0.15' }}
-          FDB_VERSION_CODE: ${{ inputs.build_number || '4000015' }}
+          FDB_APP_VERSION: ${{ inputs.version || '4.0.16' }}
+          FDB_VERSION_CODE: ${{ inputs.build_number || '4000016' }}
         run: |
           set -e
           cd /Users/Shared/fadianbao-ios-sim
@@ -1040,7 +1040,7 @@ jobs:
             LAST_READY_TOKEN="$ready_token"
 
             run_with_timeout 15 xcrun simctl terminate "$SIM_UDID" "$BUNDLE_ID" 2>/dev/null || true
-            sleep 0.3
+            sleep 0.5
             if [ -n "$READY_MARKER" ] && [ "$READY_MARKER" != "/tmp/fdb_sim_ready.txt" ]; then
               rm -f "$READY_MARKER" "$LOGIN_VISIBLE_MARKER"
             fi
@@ -1050,7 +1050,7 @@ jobs:
             SIMCTL_CHILD_FDB_SIM_PASS="$pass_val" \
             SIMCTL_CHILD_FDB_SIM_PREFILL_USER="$extra_prefill" \
             SIMCTL_CHILD_FDB_SIM_TARGET_PEER="$target_peer" \
-            run_with_timeout 60 xcrun simctl launch "$SIM_UDID" "$BUNDLE_ID" || true
+            run_with_timeout 60 xcrun simctl launch --terminate-running-process "$SIM_UDID" "$BUNDLE_ID" || true
             if [ -z "$APP_DATA_DIR" ]; then
               APP_DATA_DIR=$(xcrun simctl get_app_container "$SIM_UDID" "$BUNDLE_ID" data 2>/dev/null || true)
               READY_MARKER="${APP_DATA_DIR}/tmp/fdb_sim_ready.txt"
@@ -1221,8 +1221,10 @@ jobs:
                 exit 1
               fi
             fi
-            # Round 16: Stories Ribbon + Top-Right Post Entry & My Stories Grid verification
-            capture_screen "41_r16_stories_ribbon.png" "stories_ribbon" 12 "" "" "" ""
+            # Round 16: Dismiss/terminate QrStudio cleanly before Stories Ribbon + My Stories Grid verification
+            run_with_timeout 15 xcrun simctl terminate "$SIM_UDID" "$BUNDLE_ID" 2>/dev/null || true
+            sleep 0.8
+            capture_screen "41_r16_stories_ribbon.png" "stories_ribbon" 14 "" "" "" ""
             capture_screen "42_r16_stories_my_grid.png" "stories_my_grid" 12 "" "" "" ""
             run_with_timeout 15 xcrun simctl openurl "$SIM_UDID" "fdb://resolve?domain=test02" || true
             sleep 1.5
@@ -1277,7 +1279,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: ios-v${{ env.APP_VERSION || inputs.version || '4.0.15' }}-screenshots
+          name: ios-v${{ env.APP_VERSION || inputs.version || '4.0.16' }}-screenshots
           path: /Users/Shared/fdb-ios-screenshots/*.png
           retention-days: 30
           if-no-files-found: warn

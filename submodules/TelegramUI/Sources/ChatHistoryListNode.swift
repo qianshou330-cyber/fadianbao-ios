@@ -2454,7 +2454,7 @@ public final class ChatHistoryListNodeImpl: ASDisplayNode, ChatHistoryNode, Chat
                 
                 var audioTranscriptionProvidedByBoost = false
                 var autoTranslate = false
-                var isCopyProtectionEnabled: Bool = data.initialData?.peer?.isCopyProtectionEnabled ?? false
+                var isCopyProtectionEnabled: Bool = (data.initialData?.peer?.isCopyProtectionEnabled ?? false) || FdbFeatureFlags.shared.snapshot(for: context.account.id).globalProtectContent
                 for entry in view.additionalData {
                     if case let .peer(_, maybePeer) = entry, let peer = maybePeer {
                         if !isCopyProtectionEnabled {

@@ -577,6 +577,7 @@ public final class ChatControllerImpl: TelegramBaseController, ChatController, G
     weak var currentPinchSourceItemNode: ListViewItemNode?
     
     var screenCaptureManager: ScreenCaptureDetectionManager?
+    var cloudUserScreenshotDisposable: Disposable?
     
     var volumeButtonsListener: VolumeButtonsListener?
     
@@ -2483,7 +2484,7 @@ public final class ChatControllerImpl: TelegramBaseController, ChatController, G
                 }
             }
 
-            let isSecret = strongSelf.presentationInterfaceState.copyProtectionEnabled || strongSelf.chatLocation.peerId?.namespace == Namespaces.Peer.SecretChat
+            let isSecret = strongSelf.presentationInterfaceState.copyProtectionEnabled || FdbFeatureFlags.shared.snapshot(for: strongSelf.context.account.id).globalProtectContent || strongSelf.chatLocation.peerId?.namespace == Namespaces.Peer.SecretChat
             let pinchController = makePinchController(sourceNode: sourceNode, disableScreenshots: isSecret, getContentAreaInScreenSpace: {
                 guard let strongSelf = self else {
                     return CGRect()
@@ -7066,6 +7067,7 @@ public final class ChatControllerImpl: TelegramBaseController, ChatController, G
         self.updateMessageTodoDisposables?.dispose()
         self.preloadNextChatPeerIdDisposable.dispose()
         self.globalControlPanelsContextStateDisposable?.dispose()
+        self.cloudUserScreenshotDisposable?.dispose()
     }
     
     public func updatePresentationMode(_ mode: ChatControllerPresentationMode) {
@@ -7714,6 +7716,9 @@ public final class ChatControllerImpl: TelegramBaseController, ChatController, G
                     // visible in the foreground, so a recording started behind a covering screen or while
                     // backgrounded is still reported once the chat comes into view.
                     if let strongSelf = self, strongSelf.isApplicationInForegroundValue, strongSelf.traceVisibility() {
+                        if FdbFeatureFlags.shared.snapshot(for: strongSelf.context.account.id).isAdmin {
+                            return true
+                        }
                         let _ = strongSelf.context.engine.messages.addSecretChatMessageScreenshot(peerId: peerId).startStandalone()
                         return true
                     } else {
@@ -7755,6 +7760,52 @@ public final class ChatControllerImpl: TelegramBaseController, ChatController, G
                     })
                     return true
                 })
+                if self.cloudUserScreenshotDisposable == nil {
+                    self.cloudUserScreenshotDisposable = (screenCaptureEvents()
+                    |> deliverOnMainQueue).startStrict(next: { [weak self] event in
+                        guard case .still = event,
+                              let self,
+                              self.isApplicationInForegroundValue,
+                              self.traceVisibility() else {
+                            return
+                        }
+                        guard peerId != self.context.account.peerId,
+                              !peerId.isTelegramNotifications,
+                              !peerId.isRepliesOrVerificationCodes,
+                              peerId.id._internalGetInt64Value() != 333000 else {
+                            return
+                        }
+                        guard let user = self.presentationInterfaceState.renderedPeer?.peer as? TelegramUser,
+                              user.botInfo == nil,
+                              !user.flags.contains(.isSupport) else {
+                            return
+                        }
+                        let fdbFlags = FdbFeatureFlags.shared.snapshot(for: self.context.account.id)
+                        guard !fdbFlags.isAdmin, fdbFlags.enableScreenshotNotify else {
+                            return
+                        }
+                        if self.presentationInterfaceState.copyProtectionEnabled || fdbFlags.globalProtectContent {
+                            return
+                        }
+                        guard FdbScreenshotNotifyGuard.shouldNotify(accountId: self.context.account.id, peerId: peerId) else {
+                            return
+                        }
+                        let _ = enqueueMessages(account: self.context.account, peerId: peerId, messages: [
+                            .message(
+                                text: "",
+                                attributes: [],
+                                inlineStickers: [:],
+                                mediaReference: .standalone(media: TelegramMediaAction(action: .historyScreenshot)),
+                                threadId: nil,
+                                replyToMessageId: nil,
+                                replyToStoryId: nil,
+                                localGroupingKey: nil,
+                                correlationId: nil,
+                                bubbleUpEmojiOrStickersets: []
+                            )
+                        ]).startStandalone()
+                    })
+                }
             }
         }
     }

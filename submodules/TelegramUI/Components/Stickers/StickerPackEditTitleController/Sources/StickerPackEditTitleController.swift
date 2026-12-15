@@ -549,7 +549,7 @@ private final class ImportStickerPackTitleAlertContentNode: AlertContentNode {
                 
         self.inputFieldNode = ImportStickerPackTitleInputFieldNode(theme: ptheme, placeholder: placeholder, maxLength: maxLength, keyboardType: asciiOnly ? .asciiCapable : .default, returnKeyType: asciiOnly ? .done : .next, hasClearButton: hasClearButton)
         if asciiOnly {
-            self.inputFieldNode.prefix = "t.me/addstickers/"
+            self.inputFieldNode.prefix = "\(FdbServerConfig.enterpriseLinkDomain)/addstickers/"
         }
         self.inputFieldNode.text = value ?? ""
         
@@ -984,7 +984,7 @@ public func importStickerPackShortNameAlertScreen(context: AccountContext, title
                     initialValue: value,
                     placeholder: placeholder,
                     leadingIcon: AnyComponentWithIdentity(id: "prefix", component: AnyComponent(
-                        Text(text: "t.me/addstickers/", font: Font.regular(17.0), color: theme.actionSheet.primaryTextColor)
+                        Text(text: "\(FdbServerConfig.enterpriseLinkDomain)/addstickers/", font: Font.regular(17.0), color: theme.actionSheet.primaryTextColor)
                     )),
                     leadingIconSpacing: 0.0,
                     characterLimit: maxLength,

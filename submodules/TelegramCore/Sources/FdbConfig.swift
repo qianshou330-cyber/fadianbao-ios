@@ -145,23 +145,62 @@ public enum FdbServerConfig {
         return nil
     }
 
+    public static let defaultHttpsFallbackBaseUrl: String = "https://cdn.aiwl2027.com"
+
+    private static func normalizeBaseUrl(_ raw: String) -> String {
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        let stripped = trimmed.hasSuffix("/") ? String(trimmed.dropLast()) : trimmed
+        guard var components = URLComponents(string: stripped),
+              let scheme = components.scheme?.lowercased(),
+              let host = components.host?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased(),
+              !host.isEmpty else {
+            return stripped
+        }
+        if scheme == "http" && (host == "aiwl2027.com" || host.hasSuffix(".aiwl2027.com")) {
+            components.scheme = "https"
+            if components.port == 80 {
+                components.port = nil
+            }
+            if let upgraded = components.string {
+                return upgraded.hasSuffix("/") ? String(upgraded.dropLast()) : upgraded
+            }
+        }
+        return stripped
+    }
+
     public static var publicBaseUrl: String {
         if let explicit = customPublicBaseUrl {
-            return explicit
+            return normalizeBaseUrl(explicit)
         }
         let currentHost = host
         if currentHost != stripBracketsIfNeeded(FdbBuildConfig.defaultHost) {
             // Preserve the original scheme and port from FdbBuildConfig.publicBaseUrl and replace only host (RFC 3986 IPv6 bracketed).
             let formattedHost = (currentHost.contains(":") && !currentHost.hasPrefix("[")) ? "[\(currentHost)]" : currentHost
             if let components = URLComponents(string: FdbBuildConfig.publicBaseUrl) {
-                let scheme = components.scheme ?? "http"
+                let scheme = components.scheme ?? "https"
                 let portPart = components.port.map { ":\($0)" } ?? ""
-                return "\(scheme)://\(formattedHost)\(portPart)"
+                return normalizeBaseUrl("\(scheme)://\(formattedHost)\(portPart)")
             }
-            return "http://\(formattedHost)"
+            return normalizeBaseUrl("https://\(formattedHost)")
         }
-        let base = FdbBuildConfig.publicBaseUrl
-        return base.hasSuffix("/") ? String(base.dropLast()) : base
+        return normalizeBaseUrl(FdbBuildConfig.publicBaseUrl)
+    }
+
+    public static func candidatePublicBaseUrls() -> [String] {
+        var candidates: [String] = []
+        var seen: Set<String> = []
+        func appendCandidate(_ raw: String) {
+            let normalized = normalizeBaseUrl(raw)
+            guard !normalized.isEmpty, seen.insert(normalized.lowercased()).inserted else {
+                return
+            }
+            candidates.append(normalized)
+        }
+        appendCandidate(self.publicBaseUrl)
+        if !self.hasExplicitOverride {
+            appendCandidate(self.defaultHttpsFallbackBaseUrl)
+        }
+        return candidates
     }
 
     public static var displayEndpoint: String {
@@ -195,7 +234,7 @@ public enum FdbServerConfig {
            h != "localhost",
            !h.hasSuffix(".local"),
            !isIPAddressLiteral(h) {
-            if h == "dl.aiwl2027.com" || h == "cdn.aiwl2027.com" {
+            if h == "aiwl2027.com" || h.hasSuffix(".aiwl2027.com") {
                 return "aiwl2027.com"
             }
             return h
@@ -455,10 +494,11 @@ public final class FdbFeatureFlags: @unchecked Sendable {
             "fdb_allow_pin_messages": true,
             "fdb_allow_auto_delete": true,
             "fdb_allow_clear_history": true,
-            // Security & anti-leak (3)
+            // Security & anti-leak (4)
             "fdb_global_protect_content": false,
             "fdb_allow_media_download": true,
             "fdb_allow_user_reports": true,
+            "fdb_enable_screenshot_notify": true,
             // Account & profile (7)
             "fdb_allow_change_profile": true,
             "fdb_allow_change_avatar": true,
@@ -653,11 +693,12 @@ public final class FdbFeatureFlags: @unchecked Sendable {
         public var allowAutoDelete: Bool { flag("fdb_allow_auto_delete", defaultValue: true) }
         public var allowClearHistory: Bool { flag("fdb_allow_clear_history", defaultValue: true) }
 
-        // Security & anti-leak (3) — strictly separated semantics
+        // Security & anti-leak (4) — strictly separated semantics
         public var globalProtectContent: Bool { flag("fdb_global_protect_content", defaultValue: false) }
         public var allowCopyMessage: Bool { !globalProtectContent }
         public var allowMediaDownload: Bool { !globalProtectContent && flag("fdb_allow_media_download", defaultValue: true) }
         public var allowUserReports: Bool { flag("fdb_allow_user_reports", defaultValue: true) }
+        public var enableScreenshotNotify: Bool { flag("fdb_enable_screenshot_notify", defaultValue: true) }
 
         // Account & profile (7)
         public var allowChangeProfile: Bool { flag("fdb_allow_change_profile", defaultValue: true) }
@@ -1030,7 +1071,7 @@ public final class FdbFeatureFlags: @unchecked Sendable {
                 if case let .number(n) = value, n.isFinite, n >= 1.0 {
                     parsedContactNoteLengthLimit = min(Int(n), 4096)
                 }
-            } else if key == "fdb_global_protect_content" || key == "fdb_require_invite_code" || key == "fdb_sms_register_enabled" || key == "fdb_username_locked" || key == "fdb_username_one_time_only" || key == "fdb_story_default_noforwards" || key.hasPrefix("fdb_allow_") {
+            } else if key == "fdb_global_protect_content" || key == "fdb_enable_screenshot_notify" || key == "fdb_require_invite_code" || key == "fdb_sms_register_enabled" || key == "fdb_username_locked" || key == "fdb_username_one_time_only" || key == "fdb_story_default_noforwards" || key.hasPrefix("fdb_allow_") {
                 sawFdbKey = true
                 if let b = parseBool(value) {
                     parsedFlags[key] = b
@@ -1261,6 +1302,7 @@ public final class FdbFeatureFlags: @unchecked Sendable {
     public var allowCopyMessage: Bool { currentSnapshot.allowCopyMessage }
     public var allowMediaDownload: Bool { currentSnapshot.allowMediaDownload }
     public var allowUserReports: Bool { currentSnapshot.allowUserReports }
+    public var enableScreenshotNotify: Bool { currentSnapshot.enableScreenshotNotify }
     public var allowChangeProfile: Bool { currentSnapshot.allowChangeProfile }
     public var allowChangeAvatar: Bool { currentSnapshot.allowChangeAvatar }
     public var allowChangeUsername: Bool { currentSnapshot.allowChangeUsername }
@@ -1281,6 +1323,29 @@ public final class FdbFeatureFlags: @unchecked Sendable {
     public var defaultStoryNoForwards: Bool { currentSnapshot.defaultStoryNoForwards }
     public var allowStorySaveToGallery: Bool { currentSnapshot.allowStorySaveToGallery }
 
+    public func isScreenshotNotifyEnabled(accountId: AccountRecordId?) -> Bool {
+        return self.snapshot(for: accountId).enableScreenshotNotify
+    }
+
+    public func setScreenshotNotifyEnabled(_ enabled: Bool, for accountId: AccountRecordId) {
+        var shouldNotify = false
+        self.lock.lock()
+        var snap = self.accountSnapshots[accountId] ?? Snapshot()
+        if snap.flags["fdb_enable_screenshot_notify"] != enabled {
+            snap.flags["fdb_enable_screenshot_notify"] = enabled
+            self.accountSnapshots[accountId] = snap
+            if self.activeAccountId == accountId {
+                shouldNotify = true
+            }
+        }
+        self.lock.unlock()
+        if shouldNotify {
+            DispatchQueue.main.async {
+                NotificationCenter.default.post(name: FdbFeatureFlags.didUpdateNotification, object: nil)
+            }
+        }
+    }
+
     public func setUsernameLocked(_ locked: Bool, for accountId: AccountRecordId) {
         var shouldNotify = false
         self.lock.lock()
@@ -1298,6 +1363,29 @@ public final class FdbFeatureFlags: @unchecked Sendable {
                 NotificationCenter.default.post(name: FdbFeatureFlags.didUpdateNotification, object: nil)
             }
         }
+    }
+}
+
+/// Shared 3-second per-(account, peer) debounce guard for 1v1 screenshot notifications.
+/// Prevents duplicate alerts across ChatController, GalleryController, and rapid UIKit deliveries.
+public enum FdbScreenshotNotifyGuard {
+    private static let lock = NSLock()
+    private static var lastSentByKey: [String: CFAbsoluteTime] = [:]
+    public static let debounceInterval: CFAbsoluteTime = 3.0
+
+    public static func shouldNotify(
+        accountId: AccountRecordId,
+        peerId: PeerId,
+        now: CFAbsoluteTime = CFAbsoluteTimeGetCurrent()
+    ) -> Bool {
+        let key = "\(accountId.int64):\(peerId.toInt64())"
+        self.lock.lock()
+        defer { self.lock.unlock() }
+        if let last = self.lastSentByKey[key], (now - last) < self.debounceInterval {
+            return false
+        }
+        self.lastSentByKey[key] = now
+        return true
     }
 }
 
@@ -1328,17 +1416,17 @@ public enum FdbUpdater {
         return cleaned
     }
 
-    private static func resolveHttpUrl(_ raw: String) -> URL? {
+    private static func resolveHttpUrl(_ raw: String, baseUrl: String = FdbServerConfig.publicBaseUrl) -> URL? {
         let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else {
             return nil
         }
         let resolved: URL?
         if trimmed.hasPrefix("/") {
-            resolved = URL(string: "\(FdbServerConfig.publicBaseUrl)\(trimmed)")
+            resolved = URL(string: "\(baseUrl)\(trimmed)")
         } else if let direct = URL(string: trimmed), direct.scheme != nil {
             resolved = direct
-        } else if let base = URL(string: "\(FdbServerConfig.publicBaseUrl)/") {
+        } else if let base = URL(string: "\(baseUrl)/") {
             resolved = URL(string: trimmed, relativeTo: base)?.absoluteURL
         } else {
             resolved = nil
@@ -1353,7 +1441,7 @@ public enum FdbUpdater {
         return url
     }
 
-    public static func makeOtaInstallUrl(manifestUrlString: String) -> URL? {
+    public static func makeOtaInstallUrl(manifestUrlString: String, baseUrl: String = FdbServerConfig.publicBaseUrl) -> URL? {
         let trimmed = manifestUrlString.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else {
             return nil
@@ -1361,7 +1449,7 @@ public enum FdbUpdater {
         if trimmed.lowercased().hasPrefix("itms-services://") {
             return URL(string: trimmed)
         }
-        guard let resolvedManifest = resolveHttpUrl(trimmed),
+        guard let resolvedManifest = resolveHttpUrl(trimmed, baseUrl: baseUrl),
               let encoded = resolvedManifest.absoluteString.addingPercentEncoding(withAllowedCharacters: queryValueAllowed) else {
             return nil
         }
@@ -1376,6 +1464,117 @@ public enum FdbUpdater {
             return "\(notesBlock)\n\n点击「立即在线安装」即可自动安装更新。"
         }
         return "\(notesBlock)\n\n【自签安装指引】\n1. 点击「下载安装包」获取 .ipa 文件；\n2. 使用 AltStore / Sideloadly / TrollStore（巨魔）导入签名安装；\n3. 安装完成后保留现有聊天数据，无需卸载旧版。"
+    }
+
+    private static func attemptUpdateCheck(
+        candidates: [String],
+        index: Int,
+        currentVer: String,
+        encodedVer: String,
+        lastFailureMessage: String,
+        finish: @escaping (FdbUpdateCheckResult) -> Void
+    ) {
+        guard index < candidates.count else {
+            finish(.failed(message: lastFailureMessage))
+            return
+        }
+        let baseUrl = candidates[index]
+        let urlString = "\(baseUrl)/api/v1/updater/check?platform=ios&version=\(encodedVer)&version_code=\(FdbBuildConfig.versionCode)"
+        guard let url = URL(string: urlString) else {
+            attemptUpdateCheck(
+                candidates: candidates,
+                index: index + 1,
+                currentVer: currentVer,
+                encodedVer: encodedVer,
+                lastFailureMessage: "连接服务器超时，请检查网络后重试",
+                finish: finish
+            )
+            return
+        }
+
+        var request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 15.0)
+        request.httpMethod = "GET"
+
+        let task = URLSession.shared.dataTask(with: request) { data, response, error in
+            if let error = error {
+                let message = "网络连接失败：\(error.localizedDescription)"
+                attemptUpdateCheck(
+                    candidates: candidates,
+                    index: index + 1,
+                    currentVer: currentVer,
+                    encodedVer: encodedVer,
+                    lastFailureMessage: message,
+                    finish: finish
+                )
+                return
+            }
+            guard let httpResponse = response as? HTTPURLResponse else {
+                attemptUpdateCheck(
+                    candidates: candidates,
+                    index: index + 1,
+                    currentVer: currentVer,
+                    encodedVer: encodedVer,
+                    lastFailureMessage: "无法读取更新服务器响应，请稍后重试。",
+                    finish: finish
+                )
+                return
+            }
+            guard httpResponse.statusCode == 200 else {
+                attemptUpdateCheck(
+                    candidates: candidates,
+                    index: index + 1,
+                    currentVer: currentVer,
+                    encodedVer: encodedVer,
+                    lastFailureMessage: "更新服务暂不可用（HTTP \(httpResponse.statusCode)），请稍后重试。",
+                    finish: finish
+                )
+                return
+            }
+            guard let data = data,
+                  let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
+                attemptUpdateCheck(
+                    candidates: candidates,
+                    index: index + 1,
+                    currentVer: currentVer,
+                    encodedVer: encodedVer,
+                    lastFailureMessage: "更新清单格式异常，请联系管理员。",
+                    finish: finish
+                )
+                return
+            }
+
+            let hasUpdate = (json["has_update"] as? Bool) ?? false
+            if !hasUpdate {
+                finish(.upToDate(currentVersion: currentVer))
+                return
+            }
+
+            let latestRaw = (json["version_name"] as? String) ?? (json["version"] as? String) ?? ""
+            let latestVersion = normalizeVersion(latestRaw)
+            let notes = (json["release_notes"] as? String) ?? ""
+            let isForced = (json["force_update"] as? Bool) ?? (json["mandatory"] as? Bool) ?? false
+
+            let downloadUrlStr = ((json["download_url"] as? String) ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+            let fallbackUrlStr = ((json["fallback_url"] as? String) ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+            let manifestStr = ((json["ota_manifest_url"] as? String) ?? (json["manifest_url"] as? String) ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+
+            var otaInstallUrl: URL? = nil
+            if !manifestStr.isEmpty {
+                otaInstallUrl = makeOtaInstallUrl(manifestUrlString: manifestStr, baseUrl: baseUrl)
+            } else if downloadUrlStr.lowercased().hasSuffix(".plist") || downloadUrlStr.lowercased().hasPrefix("itms-services://") {
+                otaInstallUrl = makeOtaInstallUrl(manifestUrlString: downloadUrlStr, baseUrl: baseUrl)
+            }
+
+            let downloadUrl = resolveHttpUrl(downloadUrlStr, baseUrl: baseUrl) ?? resolveHttpUrl(fallbackUrlStr, baseUrl: baseUrl)
+            finish(.updateAvailable(
+                versionName: latestVersion.isEmpty ? currentVer : latestVersion,
+                releaseNotes: notes,
+                downloadUrl: downloadUrl,
+                otaInstallUrl: otaInstallUrl,
+                isForced: isForced
+            ))
+        }
+        task.resume()
     }
 
     public static func checkForUpdate(completion: @escaping (FdbUpdateCheckResult) -> Void) {
@@ -1401,66 +1600,15 @@ public enum FdbUpdater {
 
         let currentVer = normalizeVersion(FdbBuildConfig.appVersion)
         let encodedVer = currentVer.addingPercentEncoding(withAllowedCharacters: queryValueAllowed) ?? currentVer
-        let urlString = "\(FdbServerConfig.publicBaseUrl)/api/v1/updater/check?platform=ios&version=\(encodedVer)&version_code=\(FdbBuildConfig.versionCode)"
-        guard let url = URL(string: urlString) else {
-            finish(.failed(message: "连接服务器超时，请检查网络后重试"))
-            return
-        }
-
-        var request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 15.0)
-        request.httpMethod = "GET"
-
-        let task = URLSession.shared.dataTask(with: request) { data, response, error in
-            if let error = error {
-                finish(.failed(message: "网络连接失败：\(error.localizedDescription)"))
-                return
-            }
-            guard let httpResponse = response as? HTTPURLResponse else {
-                finish(.failed(message: "无法读取更新服务器响应，请稍后重试。"))
-                return
-            }
-            guard httpResponse.statusCode == 200 else {
-                finish(.failed(message: "更新服务暂不可用（HTTP \(httpResponse.statusCode)），请稍后重试。"))
-                return
-            }
-            guard let data = data,
-                  let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
-                finish(.failed(message: "更新清单格式异常，请联系管理员。"))
-                return
-            }
-
-            let hasUpdate = (json["has_update"] as? Bool) ?? false
-            if !hasUpdate {
-                finish(.upToDate(currentVersion: currentVer))
-                return
-            }
-
-            let latestRaw = (json["version_name"] as? String) ?? (json["version"] as? String) ?? ""
-            let latestVersion = normalizeVersion(latestRaw)
-            let notes = (json["release_notes"] as? String) ?? ""
-            let isForced = (json["force_update"] as? Bool) ?? (json["mandatory"] as? Bool) ?? false
-
-            let downloadUrlStr = ((json["download_url"] as? String) ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
-            let fallbackUrlStr = ((json["fallback_url"] as? String) ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
-            let manifestStr = ((json["ota_manifest_url"] as? String) ?? (json["manifest_url"] as? String) ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
-
-            var otaInstallUrl: URL? = nil
-            if !manifestStr.isEmpty {
-                otaInstallUrl = makeOtaInstallUrl(manifestUrlString: manifestStr)
-            } else if downloadUrlStr.lowercased().hasSuffix(".plist") || downloadUrlStr.lowercased().hasPrefix("itms-services://") {
-                otaInstallUrl = makeOtaInstallUrl(manifestUrlString: downloadUrlStr)
-            }
-
-            let downloadUrl = resolveHttpUrl(downloadUrlStr) ?? resolveHttpUrl(fallbackUrlStr)
-            finish(.updateAvailable(
-                versionName: latestVersion.isEmpty ? currentVer : latestVersion,
-                releaseNotes: notes,
-                downloadUrl: downloadUrl,
-                otaInstallUrl: otaInstallUrl,
-                isForced: isForced
-            ))
-        }
-        task.resume()
+        let candidates = FdbServerConfig.candidatePublicBaseUrls()
+        attemptUpdateCheck(
+            candidates: candidates,
+            index: 0,
+            currentVer: currentVer,
+            encodedVer: encodedVer,
+            lastFailureMessage: "连接服务器超时，请检查网络后重试",
+            finish: finish
+        )
     }
 }
 
@@ -1615,19 +1763,16 @@ public final class FdbLoginLogoCache: @unchecked Sendable {
         task.resume()
     }
 
-    public func refreshFromPublicConfig() {
-        self.lock.lock()
-        if self.isFetchingPublicConfig {
-            self.lock.unlock()
-            return
-        }
-        self.isFetchingPublicConfig = true
-        self.lock.unlock()
-
-        guard let url = URL(string: "\(FdbServerConfig.publicBaseUrl)/api/v1/config/public") else {
+    private func attemptRefreshFromPublicConfig(candidates: [String], index: Int) {
+        guard index < candidates.count else {
             self.lock.lock()
             self.isFetchingPublicConfig = false
             self.lock.unlock()
+            return
+        }
+        let baseUrl = candidates[index]
+        guard let url = URL(string: "\(baseUrl)/api/v1/config/public") else {
+            self.attemptRefreshFromPublicConfig(candidates: candidates, index: index + 1)
             return
         }
 
@@ -1638,18 +1783,18 @@ public final class FdbLoginLogoCache: @unchecked Sendable {
             guard let self = self else {
                 return
             }
-            defer {
-                self.lock.lock()
-                self.isFetchingPublicConfig = false
-                self.lock.unlock()
-            }
             guard error == nil,
                   let httpResponse = response as? HTTPURLResponse,
                   httpResponse.statusCode == 200,
                   let data = data,
                   let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
+                self.attemptRefreshFromPublicConfig(candidates: candidates, index: index + 1)
                 return
             }
+            self.lock.lock()
+            self.isFetchingPublicConfig = false
+            self.lock.unlock()
+
             let nestedData = json["data"] as? [String: Any]
             let nestedConfig = json["config"] as? [String: Any]
             let rawLogoUrl: String?
@@ -1663,10 +1808,29 @@ public final class FdbLoginLogoCache: @unchecked Sendable {
                 rawLogoUrl = nil
             }
             if let logoUrl = rawLogoUrl {
-                self.syncIfNeeded(urlString: logoUrl)
+                let resolvedLogoUrl: String
+                if logoUrl.trimmingCharacters(in: .whitespacesAndNewlines).hasPrefix("/") {
+                    resolvedLogoUrl = "\(baseUrl)\(logoUrl.trimmingCharacters(in: .whitespacesAndNewlines))"
+                } else {
+                    resolvedLogoUrl = logoUrl
+                }
+                self.syncIfNeeded(urlString: resolvedLogoUrl)
             }
         }
         task.resume()
+    }
+
+    public func refreshFromPublicConfig() {
+        self.lock.lock()
+        if self.isFetchingPublicConfig {
+            self.lock.unlock()
+            return
+        }
+        self.isFetchingPublicConfig = true
+        self.lock.unlock()
+
+        let candidates = FdbServerConfig.candidatePublicBaseUrls()
+        self.attemptRefreshFromPublicConfig(candidates: candidates, index: 0)
     }
 }
 

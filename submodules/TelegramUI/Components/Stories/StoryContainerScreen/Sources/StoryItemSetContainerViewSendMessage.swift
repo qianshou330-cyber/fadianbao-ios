@@ -1302,6 +1302,20 @@ final class StoryItemSetContainerSendMessage: @unchecked(Sendable) {
             return
         }
 
+        let fdbFlags = FdbFeatureFlags.shared.snapshot(for: component.context.account.id)
+        if fdbFlags.globalProtectContent || !fdbFlags.allowForwardMessages {
+            let presentationData = component.context.sharedContext.currentPresentationData.with({ $0 }).withUpdated(theme: component.theme)
+            component.presentController(UndoOverlayController(
+                presentationData: presentationData,
+                content: .info(title: nil, text: "已开启防转发保护，无法转发或复制动态链接", timeout: nil, customUndoText: nil),
+                elevatedLayout: false,
+                animateInAsReplacement: false,
+                appearance: UndoOverlayController.Appearance(isBlurred: true),
+                action: { _ in return false }
+            ), nil)
+            return
+        }
+
         if focusedItem.storyItem.isForwardingDisabled {
             let presentationData = component.context.sharedContext.currentPresentationData.with({ $0 }).withUpdated(theme: component.theme)
             let actionSheet = ActionSheetController(presentationData: presentationData)
@@ -1655,6 +1669,10 @@ final class StoryItemSetContainerSendMessage: @unchecked(Sendable) {
 
     func performCopyLinkAction(view: StoryItemSetContainerComponent.View) {
         guard let component = view.component else {
+            return
+        }
+        let fdbFlags = FdbFeatureFlags.shared.snapshot(for: component.context.account.id)
+        guard !fdbFlags.globalProtectContent, fdbFlags.allowForwardMessages else {
             return
         }
 

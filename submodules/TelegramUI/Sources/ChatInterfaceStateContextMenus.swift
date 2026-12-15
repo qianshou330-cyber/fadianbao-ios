@@ -56,6 +56,9 @@ func canEditMessage(context: AccountContext, limitsConfiguration: EngineConfigur
     if !FdbFeatureFlags.shared.snapshot(for: context.account.id).allowEditMessage {
         return false
     }
+    if message.media.contains(where: { ($0 as? TelegramMediaAction)?.action == .historyScreenshot }) {
+        return false
+    }
     return canEditMessage(accountPeerId: context.account.peerId, limitsConfiguration: limitsConfiguration, message: message)
 }
 
@@ -2931,8 +2934,13 @@ func chatAvailableMessageActionsImpl(engine: TelegramEngine, accountPeerId: Engi
             for value in optionsMap.values {
                 reducedOptions.formIntersection(value)
             }
-            if hadPersonalIncoming && optionsMap.values.contains(where: { $0.contains(.deleteGlobally) }) && !reducedOptions.contains(.deleteGlobally) {
+            if !disableDelete && hadPersonalIncoming && optionsMap.values.contains(where: { $0.contains(.deleteGlobally) }) && !reducedOptions.contains(.deleteGlobally) {
                 reducedOptions.insert(.unsendPersonal)
+            }
+            if disableDelete {
+                reducedOptions.remove(.deleteLocally)
+                reducedOptions.remove(.deleteGlobally)
+                reducedOptions.remove(.unsendPersonal)
             }
             
             if !isPremium {

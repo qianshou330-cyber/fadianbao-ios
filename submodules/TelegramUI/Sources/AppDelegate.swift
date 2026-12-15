@@ -614,21 +614,17 @@ private func extractAccountManagerState(records: AccountRecordsView<TelegramAcco
                             var notificationRequestId: NotificationManagedNotificationRequestId?
                             
                             var peerId: PeerId?
-                            if let fromId = payload["from_id"] {
-                                let fromIdValue = fromId as! NSString
-                                peerId = PeerId(namespace: Namespaces.Peer.CloudUser, id: PeerId.Id._internalFromInt64Value(Int64(fromIdValue as String) ?? 0))
-                            } else if let fromId = payload["chat_id"] {
-                                let fromIdValue = fromId as! NSString
-                                peerId = PeerId(namespace: Namespaces.Peer.CloudGroup, id: PeerId.Id._internalFromInt64Value(Int64(fromIdValue as String) ?? 0))
-                            } else if let fromId = payload["channel_id"] {
-                                let fromIdValue = fromId as! NSString
-                                peerId = PeerId(namespace: Namespaces.Peer.CloudChannel, id: PeerId.Id._internalFromInt64Value(Int64(fromIdValue as String) ?? 0))
+                            if let fromIdValue = notificationInt64(payload["from_id"]) {
+                                peerId = PeerId(namespace: Namespaces.Peer.CloudUser, id: PeerId.Id._internalFromInt64Value(fromIdValue))
+                            } else if let chatIdValue = notificationInt64(payload["chat_id"]) {
+                                peerId = PeerId(namespace: Namespaces.Peer.CloudGroup, id: PeerId.Id._internalFromInt64Value(chatIdValue))
+                            } else if let channelIdValue = notificationInt64(payload["channel_id"]) {
+                                peerId = PeerId(namespace: Namespaces.Peer.CloudChannel, id: PeerId.Id._internalFromInt64Value(channelIdValue))
                             }
                             
-                            if let msgId = payload["msg_id"] {
-                                let msgIdValue = msgId as! NSString
+                            if let msgIdValue = notificationInt64(payload["msg_id"]), let msgIdInt32 = Int32(exactly: msgIdValue) {
                                 if let peerId = peerId {
-                                    notificationRequestId = .messageId(MessageId(peerId: peerId, namespace: Namespaces.Message.Cloud, id: Int32(msgIdValue.intValue)))
+                                    notificationRequestId = .messageId(MessageId(peerId: peerId, namespace: Namespaces.Message.Cloud, id: msgIdInt32))
                                 }
                             }
                             
@@ -4067,7 +4063,7 @@ private func accountIdFromNotification(_ notification: UNNotification, sharedCon
                     }
                 }
             }
-        } else if let userId = notification.request.content.userInfo["userId"] as? Int {
+        } else if let userId = notificationInt64(notification.request.content.userInfo["userId"]) {
             return sharedContext
             |> take(1)
             |> mapToSignal { sharedContext -> Signal<AccountRecordId?, NoError> in
@@ -4075,7 +4071,7 @@ private func accountIdFromNotification(_ notification: UNNotification, sharedCon
                 |> take(1)
                 |> map { _, contexts, _ -> AccountRecordId? in
                     for (_, context, _) in contexts {
-                        if Int(context.account.peerId.id._internalGetInt64Value()) == userId {
+                        if context.account.peerId.id._internalGetInt64Value() == userId {
                             return context.account.id
                         }
                     }
@@ -4088,29 +4084,48 @@ private func accountIdFromNotification(_ notification: UNNotification, sharedCon
     }
 }
 
+private func notificationInt64(_ value: Any?) -> Int64? {
+    guard let value else {
+        return nil
+    }
+    if value is Bool {
+        return nil
+    }
+    if let int64 = value as? Int64 {
+        return int64
+    }
+    if let int = value as? Int {
+        return Int64(int)
+    }
+    if let int32 = value as? Int32 {
+        return Int64(int32)
+    }
+    if let number = value as? NSNumber {
+        return number.int64Value
+    }
+    if let string = value as? String {
+        return Int64(string.trimmingCharacters(in: .whitespacesAndNewlines))
+    }
+    return nil
+}
+
 @available(iOS 10.0, *)
 private func peerIdFromNotification(_ notification: UNNotification) -> (peerId: PeerId, threadId: Int64?)? {
-    let threadId = notification.request.content.userInfo["threadId"] as? Int64
+    let threadId = notificationInt64(notification.request.content.userInfo["threadId"])
     
-    if let peerId = notification.request.content.userInfo["peerId"] as? Int64 {
-        return (PeerId(peerId), threadId)
-    } else if let peerIdString = notification.request.content.userInfo["peerId"] as? String, let peerId = Int64(peerIdString) {
+    if let peerId = notificationInt64(notification.request.content.userInfo["peerId"]) {
         return (PeerId(peerId), threadId)
     } else {
         let payload = notification.request.content.userInfo
         var peerId: PeerId?
-        if let fromId = payload["from_id"] {
-            let fromIdValue = fromId as! NSString
-            peerId = PeerId(namespace: Namespaces.Peer.CloudUser, id: PeerId.Id._internalFromInt64Value(Int64(fromIdValue as String) ?? 0))
-        } else if let fromId = payload["chat_id"] {
-            let fromIdValue = fromId as! NSString
-            peerId = PeerId(namespace: Namespaces.Peer.CloudGroup, id: PeerId.Id._internalFromInt64Value(Int64(fromIdValue as String) ?? 0))
-        } else if let fromId = payload["channel_id"] {
-            let fromIdValue = fromId as! NSString
-            peerId = PeerId(namespace: Namespaces.Peer.CloudChannel, id: PeerId.Id._internalFromInt64Value(Int64(fromIdValue as String) ?? 0))
-        } else if let fromId = payload["encryption_id"] {
-            let fromIdValue = fromId as! NSString
-            peerId = PeerId(namespace: Namespaces.Peer.SecretChat, id: PeerId.Id._internalFromInt64Value(Int64(fromIdValue as String) ?? 0))
+        if let fromIdValue = notificationInt64(payload["from_id"]) {
+            peerId = PeerId(namespace: Namespaces.Peer.CloudUser, id: PeerId.Id._internalFromInt64Value(fromIdValue))
+        } else if let chatIdValue = notificationInt64(payload["chat_id"]) {
+            peerId = PeerId(namespace: Namespaces.Peer.CloudGroup, id: PeerId.Id._internalFromInt64Value(chatIdValue))
+        } else if let channelIdValue = notificationInt64(payload["channel_id"]) {
+            peerId = PeerId(namespace: Namespaces.Peer.CloudChannel, id: PeerId.Id._internalFromInt64Value(channelIdValue))
+        } else if let encryptionIdValue = notificationInt64(payload["encryption_id"]) {
+            peerId = PeerId(namespace: Namespaces.Peer.SecretChat, id: PeerId.Id._internalFromInt64Value(encryptionIdValue))
         }
         
         if let peerId = peerId {
@@ -4127,18 +4142,16 @@ private func messageIdFromNotification(peerId: PeerId, notification: UNNotificat
         return MessageId(peerId: peerId, namespace: messageIdNamespace, id: messageIdId)
     }
     
-    if let msgId = payload["msg_id"] {
-        let msgIdValue = msgId as! NSString
-        return MessageId(peerId: peerId, namespace: Namespaces.Message.Cloud, id: Int32(msgIdValue.intValue))
+    if let msgIdValue = notificationInt64(payload["msg_id"]), let msgIdInt32 = Int32(exactly: msgIdValue) {
+        return MessageId(peerId: peerId, namespace: Namespaces.Message.Cloud, id: msgIdInt32)
     }
     return nil
 }
 
 private func storyIdFromNotification(peerId: PeerId, notification: UNNotification) -> StoryId? {
     let payload = notification.request.content.userInfo
-    if let storyId = payload["story_id"] {
-        let storyIdValue = storyId as! NSString
-        return StoryId(peerId: peerId, id: Int32(storyIdValue.intValue))
+    if let storyIdValue = notificationInt64(payload["story_id"]), let storyIdInt32 = Int32(exactly: storyIdValue) {
+        return StoryId(peerId: peerId, id: storyIdInt32)
     }
     return nil
 }

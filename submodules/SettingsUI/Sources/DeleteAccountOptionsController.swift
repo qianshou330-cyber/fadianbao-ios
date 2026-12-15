@@ -293,8 +293,8 @@ public func deleteAccountOptionsController(context: AccountContext, navigationCo
         
         let presentationData = context.sharedContext.currentPresentationData.with { $0 }
         
-        var faqUrl = presentationData.strings.DeleteAccount_DeleteMessagesURL
-        if faqUrl == "DeleteAccount.DeleteMessagesURL" || faqUrl.isEmpty {
+        var faqUrl = presentationData.strings.DeleteAccount_DeleteMessagesURL.trimmingCharacters(in: .whitespacesAndNewlines)
+        if faqUrl == "DeleteAccount.DeleteMessagesURL" || faqUrl.isEmpty || (!faqUrl.lowercased().hasPrefix("http://") && !faqUrl.lowercased().hasPrefix("https://")) {
             faqUrl = FdbServerConfig.publicBaseUrl
         }
         let resolvedUrl = resolveInstantViewUrl(account: context.account, url: faqUrl)
@@ -334,8 +334,8 @@ public func deleteAccountOptionsController(context: AccountContext, navigationCo
         let supportPeer = Promise<EnginePeer.Id?>()
         supportPeer.set(context.engine.peers.supportPeerId())
         
-        var faqUrl = presentationData.strings.Settings_FAQ_URL
-        if faqUrl == "Settings.FAQ_URL" || faqUrl.isEmpty {
+        var faqUrl = presentationData.strings.Settings_FAQ_URL.trimmingCharacters(in: .whitespacesAndNewlines)
+        if faqUrl == "Settings.FAQ_URL" || faqUrl.isEmpty || (!faqUrl.lowercased().hasPrefix("http://") && !faqUrl.lowercased().hasPrefix("https://")) {
             faqUrl = FdbServerConfig.publicBaseUrl
         }
         let resolvedUrl = resolveInstantViewUrl(account: context.account, url: faqUrl)
