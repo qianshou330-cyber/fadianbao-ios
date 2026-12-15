@@ -144,6 +144,7 @@ public protocol RichTextEditor: UIView {
     var customInputView: UIView? { get set }
     func deleteBackward()
     func finalizeComposerMarkedText()
+    var hasMarkedText: Bool { get }
     var inputPrimaryLanguage: String? { get }
     func pasteFromPasteboard()
     func reloadComposerInputViews()
@@ -296,6 +297,7 @@ public protocol RichTextEditor: UIView {
 
 @available(iOS 13.0, *)
 public extension RichTextEditor {
+    var hasMarkedText: Bool { false }
     var hasTableScrollInFlight: Bool { false }
     var italicReachesSelection: Bool { true }
     var inlineFormatsReachSelection: Bool { true }

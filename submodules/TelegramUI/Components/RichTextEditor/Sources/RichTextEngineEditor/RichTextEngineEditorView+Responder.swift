@@ -64,6 +64,9 @@ extension RichTextEngineEditorView {
         deliveringChangeNotification { engine.unmarkText() }
     }
 
+    /// Whether the engine currently has an active IME marked-text composition (e.g. Chinese Pinyin).
+    public var hasMarkedText: Bool { engine.markedTextRange != nil }
+
     /// Reload the engine's input views (after changing `customInputView`).
     public func reloadComposerInputViews() { engine.reloadInputViews() }
 
