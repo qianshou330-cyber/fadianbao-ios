@@ -879,8 +879,14 @@ public final class WebAppController: ViewController, AttachmentContainable {
         }
         
         func webView(_ webView: WKWebView, createWebViewWith configuration: WKWebViewConfiguration, for navigationAction: WKNavigationAction, windowFeatures: WKWindowFeatures) -> WKWebView? {
-            if navigationAction.targetFrame == nil, let url = navigationAction.request.url {
-                self.controller?.openUrl(url.absoluteString, true, false, {})
+            if navigationAction.targetFrame == nil, let requestUrl = navigationAction.request.url {
+                let url = requestUrl.absoluteString
+                let scheme = requestUrl.scheme?.lowercased() ?? ""
+                if isTelegramMeLink(url) || isTelegraPhLink(url) || scheme == "tg" || scheme == "fdb" || scheme == "https" || scheme == "http" {
+                    self.controller?.openUrl(url, true, false, {})
+                } else {
+                    Logger.shared.log("WebAppController", "Blocked disallowed createWebViewWith scheme: \(scheme.isEmpty ? "empty" : scheme)")
+                }
             }
             return nil
         }
@@ -3784,9 +3790,11 @@ public final class WebAppController: ViewController, AttachmentContainable {
                 guard let controller, let peer, let addressName = peer.addressName else {
                     return
                 }
-                var appName: String = ""
-                if let name = controller.appName {
-                    appName = "/\(name)"
+                let encodedAddressName = addressName.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? addressName
+                var encodedAppName = ""
+                if let name = controller.appName, !name.isEmpty {
+                    let encoded = name.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? name
+                    encodedAppName = "/\(encoded)"
                 }
                 let scheme: String
                 if #available(iOS 18.0, *) {
@@ -3794,7 +3802,10 @@ public final class WebAppController: ViewController, AttachmentContainable {
                 } else {
                     scheme = "https"
                 }
-                let url = URL(string: "\(scheme)://t.me/\(addressName)\(appName)?startapp&addToHomeScreen")!
+                let linkDomain = FdbServerConfig.enterpriseLinkDomain
+                guard let url = URL(string: "\(scheme)://\(linkDomain)/\(encodedAddressName)\(encodedAppName)?startapp&addToHomeScreen") else {
+                    return
+                }
                 UIApplication.shared.open(url)
             })
         }

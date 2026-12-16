@@ -246,6 +246,7 @@ func _internal_updatePeerPhotoInternal(postbox: Postbox, network: Network, state
                                                     break
                                                 case let .photo(photoData):
                                                     let (id, accessHash, fileReference, apiSizes, videoSizes, dcId) = (photoData.id, photoData.accessHash, photoData.fileReference, photoData.sizes, photoData.videoSizes, photoData.dcId)
+                                                    let hasVideo = !(videoSizes?.isEmpty ?? true)
                                                     var sizes = apiSizes
                                                     if sizes.count == 3 {
                                                         sizes.remove(at: 1)
@@ -254,10 +255,10 @@ func _internal_updatePeerPhotoInternal(postbox: Postbox, network: Network, state
                                                         switch size {
                                                             case let .photoSize(photoSizeData):
                                                                 let (w, h) = (photoSizeData.w, photoSizeData.h)
-                                                                representations.append(TelegramMediaImageRepresentation(dimensions: PixelDimensions(width: w, height: h), resource: CloudPeerPhotoSizeMediaResource(datacenterId: dcId, photoId: id, sizeSpec: w <= 200 ? .small : .fullSize, volumeId: nil, localId: nil), progressiveSizes: [], immediateThumbnailData: nil, hasVideo: false, isPersonal: false))
+                                                                representations.append(TelegramMediaImageRepresentation(dimensions: PixelDimensions(width: w, height: h), resource: CloudPeerPhotoSizeMediaResource(datacenterId: dcId, photoId: id, sizeSpec: w <= 200 ? .small : .fullSize, volumeId: nil, localId: nil), progressiveSizes: [], immediateThumbnailData: nil, hasVideo: hasVideo, isPersonal: false))
                                                             case let .photoSizeProgressive(photoSizeProgressiveData):
                                                                 let (w, h, progressiveSizes) = (photoSizeProgressiveData.w, photoSizeProgressiveData.h, photoSizeProgressiveData.sizes)
-                                                                representations.append(TelegramMediaImageRepresentation(dimensions: PixelDimensions(width: w, height: h), resource: CloudPeerPhotoSizeMediaResource(datacenterId: dcId, photoId: id, sizeSpec: w <= 200 ? .small : .fullSize, volumeId: nil, localId: nil), progressiveSizes: progressiveSizes, immediateThumbnailData: nil, hasVideo: false, isPersonal: false))
+                                                                representations.append(TelegramMediaImageRepresentation(dimensions: PixelDimensions(width: w, height: h), resource: CloudPeerPhotoSizeMediaResource(datacenterId: dcId, photoId: id, sizeSpec: w <= 200 ? .small : .fullSize, volumeId: nil, localId: nil), progressiveSizes: progressiveSizes, immediateThumbnailData: nil, hasVideo: hasVideo, isPersonal: false))
                                                             default:
                                                                 break
                                                         }
@@ -466,7 +467,8 @@ func _internal_updatePeerPhotoInternal(postbox: Postbox, network: Network, state
                                 case .photoEmpty:
                                     break
                                 case let .photo(photoData):
-                                    let (id, apiSizes, dcId) = (photoData.id, photoData.sizes, photoData.dcId)
+                                    let (id, apiSizes, videoSizes, dcId) = (photoData.id, photoData.sizes, photoData.videoSizes, photoData.dcId)
+                                    let hasVideo = !(videoSizes?.isEmpty ?? true)
                                     var sizes = apiSizes
                                     if sizes.count == 3 {
                                         sizes.remove(at: 1)
@@ -475,10 +477,10 @@ func _internal_updatePeerPhotoInternal(postbox: Postbox, network: Network, state
                                         switch size {
                                             case let .photoSize(photoSizeData):
                                                 let (w, h) = (photoSizeData.w, photoSizeData.h)
-                                                representations.append(TelegramMediaImageRepresentation(dimensions: PixelDimensions(width: w, height: h), resource: CloudPeerPhotoSizeMediaResource(datacenterId: dcId, photoId: id, sizeSpec: w <= 200 ? .small : .fullSize, volumeId: nil, localId: nil), progressiveSizes: [], immediateThumbnailData: nil, hasVideo: false, isPersonal: false))
+                                                representations.append(TelegramMediaImageRepresentation(dimensions: PixelDimensions(width: w, height: h), resource: CloudPeerPhotoSizeMediaResource(datacenterId: dcId, photoId: id, sizeSpec: w <= 200 ? .small : .fullSize, volumeId: nil, localId: nil), progressiveSizes: [], immediateThumbnailData: nil, hasVideo: hasVideo, isPersonal: false))
                                             case let .photoSizeProgressive(photoSizeProgressiveData):
                                                 let (w, h, progressiveSizes) = (photoSizeProgressiveData.w, photoSizeProgressiveData.h, photoSizeProgressiveData.sizes)
-                                                representations.append(TelegramMediaImageRepresentation(dimensions: PixelDimensions(width: w, height: h), resource: CloudPeerPhotoSizeMediaResource(datacenterId: dcId, photoId: id, sizeSpec: w <= 200 ? .small : .fullSize, volumeId: nil, localId: nil), progressiveSizes: progressiveSizes, immediateThumbnailData: nil, hasVideo: false, isPersonal: false))
+                                                representations.append(TelegramMediaImageRepresentation(dimensions: PixelDimensions(width: w, height: h), resource: CloudPeerPhotoSizeMediaResource(datacenterId: dcId, photoId: id, sizeSpec: w <= 200 ? .small : .fullSize, volumeId: nil, localId: nil), progressiveSizes: progressiveSizes, immediateThumbnailData: nil, hasVideo: hasVideo, isPersonal: false))
                                             default:
                                                 break
                                         }

@@ -505,8 +505,21 @@ public final class SharedAccountContextImpl: SharedAccountContext {
             }
         ))
         
-        self.presentationDataDisposable.set((self.presentationData
-        |> deliverOnMainQueue).start(next: { [weak self] next in
+        let themeFollowsSystemSignal: Signal<Bool, NoError> = self.accountManager.sharedData(keys: [ApplicationSpecificSharedDataKeys.presentationThemeSettings])
+        |> map { sharedData -> Bool in
+            let themeSettings = sharedData.entries[ApplicationSpecificSharedDataKeys.presentationThemeSettings]?.get(PresentationThemeSettings.self) ?? PresentationThemeSettings.defaultSettings
+            if themeSettings.automaticThemeSwitchSetting.force {
+                return false
+            }
+            if case .system = themeSettings.automaticThemeSwitchSetting.trigger {
+                return true
+            }
+            return false
+        }
+        |> distinctUntilChanged
+
+        self.presentationDataDisposable.set((combineLatest(self.presentationData, themeFollowsSystemSignal)
+        |> deliverOnMainQueue).start(next: { [weak self] next, followsSystem in
             if let strongSelf = self {
                 var stringsUpdated = false
                 var themeUpdated = false
@@ -537,18 +550,19 @@ public final class SharedAccountContextImpl: SharedAccountContext {
                 }
                 if themeUpdated {
                     updateLegacyTheme()
-                    
-                    /*if #available(iOS 13.0, *) {
-                        let userInterfaceStyle: UIUserInterfaceStyle
-                        if strongSelf.currentPresentationData.with({ $0 }).theme.overallDarkAppearance {
-                            userInterfaceStyle = .dark
-                        } else {
-                            userInterfaceStyle = .light
-                        }
-                        if let eventView = strongSelf.mainWindow?.hostView.eventView, eventView.overrideUserInterfaceStyle != userInterfaceStyle {
-                            eventView.overrideUserInterfaceStyle = userInterfaceStyle
-                        }
-                    }*/
+                }
+                if #available(iOS 13.0, *) {
+                    let userInterfaceStyle: UIUserInterfaceStyle
+                    if followsSystem {
+                        userInterfaceStyle = .unspecified
+                    } else if next.theme.overallDarkAppearance {
+                        userInterfaceStyle = .dark
+                    } else {
+                        userInterfaceStyle = .light
+                    }
+                    if let eventView = strongSelf.mainWindow?.hostView.eventView, eventView.overrideUserInterfaceStyle != userInterfaceStyle {
+                        eventView.overrideUserInterfaceStyle = userInterfaceStyle
+                    }
                 }
                 if themeNameUpdated {
                     strongSelf.presentCrossfadeController()
@@ -1292,18 +1306,6 @@ public final class SharedAccountContextImpl: SharedAccountContext {
         if applicationBindings.isMainApp {
             self.removeStaleCallUnlockVideoNotifications()
         }
-        
-        /*if #available(iOS 13.0, *) {
-            let userInterfaceStyle: UIUserInterfaceStyle
-            if self.currentPresentationData.with({ $0 }).theme.overallDarkAppearance {
-                userInterfaceStyle = .dark
-            } else {
-                userInterfaceStyle = .light
-            }
-            if let eventView = self.mainWindow?.hostView.eventView, eventView.overrideUserInterfaceStyle != userInterfaceStyle {
-                eventView.overrideUserInterfaceStyle = userInterfaceStyle
-            }
-        }*/
     }
     
     deinit {

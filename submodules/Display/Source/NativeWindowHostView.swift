@@ -36,7 +36,17 @@ public enum WindowUserInterfaceStyle {
     
     @available(iOS 12.0, *)
     public init(style: UIUserInterfaceStyle) {
-        switch style {
+        let resolvedStyle: UIUserInterfaceStyle
+        if style == .unspecified {
+            if #available(iOS 13.0, *) {
+                resolvedStyle = UITraitCollection.current.userInterfaceStyle
+            } else {
+                resolvedStyle = style
+            }
+        } else {
+            resolvedStyle = style
+        }
+        switch resolvedStyle {
         case .light, .unspecified:
             self = .light
         case .dark:

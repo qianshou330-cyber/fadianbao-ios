@@ -139,11 +139,15 @@ private func syncCorePeerReadPush(postbox: Postbox, network: Network, peerId: Pe
             return .single(.pushed(content: SyncCoreReadStateAnswerBox(.nothing)))
         }
         let pushed = SyncCoreReadStateAnswerBox(.pushed(namespace: namespace, state: readState))
+        let allowReadReceipts = FdbFeatureFlags.shared.snapshot(for: network.accountId).allowReadReceipts
         let sent: Signal<Void, SyncCoreRequestError>
         if peerId.namespace == Namespaces.Peer.SecretChat {
             // A read date of zero (nothing read yet, or a push no read accompanied) is not one the server takes
             // (MAX_DATE_INVALID): nothing to send, as on the old path.
             guard case let .indexBased(maxIncomingReadIndex, _, _, _) = readState, maxIncomingReadIndex.timestamp > 0 else {
+                return .single(.pushed(content: pushed))
+            }
+            if !allowReadReceipts {
                 return .single(.pushed(content: pushed))
             }
             guard let inputPeer = apiInputSecretChat(peer) else {
@@ -161,21 +165,25 @@ private func syncCorePeerReadPush(postbox: Postbox, network: Network, peerId: Pe
                 return .single(.failed(error: .transient))
             }
             let read: Signal<Void, SyncCoreRequestError>
-            switch inputPeer {
-            case let .inputPeerChannel(inputPeerChannelData):
-                read = syncCoreReadStateRequest(network.request(Api.functions.channels.readHistory(channel: Api.InputChannel.inputChannel(.init(channelId: inputPeerChannelData.channelId, accessHash: inputPeerChannelData.accessHash)), maxId: maxIncomingReadId)))
-                |> map { _ -> Void in
-                    return Void()
-                }
-            default:
-                read = syncCoreReadStateRequest(network.request(Api.functions.messages.readHistory(peer: inputPeer, maxId: maxIncomingReadId)))
-                |> map { result -> Void in
-                    switch result {
-                    case let .affectedMessages(affectedMessagesData):
-                        addUpdateGroups([.updatePts(pts: affectedMessagesData.pts, ptsCount: affectedMessagesData.ptsCount)])
+            if allowReadReceipts {
+                switch inputPeer {
+                case let .inputPeerChannel(inputPeerChannelData):
+                    read = syncCoreReadStateRequest(network.request(Api.functions.channels.readHistory(channel: Api.InputChannel.inputChannel(.init(channelId: inputPeerChannelData.channelId, accessHash: inputPeerChannelData.accessHash)), maxId: maxIncomingReadId)))
+                    |> map { _ -> Void in
+                        return Void()
                     }
-                    return Void()
+                default:
+                    read = syncCoreReadStateRequest(network.request(Api.functions.messages.readHistory(peer: inputPeer, maxId: maxIncomingReadId)))
+                    |> map { result -> Void in
+                        switch result {
+                        case let .affectedMessages(affectedMessagesData):
+                            addUpdateGroups([.updatePts(pts: affectedMessagesData.pts, ptsCount: affectedMessagesData.ptsCount)])
+                        }
+                        return Void()
+                    }
                 }
+            } else {
+                read = .single(Void())
             }
             if markedUnread {
                 sent = read
@@ -292,6 +300,9 @@ private func syncCoreThreadReadPush(postbox: Postbox, network: Network, peerId: 
         return .discussion(inputPeer)
     }
     |> mapToSignal { request -> Signal<SyncCoreReadStateAnswer, NoError> in
+        if !FdbFeatureFlags.shared.snapshot(for: network.accountId).allowReadReceipts {
+            return .single(.pushed(content: SyncCoreReadStateAnswerBox(.threadPushed(maxId: maxId))))
+        }
         let sent: Signal<Void, SyncCoreRequestError>
         switch request {
         case nil:

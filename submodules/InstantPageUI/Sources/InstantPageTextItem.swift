@@ -1184,11 +1184,7 @@ private func attributedStringForRichTextContent(_ text: RichText, styleStack: In
             styleStack.pop()
             return result
         case let .textTonAddress(text):
-            var components = URLComponents(string: "https://t.me/sendgrams")!
-            components.queryItems = [URLQueryItem(name: "to", value: text.plainText)]
-            styleStack.push(.link(false))
-            let result = attributedStringForRichText(text, styleStack: styleStack, url: InstantPageUrlItem(url: components.string!, webpageId: nil), inlineButtonMaxWidth: inlineButtonMaxWidth, formatDate: formatDate, quoteSource: quoteSource)
-            styleStack.pop()
+            let result = attributedStringForRichText(text, styleStack: styleStack, url: nil, inlineButtonMaxWidth: inlineButtonMaxWidth, formatDate: formatDate, quoteSource: quoteSource)
             let mutable = result.mutableCopy() as! NSMutableAttributedString
             if mutable.length != 0 {
                 mutable.addAttribute(NSAttributedString.Key(rawValue: TelegramTextAttributes.TonAddress), value: InstantPageTonAddressItem(address: mutable.string), range: NSRange(location: 0, length: mutable.length))

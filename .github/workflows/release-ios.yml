@@ -4,13 +4,13 @@ on:
   workflow_dispatch:
     inputs:
       version:
-        description: "Release version (e.g. 4.0.16)"
+        description: "Release version (e.g. 4.0.17)"
         required: false
-        default: "4.0.16"
+        default: "4.0.17"
       build_number:
-        description: "Numeric build number (e.g. 4000016)"
+        description: "Numeric build number (e.g. 4000017)"
         required: false
-        default: "4000016"
+        default: "4000017"
       publish_release:
         description: "Publish GitHub Release with unsigned arm64 IPA and SHA256SUMS"
         type: boolean
@@ -70,8 +70,8 @@ jobs:
           FDB_MTPROTO_PORT: ${{ secrets.FDB_MTPROTO_PORT }}
           FDB_PUBLIC_BASE_URL: ${{ secrets.FDB_PUBLIC_BASE_URL }}
           FDB_RSA_PUBKEY_PEM: ${{ secrets.FDB_RSA_PUBKEY_PEM }}
-          FDB_APP_VERSION: ${{ inputs.version || '4.0.16' }}
-          FDB_VERSION_CODE: ${{ inputs.build_number || '4000016' }}
+          FDB_APP_VERSION: ${{ inputs.version || '4.0.17' }}
+          FDB_VERSION_CODE: ${{ inputs.build_number || '4000017' }}
         run: |
           set -e
           cd /Users/Shared/fadianbao-ios
@@ -593,9 +593,9 @@ jobs:
             "- **应用标识**：\`com.fadianbao.im\`（发电报 · 仅注册 \`fdb://\` 协议，与官方 Telegram 零冲突共存）" \
             "- **架构**：原生 Swift/ObjC \`arm64\`（\`${FDB_IPA_SUFFIX}\` 纯净单主包 IPA，已彻底清除主程序与 6 个 Framework 的 Mach-O \`LC_CODE_SIGNATURE\`、\`_CodeSignature\` 与占位 \`embedded.mobileprovision\`，并通过 CI \`com.resign.gate.test\` 7/7 递归重签名严格验签门禁）" \
             "- **核心升级特性 (${TAG})**：" \
-            "  - **1v1 普通私聊截屏实时提醒 + 管理员静默豁免 (R17-D2/D3/D4)**：支持在普通私聊会话页、全屏媒体查看器与阅后即焚预览中仅针对真实截屏（\`.still\`，零 AirPlay/录屏误报）发送标准截屏灰条提醒（「XXX 截取了屏幕截图」/「您截取了屏幕截图」），并内置 3 秒防抖、热控开关 \`fdb_enable_screenshot_notify\`、管理员静默豁免及普通用户禁删禁改防抹证" \
-            "  - **P0 关键根治 (P0-IOS-1 ~ P0-IOS-2)**：保持 \`NSAllowsArbitraryLoads=false\` 安全红线不变，放宽 \`.aiwl2027.com\` HTTPS 归一化并接入 \`FdbUpdater\` 与登录 Logo 云端拉取 HTTPS CDN 回退链，彻底消除应用内检查更新 ATS \`-1022\` 报错；全面替换推送解析中 10 处 \`as! NSString\` 强转为类型安全 \`notificationInt64(_:)\` 杜绝单主包推送 \`SIGABRT\` 闪退" \
-            "  - **P1 全量缺陷清零 (P1-IOS-1 ~ P1-IOS-7)**：全局防截屏覆盖文字聊天/置顶栏/双指缩放与视频动态播放器；动态分享与外链复制接入 \`globalProtectContent\`/\`allowForwardMessages\` 门控；修复 \`StoryItemImageView\` 资源拉取与订阅泄漏；相机扫码支持自有域 \`aiwl2027.com\` 与 \`fdb://\`，扫码解析补齐 \`.story\`/\`.storyFolder\`/\`.chatFolder\`/\`.channelMessage\`；修复删除账号 FAQ 非法 URL 校验；清零剩余 5 处 \`t.me/\` 与 \`izweatherbot\` 残留并补齐简体中文高频弹窗与动态/二维码词条" \
+            "  - **动态头像全链路流畅循环播放 (P0-AV-I1 ~ P1-AV-I7)**：根治 \`UniversalVideoContentManager\` 观察者销毁误清回调表与 \`UniversalVideoNode.pause()\` 越权暂停底层缺陷；快速点击动态头像不再冻结为静态快照；补齐 \`CachedUserData.photo\` 视频流读取、节点重入布局恢复、全分辨率视频轨道优先选择与流式 \`size\` 首帧秒开；上传/切换头像保留 \`hasVideo\` 标记；聊天顶栏与列表全员免会员流畅播放动态头像" \
+            "  - **底层闪退清零与通知/弱网容灾 (P0-IOS-1 ~ P1-IOS-4)**：修复 \`MTTcpConnection.dealloc\` 调用不存在 \`setDelegate:\` 的弱网重连闪退并补齐 \`MTTcpTransport.dealloc\` 停止连接；修复 \`userNotificationCenter(_:willPresent:)\` 与桌面快捷方式漏调 \`completionHandler\`；\`777000\` 系统通知直达聊天页无钱包弹窗；CDN 校验拦截 XML/JSON/纯文本错误页并放行合法 \`.html\` 文档，尺寸不匹配自动切备节点；核心层接入 \`allowReadReceipts\` 与 \`allowMessageEdit\` 强约束" \
+            "  - **深浅色主题、WebView 安全与品牌净化 (P1-IOS-5 ~ P2)**：冷启动 \`.unspecified\` 回落系统主题消白闪、统一登录页后台恢复主题、恢复原生弹窗/键盘跟随应用内深浅色并停用 \`.system\` 1s 轮询定时器；WebApp \`createWebViewWith\` 补齐协议白名单并全面切换自有域名 \`aiwl2027.com\` 与 \`fdb://\`；清理无效改号/Premium 跳转/硬编码测试地址/Google 不可达接口并脱敏 Release 日志中的代理密码、推送令牌与联系人隐私" \
             "- **安装包体积**：${SIZE}" \
             "- **SHA-256**：\`${SHA}\`" \
             > /tmp/ios_release_notes.md
@@ -660,8 +660,8 @@ jobs:
           FDB_MTPROTO_PORT: ${{ secrets.FDB_MTPROTO_PORT }}
           FDB_PUBLIC_BASE_URL: ${{ secrets.FDB_PUBLIC_BASE_URL }}
           FDB_RSA_PUBKEY_PEM: ${{ secrets.FDB_RSA_PUBKEY_PEM }}
-          FDB_APP_VERSION: ${{ inputs.version || '4.0.16' }}
-          FDB_VERSION_CODE: ${{ inputs.build_number || '4000016' }}
+          FDB_APP_VERSION: ${{ inputs.version || '4.0.17' }}
+          FDB_VERSION_CODE: ${{ inputs.build_number || '4000017' }}
         run: |
           set -e
           cd /Users/Shared/fadianbao-ios-sim
@@ -1279,7 +1279,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: ios-v${{ env.APP_VERSION || inputs.version || '4.0.16' }}-screenshots
+          name: ios-v${{ env.APP_VERSION || inputs.version || '4.0.17' }}-screenshots
           path: /Users/Shared/fdb-ios-screenshots/*.png
           retention-days: 30
           if-no-files-found: warn

@@ -44,7 +44,6 @@ import MediaEditor
 import TelegramUIDeclareEncodables
 import ContextMenuScreen
 import MetalEngine
-import RecaptchaEnterprise
 import NavigationBarNode
 import NavigationBarComponent
 import NavigationExpansionTransition
@@ -492,8 +491,6 @@ private func extractAccountManagerState(records: AccountRecordsView<TelegramAcco
     
     private let voipDeviceToken = Promise<Data?>(nil)
     private let regularDeviceToken = Promise<Data?>(nil)
-    
-    private var recaptchaClientsBySiteKey: [String: Promise<RecaptchaClient>] = [:]
         
     func application(_ application: UIApplication, didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]? = nil) -> Bool {
         AppDelegate.sharedInstance = self
@@ -807,69 +804,8 @@ private func extractAccountManagerState(records: AccountRecordsView<TelegramAcco
                 return data
             },
             externalRequestVerificationStream: self.firebaseRequestVerificationSecretStream.get(),
-            externalRecaptchaRequestVerification: { method, siteKey in
-                return Signal<String?, NoError> { subscriber in
-                    // Recaptcha.fetchClient's completion is @Sendable, so it does not inherit this
-                    // closure's inferred main-actor isolation: from inside it neither the Promise (a
-                    // lock-based pre-concurrency class, so not Sendable) nor self's mutable state may
-                    // be touched. Both spellings are diagnosed, and Xcode 26's compiler raises them to
-                    // errors under -warnings-as-errors (Xcode 27's leaves them as warnings). The
-                    // promise is in fact only ever set on the main queue, which Queue.mainQueue()
-                    // guarantees and the compiler cannot see - hence the explicit opt-out.
-                    nonisolated(unsafe) let recaptchaClient: Promise<RecaptchaClient>
-                    if let current = self.recaptchaClientsBySiteKey[siteKey] {
-                        recaptchaClient = current
-                    } else {
-                        recaptchaClient = Promise<RecaptchaClient>()
-                        self.recaptchaClientsBySiteKey[siteKey] = recaptchaClient
-                        
-                        Recaptcha.fetchClient(withSiteKey: siteKey) { client, error in
-                            Queue.mainQueue().async {
-                                guard let client else {
-                                    Logger.shared.log("App \(self.episodeId)", "RecaptchaClient creation error: \(String(describing: error)).")
-                                    return
-                                }
-                                recaptchaClient.set(.single(client))
-                            }
-                        }
-                    }
-                    
-                    return (recaptchaClient.get()
-                    |> take(1)
-                    |> mapToSignal { recaptchaClient -> Signal<String?, NoError> in
-                        return Signal { subscriber in
-                            var recaptchaAction: RecaptchaAction?
-                            switch method {
-                            case "signup":
-                                recaptchaAction = RecaptchaAction.signup
-                            default:
-                                break
-                            }
-                            
-                            guard let recaptchaAction else {
-                                subscriber.putNext(nil)
-                                subscriber.putCompletion()
-                                
-                                return EmptyDisposable
-                            }
-                            recaptchaClient.execute(withAction: recaptchaAction) { token, error in
-                                if let token {
-                                    subscriber.putNext(token)
-                                    Logger.shared.log("App \(self.episodeId)", "RecaptchaClient executed successfully")
-                                } else {
-                                    subscriber.putNext(nil)
-                                    Logger.shared.log("App \(self.episodeId)", "RecaptchaClient execute error: \(String(describing: error))")
-                                }
-                                subscriber.putCompletion()
-                            }
-                            
-                            return ActionDisposable {
-                            }
-                        }
-                        |> runOn(Queue.mainQueue())
-                    }).startStandalone(next: subscriber.putNext, error: subscriber.putError, completed: subscriber.putCompletion)
-                }
-                |> runOn(Queue.mainQueue())
+            externalRecaptchaRequestVerification: { _, _ in
+                return .single(nil)
             },
             autolockDeadine: autolockDeadine,
             encryptionProvider: OpenSSLEncryptionProvider(),
@@ -1319,9 +1255,9 @@ private func extractAccountManagerState(records: AccountRecordsView<TelegramAcco
 
         var systemUserInterfaceStyle: WindowUserInterfaceStyle = .light
         if #available(iOS 13.0, *) {
-            if let traitCollection = window.rootViewController?.traitCollection {
-                systemUserInterfaceStyle = WindowUserInterfaceStyle(style: traitCollection.userInterfaceStyle)
-            }
+            let windowStyle = window.rootViewController?.traitCollection.userInterfaceStyle ?? .unspecified
+            let resolvedStyle = windowStyle == .unspecified ? UITraitCollection.current.userInterfaceStyle : windowStyle
+            systemUserInterfaceStyle = WindowUserInterfaceStyle(style: resolvedStyle)
         }
         
         let sharedContextSignal = currentPresentationDataAndSettings(accountManager: accountManager, systemUserInterfaceStyle: systemUserInterfaceStyle)
@@ -2313,163 +2249,12 @@ private func extractAccountManagerState(records: AccountRecordsView<TelegramAcco
         }
     }
     
-    private var backgroundSessionSourceDataDisposables: [String: Disposable] = [:]
-    private var backgroundUploadResultSubscribers: [String: Bag<(String?) -> Void>] = [:]
-    
     func uploadInBackround(postbox: Postbox, resource: MediaResource) -> Signal<String?, NoError> {
-        let baseAppBundleId = Bundle.main.bundleIdentifier!
-        let session = self.urlSession(identifier: "\(baseAppBundleId).backroundSession")
-        
-        let signal = Signal<Never, NoError> { subscriber in
-            let disposable = MetaDisposable()
-            
-            let _ = session.getAllTasks(completionHandler: { tasks in
-                var alreadyExists = false
-                for task in tasks {
-                    if let originalRequest = task.originalRequest {
-                        if let requestResourceId = originalRequest.value(forHTTPHeaderField: "tresource") {
-                            if resource.id.stringRepresentation == requestResourceId {
-                                alreadyExists = true
-                                break
-                            }
-                        }
-                    }
-                }
-                
-                if !alreadyExists, self.backgroundSessionSourceDataDisposables[resource.id.stringRepresentation] == nil {
-                    self.backgroundSessionSourceDataDisposables[resource.id.stringRepresentation] = (Signal<Never, NoError> { subscriber in
-                        let dataDisposable = (postbox.mediaBox.resourceData(resource)
-                        |> deliverOnMainQueue).start(next: { data in
-                            if data.complete {
-                                self.addBackgroundUploadTask(id: resource.id.stringRepresentation, path: data.path)
-                            }
-                        })
-                        let fetchDisposable = postbox.mediaBox.fetchedResource(resource, parameters: nil).start()
-                        
-                        return ActionDisposable {
-                            dataDisposable.dispose()
-                            fetchDisposable.dispose()
-                        }
-                    }).start()
-                }
-            })
-            
-            return disposable
-        }
-        |> runOn(.mainQueue())
-        
-        return Signal { subscriber in
-            let bag: Bag<(String?) -> Void>
-            if let current = self.backgroundUploadResultSubscribers[resource.id.stringRepresentation] {
-                bag = current
-            } else {
-                bag = Bag()
-                self.backgroundUploadResultSubscribers[resource.id.stringRepresentation] = bag
-            }
-            let index = bag.add { result in
-                subscriber.putNext(result)
-                subscriber.putCompletion()
-            }
-            
-            let workDisposable = signal.start()
-            
-            return ActionDisposable {
-                workDisposable.dispose()
-                
-                Queue.mainQueue().async {
-                    if let bag = self.backgroundUploadResultSubscribers[resource.id.stringRepresentation] {
-                        bag.remove(index)
-                        if bag.isEmpty {
-                            //TODO:cancel tasks
-                        }
-                    }
-                }
-            }
-        }
-        |> runOn(.mainQueue())
-    }
-    
-    private func addBackgroundUploadTask(id: String, path: String) {
-        let baseAppBundleId = Bundle.main.bundleIdentifier!
-        let session = self.urlSession(identifier: "\(baseAppBundleId).backroundSession")
-        
-        let fileName = "upload-\(UInt32.random(in: 0 ... UInt32.max))"
-        let uploadFilePath = NSTemporaryDirectory() + "/" + fileName
-        guard let sourceFile = ManagedFile(queue: nil, path: uploadFilePath, mode: .readwrite) else {
-            return
-        }
-        guard let inFile = ManagedFile(queue: nil, path: path, mode: .read) else {
-            return
-        }
-        
-        let boundary = UUID().uuidString
-        
-        var headerData = Data()
-        headerData.append("\r\n--\(boundary)\r\n".data(using: .utf8)!)
-        headerData.append("Content-Disposition: form-data; name=\"file\"; filename=\"\(fileName)\"\r\n".data(using: .utf8)!)
-        headerData.append("Content-Type: image/png\r\n\r\n".data(using: .utf8)!)
-        
-        var footerData = Data()
-        footerData.append("\r\n--\(boundary)--\r\n".data(using: .utf8)!)
-        
-        let _ = sourceFile.write(headerData)
-        
-        let bufferSize = 512 * 1024
-        let buffer = malloc(bufferSize)!
-        defer {
-            free(buffer)
-        }
-        
-        while true {
-            let readBytes = inFile.read(buffer, bufferSize)
-            if readBytes <= 0 {
-                break
-            } else {
-                let _ = sourceFile.write(buffer, count: readBytes)
-            }
-        }
-        
-        let _ = sourceFile.write(footerData)
-        
-        sourceFile._unsafeClose()
-        inFile._unsafeClose()
-        
-        var request = URLRequest(url: URL(string: "http://localhost:25478/upload?token=f9403fc5f537b4ab332d")!)
-        request.httpMethod = "POST"
-        
-        request.setValue("multipart/form-data; boundary=\(boundary)", forHTTPHeaderField: "Content-Type")
-        request.setValue(id, forHTTPHeaderField: "tresource")
-        
-        let task = session.uploadTask(with: request, fromFile: URL(fileURLWithPath: uploadFilePath))
-        task.resume()
-    }
-    
-    private func addBackgroundDownloadTask() {
-        let baseAppBundleId = Bundle.main.bundleIdentifier!
-        let session = self.urlSession(identifier: "\(baseAppBundleId).backroundSession")
-
-        var request = URLRequest(url: URL(string: "https://example.com/\(UInt64.random(in: 0 ... UInt64.max))")!)
-        request.httpMethod = "GET"
-        
-        let task = session.downloadTask(with: request)
-        Logger.shared.log("App \(self.episodeId)", "adding download task \(String(describing: request.url))")
-        task.earliestBeginDate = Date(timeIntervalSinceNow: 30.0)
-        task.resume()
+        return .single(nil)
     }
     
     func urlSession(_ session: URLSession, task: URLSessionTask, didCompleteWithError error: Error?) {
-        Logger.shared.log("App \(self.episodeId)", "completed download task \(String(describing: task.originalRequest?.url)) error: \(String(describing: error))")
-        if let response = task.response as? HTTPURLResponse {
-            if let originalRequest = task.originalRequest {
-                if let requestResourceId = originalRequest.value(forHTTPHeaderField: "tresource") {
-                    if let bag = self.backgroundUploadResultSubscribers[requestResourceId] {
-                        for item in bag.copyItems() {
-                            item("http server: \(response.allHeaderFields)")
-                        }
-                    }
-                }
-            }
-        }
+        Logger.shared.log("App \(self.episodeId)", "completed background task error: \(String(describing: error))")
     }
     
     private func runCacheReindexTasks(lowImpact: Bool, completion: @escaping () -> Void) -> Disposable {
@@ -2661,7 +2446,7 @@ private func extractAccountManagerState(records: AccountRecordsView<TelegramAcco
     }
     
     func application(_ application: UIApplication, didRegisterForRemoteNotificationsWithDeviceToken deviceToken: Data) {
-        Logger.shared.log("App \(self.episodeId)", "register for notifications: didRegisterForRemoteNotificationsWithDeviceToken (deviceToken: \(hexString(deviceToken)))")
+        Logger.shared.log("App \(self.episodeId)", "register for notifications: didRegisterForRemoteNotificationsWithDeviceToken (len: \(deviceToken.count))")
         self.notificationTokenPromise.set(.single(deviceToken))
     }
     
@@ -2676,22 +2461,10 @@ private func extractAccountManagerState(records: AccountRecordsView<TelegramAcco
             sharedApplicationContext.wakeupManager.allowBackgroundTimeExtension(timeout: 2.0)
         })
         
-        var redactedPayload = userInfo
-        if var aps = redactedPayload["aps"] as? [AnyHashable: Any] {
-            if Logger.shared.redactSensitiveData {
-                if aps["alert"] != nil {
-                    aps["alert"] = "[[redacted]]"
-                }
-                if aps["body"] != nil {
-                    aps["body"] = "[[redacted]]"
-                }
-            }
-            redactedPayload["aps"] = aps
-        }
+        let payloadKeys = userInfo.keys.map { "\($0)" }.sorted().joined(separator: ",")
+        Logger.shared.log("App \(self.episodeId)", "remoteNotification keys: [\(payloadKeys)]")
         
-        Logger.shared.log("App \(self.episodeId)", "remoteNotification: \(redactedPayload)")
-        
-        if let firebaseAuth = redactedPayload["com.google.firebase.auth"] as? String {
+        if let firebaseAuth = userInfo["com.google.firebase.auth"] as? String {
             guard let firebaseAuthData = firebaseAuth.data(using: .utf8), let firebaseJson = try? JSONSerialization.jsonObject(with: firebaseAuthData) else {
                 completionHandler(.newData)
                 return
@@ -2711,7 +2484,7 @@ private func extractAccountManagerState(records: AccountRecordsView<TelegramAcco
             return
         }
         
-        if let nonce = redactedPayload["verify_nonce"] as? String, let secret = redactedPayload["verify_secret"] as? String {
+        if let nonce = userInfo["verify_nonce"] as? String, let secret = userInfo["verify_secret"] as? String {
             var firebaseRequestVerificationSecrets = self.firebaseRequestVerificationSecrets
             firebaseRequestVerificationSecrets[nonce] = secret
             self.firebaseRequestVerificationSecrets = firebaseRequestVerificationSecrets
@@ -2738,7 +2511,7 @@ private func extractAccountManagerState(records: AccountRecordsView<TelegramAcco
     public func pushRegistry(_ registry: PKPushRegistry, didUpdate credentials: PKPushCredentials, for type: PKPushType) {
         if #available(iOS 9.0, *) {
             if case PKPushType.voIP = type {
-                Logger.shared.log("App \(self.episodeId)", "pushRegistry credentials: \(credentials.token as NSData)")
+                Logger.shared.log("App \(self.episodeId)", "pushRegistry credentials (len: \(credentials.token.count))")
                 
                 self.voipTokenPromise.set(.single(credentials.token))
             }
@@ -2746,13 +2519,15 @@ private func extractAccountManagerState(records: AccountRecordsView<TelegramAcco
     }
     
     public func pushRegistry(_ registry: PKPushRegistry, didReceiveIncomingPushWith payload: PKPushPayload, for type: PKPushType, completion: @escaping () -> Void) {
-        Logger.shared.log("App \(self.episodeId) PushRegistry", "pushRegistry didReceiveIncomingPushWith \(payload.dictionaryPayload)")
+        let payloadKeys = payload.dictionaryPayload.keys.map { "\($0)" }.sorted().joined(separator: ",")
+        Logger.shared.log("App \(self.episodeId) PushRegistry", "pushRegistry didReceiveIncomingPushWith keys: [\(payloadKeys)]")
         
         self.pushRegistryImpl(registry, didReceiveIncomingPushWith: payload, for: type, completion: completion)
     }
     
     public func pushRegistry(_ registry: PKPushRegistry, didReceiveIncomingPushWith payload: PKPushPayload, for type: PKPushType) {
-        Logger.shared.log("App \(self.episodeId) PushRegistry", "pushRegistry didReceiveIncomingPushWith \(payload.dictionaryPayload)")
+        let payloadKeys = payload.dictionaryPayload.keys.map { "\($0)" }.sorted().joined(separator: ",")
+        Logger.shared.log("App \(self.episodeId) PushRegistry", "pushRegistry didReceiveIncomingPushWith keys: [\(payloadKeys)]")
         
         self.pushRegistryImpl(registry, didReceiveIncomingPushWith: payload, for: type, completion: {})
     }
@@ -2948,7 +2723,8 @@ private func extractAccountManagerState(records: AccountRecordsView<TelegramAcco
                 sharedApplicationContext.wakeupManager.allowBackgroundTimeExtension(timeout: 2.0)
                 
                 if case PKPushType.voIP = type {
-                    Logger.shared.log("App \(self.episodeId) PushRegistry", "pushRegistry payload: \(payload.dictionaryPayload)")
+                    let payloadKeys = payload.dictionaryPayload.keys.map { "\($0)" }.sorted().joined(separator: ",")
+                    Logger.shared.log("App \(self.episodeId) PushRegistry", "pushRegistry payload keys: [\(payloadKeys)]")
                     sharedApplicationContext.notificationManager.addNotification(payload.dictionaryPayload)
                 }
             })
@@ -3045,7 +2821,8 @@ private func extractAccountManagerState(records: AccountRecordsView<TelegramAcco
                 sharedApplicationContext.wakeupManager.allowBackgroundTimeExtension(timeout: 2.0)
                 
                 if case PKPushType.voIP = type {
-                    Logger.shared.log("App \(self.episodeId) PushRegistry", "pushRegistry payload: \(payload.dictionaryPayload)")
+                    let payloadKeys = payload.dictionaryPayload.keys.map { "\($0)" }.sorted().joined(separator: ",")
+                    Logger.shared.log("App \(self.episodeId) PushRegistry", "pushRegistry payload keys: [\(payloadKeys)]")
                     sharedApplicationContext.notificationManager.addNotification(payload.dictionaryPayload)
                 }
             })
@@ -3431,45 +3208,59 @@ private func extractAccountManagerState(records: AccountRecordsView<TelegramAcco
     }
     
     func handleShortcutItem(_ shortcutItem: UIApplicationShortcutItem, completionHandler: @escaping (Bool) -> Void) {
-        let _ = (self.sharedContextPromise.get()
-        |> take(1)
-        |> deliverOnMainQueue).start(next: { sharedContext in
-            let type = ApplicationShortcutItemType(rawValue: shortcutItem.type)
-            let immediately = type == .account
-            let proceed: () -> Void = {
-                let _ = (self.context.get()
-                |> take(1)
-                |> deliverOnMainQueue).start(next: { context in
-                    if let context = context {
-                        if let type = type {
-                            switch type {
-                                case .search:
-                                    context.openRootSearch()
-                                case .compose:
-                                    context.openRootCompose()
-                                case .camera:
-                                    context.openRootCamera()
-                                case .savedMessages:
-                                    self.openChatWhenReady(accountId: nil, peerId: context.context.account.peerId, threadId: nil, storyId: nil)
-                                case .account:
-                                    context.switchAccount()
-                                case .appIcon:
-                                    context.openAppIcon()
-                            }
-                        }
-                    }
-                })
+        guard let type = ApplicationShortcutItemType(rawValue: shortcutItem.type) else {
+            completionHandler(false)
+            return
+        }
+        let completed = Atomic<Bool>(value: false)
+        let finish: (Bool) -> Void = { handled in
+            if !completed.swap(true) {
+                completionHandler(handled)
             }
+        }
+        let immediately = type == .account
+        let signal = self.sharedContextPromise.get()
+        |> take(1)
+        |> deliverOnMainQueue
+        |> mapToSignal { sharedContext -> Signal<AuthorizedApplicationContext?, NoError> in
+            let unlockSignal: Signal<Void, NoError>
             if let appLockContext = sharedContext.sharedContext.appLockContext as? AppLockContextImpl, !immediately {
-                let _ = (appLockContext.isCurrentlyLocked
+                unlockSignal = appLockContext.isCurrentlyLocked
                 |> filter { !$0 }
                 |> take(1)
-                |> deliverOnMainQueue).start(next: { _ in
-                    proceed()
-                })
+                |> map { _ in Void() }
             } else {
-                proceed()
+                unlockSignal = .single(Void())
             }
+            return unlockSignal
+            |> mapToSignal { _ -> Signal<AuthorizedApplicationContext?, NoError> in
+                return self.context.get()
+                |> take(1)
+            }
+        }
+        |> deliverOnMainQueue
+        let _ = signal.start(next: { context in
+            if let context = context {
+                switch type {
+                    case .search:
+                        context.openRootSearch()
+                    case .compose:
+                        context.openRootCompose()
+                    case .camera:
+                        context.openRootCamera()
+                    case .savedMessages:
+                        self.openChatWhenReady(accountId: nil, peerId: context.context.account.peerId, threadId: nil, storyId: nil)
+                    case .account:
+                        context.switchAccount()
+                    case .appIcon:
+                        context.openAppIcon()
+                }
+                finish(true)
+            } else {
+                finish(false)
+            }
+        }, completed: {
+            finish(false)
         })
     }
     
@@ -3509,7 +3300,9 @@ private func extractAccountManagerState(records: AccountRecordsView<TelegramAcco
     /// nothing, or once this open is superseded by another.
     private func openChatWhenReady(accountId: AccountRecordId?, peerId: PeerId, threadId: Int64?, messageId: MessageId? = nil, activateInput: Bool = false, storyId: StoryId?, openAppIfAny: Bool = false, alwaysKeepMessageId: Bool = false, chatReadHold: NotificationOpenChatReadHold? = nil) {
         if let messageId, messageId.namespace == Namespaces.Message.Cloud,
-           peerId == PeerId(namespace: Namespaces.Peer.CloudUser, id: PeerId.Id._internalFromInt64Value(777000)) {
+           peerId == PeerId(namespace: Namespaces.Peer.CloudUser, id: PeerId.Id._internalFromInt64Value(777000)),
+           let context = self.contextValue,
+           WalletConfiguration.with(appConfiguration: context.context.currentAppConfiguration.with { $0 }).isAvailable {
             // This route opens after a download and does not report: the chats on screen leaving it, the timeout or the next
             // open ends the hold.
             self.openChatWhenReadyChatReadHold?.dispose()
@@ -3580,9 +3373,6 @@ private func extractAccountManagerState(records: AccountRecordsView<TelegramAcco
             } else {
                 context.openChatWithPeerId(peerId: route.messageId.peerId, threadId: nil, messageId: route.messageId,
                     activateInput: false, storyId: nil, openAppIfAny: false, alwaysKeepMessageId: route.alwaysKeepMessageId)
-                if !isWalletAvailable {
-                    self.presentWalletUnavailable(in: context)
-                }
             }
             self.walletTonConnectNotifications.complete()
             Queue.mainQueue().async { [weak self] in self?.openNextWalletTonConnectNotification() }
@@ -3892,13 +3682,26 @@ private func extractAccountManagerState(records: AccountRecordsView<TelegramAcco
             return
         }
         
+        let completed = Atomic<Bool>(value: false)
+        let finish: (UNNotificationPresentationOptions) -> Void = { options in
+            if !completed.swap(true) {
+                completionHandler(options)
+            }
+        }
         let _ = (accountIdFromNotification(notification, sharedContext: self.sharedContextPromise.get())
+        |> take(1)
         |> deliverOnMainQueue).start(next: { accountId in
             if let context = self.contextValue {
                 if let accountId = accountId, context.context.account.id != accountId || notification.request.content.userInfo["url"] != nil {
-                    completionHandler([.banner, .list])
+                    finish([.banner, .list])
+                } else {
+                    finish([])
                 }
+            } else {
+                finish([])
             }
+        }, completed: {
+            finish([])
         })
     }
     
@@ -3959,13 +3762,14 @@ private func extractAccountManagerState(records: AccountRecordsView<TelegramAcco
                     }
                     if currentVersion < version {
                         let presentationData = sharedContext.sharedContext.currentPresentationData.with { $0 }
+                        let isChinese = presentationData.strings.baseLanguageCode.lowercased().hasPrefix("zh")
                         let alertController = textAlertController(
                             sharedContext: sharedContext.sharedContext,
-                            title: "A new build is available",
-                            text: "",
+                            title: isChinese ? "发现新版本" : presentationData.strings.Update_Title,
+                            text: isChinese ? "有新的客户端版本可供更新。" : "A new version is available.",
                             actions: [
                                 TextAlertAction(type: .genericAction, title: presentationData.strings.Common_Cancel, action: {}),
-                                TextAlertAction(type: .defaultAction, title: "Show", action: {
+                                TextAlertAction(type: .defaultAction, title: isChinese ? "查看" : presentationData.strings.Update_UpdateApp, action: {
                                     sharedContext.sharedContext.applicationBindings.openUrl(releaseNotesUrl)
                                 })
                             ]

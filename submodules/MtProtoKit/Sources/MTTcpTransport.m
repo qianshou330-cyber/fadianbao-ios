@@ -118,6 +118,7 @@ static const NSTimeInterval MTTcpTransportSleepWatchdogTimeout = 60.0;
 {
     MTTcpTransportContext *transportContext = _transportContext;
     [[MTTcpTransport tcpTransportQueue] dispatchOnQueue:^{
+        [transportContext.connection stop];
         transportContext.connection.delegate = nil;
         
         transportContext.connectionBehaviour.needsReconnection = false;

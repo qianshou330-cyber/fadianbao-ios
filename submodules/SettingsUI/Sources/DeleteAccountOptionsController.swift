@@ -19,7 +19,6 @@ import StorageUsageScreen
 import AlertComponent
 
 private struct DeleteAccountOptionsArguments {
-    let changePhoneNumber: () -> Void
     let addAccount: () -> Void
     let setupPrivacy: () -> Void
     let setupTwoStepAuth: () -> Void
@@ -40,7 +39,6 @@ private enum DeleteAccountOptionsSection: Int32 {
 }
 
 private enum DeleteAccountOptionsEntry: ItemListNodeEntry, Equatable {
-    case changePhoneNumber(PresentationTheme, String, String)
     case addAccount(PresentationTheme, String, String)
 
     case changePrivacy(PresentationTheme, String, String)
@@ -57,7 +55,7 @@ private enum DeleteAccountOptionsEntry: ItemListNodeEntry, Equatable {
 
     var section: ItemListSectionId {
         switch self {
-            case .changePhoneNumber, .addAccount:
+            case .addAccount:
                 return DeleteAccountOptionsSection.add.rawValue
             case .changePrivacy, .setTwoStepAuth, .setPasscode:
                 return DeleteAccountOptionsSection.privacy.rawValue
@@ -72,8 +70,6 @@ private enum DeleteAccountOptionsEntry: ItemListNodeEntry, Equatable {
 
     var stableId: Int32 {
         switch self {
-            case .changePhoneNumber:
-                return 0
             case .addAccount:
                 return 1
             case .changePrivacy:
@@ -102,10 +98,6 @@ private enum DeleteAccountOptionsEntry: ItemListNodeEntry, Equatable {
     func item(presentationData: ItemListPresentationData, arguments: Any) -> ListViewItem {
         let arguments = arguments as! DeleteAccountOptionsArguments
         switch self {
-            case let .changePhoneNumber(_, title, text):
-                return ItemListDisclosureItem(presentationData: presentationData, systemStyle: .glass, icon: PresentationResourcesSettings.changePhoneNumber, title: title, label: text, labelStyle: .multilineDetailText, sectionId: self.section, style: .blocks, disclosureStyle: .arrow, action: {
-                    arguments.changePhoneNumber()
-                })
             case let .addAccount(_, title, text):
                 return ItemListDisclosureItem(presentationData: presentationData, systemStyle: .glass, icon: PresentationResourcesSettings.deleteAddAccount, title: title, label: text, labelStyle: .multilineDetailText, sectionId: self.section, style: .blocks, disclosureStyle: .arrow, action: {
                     arguments.addAccount()
@@ -149,7 +141,6 @@ private enum DeleteAccountOptionsEntry: ItemListNodeEntry, Equatable {
 private func deleteAccountOptionsEntries(presentationData: PresentationData, canAddAccounts: Bool, hasTwoStepAuth: Bool, hasPasscode: Bool) -> [DeleteAccountOptionsEntry] {
     var entries: [DeleteAccountOptionsEntry] = []
 
-    entries.append(.changePhoneNumber(presentationData.theme, presentationData.strings.DeleteAccount_Options_ChangePhoneNumberTitle, presentationData.strings.DeleteAccount_Options_ChangePhoneNumberText))
     if canAddAccounts {
         entries.append(.addAccount(presentationData.theme, presentationData.strings.DeleteAccount_Options_AddAccountTitle, presentationData.strings.DeleteAccount_Options_AddAccountText))
     }
@@ -180,21 +171,10 @@ public func deleteAccountOptionsController(context: AccountContext, navigationCo
 
     let supportPeerDisposable = MetaDisposable()
     
-    let arguments = DeleteAccountOptionsArguments(changePhoneNumber: {
-        context.engine.accountData.addAppLogEvent(type: "deactivate.options_phone_change_tap")
-        
-        let _ = (context.engine.data.get(TelegramEngine.EngineData.Item.Peer.Peer(id: context.engine.account.peerId))
-        |> deliverOnMainQueue).start(next: { accountPeer in
-            guard let accountPeer = accountPeer, case let .user(user) = accountPeer else {
-                return
-            }
-            let introController = PrivacyIntroController(context: context, mode: .changePhoneNumber(user.phone ?? ""), proceedAction: {
-                replaceTopControllerImpl?(ChangePhoneNumberController(context: context), false)
-            })
-            pushControllerImpl?(introController)
-            dismissImpl?()
-        })
-    }, addAccount: {
+    let arguments = DeleteAccountOptionsArguments(addAccount: {
+        guard FdbFeatureFlags.shared.snapshot(for: context.account.id).allowMultiAccount else {
+            return
+        }
         context.engine.accountData.addAppLogEvent(type: "deactivate.options_add_account_tap")
         
         let _ = (activeAccountsAndPeers(context: context)
@@ -216,16 +196,10 @@ public func deleteAccountOptionsController(context: AccountContext, navigationCo
             }
 
             if count >= maximumAvailableAccounts {
-                var replaceImpl: ((ViewController) -> Void)?
-                let controller = PremiumLimitScreen(context: context, subject: .accounts, count: Int32(count), action: {
-                    let controller = PremiumIntroScreen(context: context, source: .accounts)
-                    replaceImpl?(controller)
-                    return true
-                })
-                replaceImpl = { [weak controller] c in
-                    controller?.replace(with: c)
-                }
-                pushControllerImpl?(controller)
+                let presentationData = context.sharedContext.currentPresentationData.with { $0 }
+                presentControllerImpl?(textAlertController(context: context, title: nil, text: presentationData.strings.Premium_MaxAccountsFinalText("\(maximumAvailableAccounts)").string, actions: [
+                    TextAlertAction(type: .defaultAction, title: presentationData.strings.Common_OK, action: {})
+                ], parseMarkdown: true), nil)
             } else {
                 context.sharedContext.beginNewAuth(testingEnvironment: context.account.testingEnvironment)
 
@@ -422,7 +396,7 @@ public func deleteAccountOptionsController(context: AccountContext, navigationCo
                 break
         }
         
-        let canAddAccounts = accountsAndPeers.1.count + 1 < maximumNumberOfAccounts
+        let canAddAccounts = FdbFeatureFlags.shared.snapshot(for: context.account.id).allowMultiAccount && (accountsAndPeers.1.count + 1 < maximumNumberOfAccounts)
 
         let controllerState = ItemListControllerState(presentationData: ItemListPresentationData(presentationData), title: .text(presentationData.strings.DeleteAccount_AlternativeOptionsTitle), leftNavigationButton: leftNavigationButton, rightNavigationButton: nil, backNavigationButton: ItemListBackButton(title: presentationData.strings.Common_Back))
         let listState = ItemListNodeState(presentationData: ItemListPresentationData(presentationData), entries: deleteAccountOptionsEntries(presentationData: presentationData, canAddAccounts: canAddAccounts, hasTwoStepAuth: hasTwoStepAuth, hasPasscode: hasPasscode), style: .blocks)

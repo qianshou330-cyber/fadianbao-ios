@@ -224,7 +224,7 @@ public final class ChatAvatarNavigationNode: ASDisplayNode {
             self.containerNode.view.bringSubviewToFront(communityAvatarBadgeBackgroundView)
         }
         
-        if let peer = peer, peer.isPremium {
+        if let peer = peer, peer.profileImageRepresentations.contains(where: { $0.hasVideo }) || peer.isPremium {
             self.cachedDataDisposable.set((context.account.postbox.peerView(id: peer.id)
             |> deliverOnMainQueue).start(next: { [weak self] peerView in
                 guard let strongSelf = self else {

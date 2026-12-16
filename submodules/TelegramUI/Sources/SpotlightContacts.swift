@@ -121,7 +121,9 @@ private final class SpotlightIndexStorage {
                     continue
                 }
                 
-                print("Spotlight: updating \(item.firstName) \(item.lastName)")
+                #if DEBUG
+                print("Spotlight: updating contact \(peerId.toInt64())")
+                #endif
                 let path = self.path(peerId: peerId)
                 let _ = try? FileManager.default.createDirectory(atPath: path, withIntermediateDirectories: true, attributes: nil)
                 

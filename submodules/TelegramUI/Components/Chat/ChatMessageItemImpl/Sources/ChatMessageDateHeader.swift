@@ -1221,7 +1221,7 @@ public final class ChatMessageAvatarHeaderNodeImpl: ListViewItemHeaderNode, Chat
             self.avatarNode.setPeer(context: context, theme: theme, peer: enginePeer, authorOfMessage: authorOfMessage, overrideImage: overrideImage, emptyColor: emptyColor, synchronousLoad: synchronousLoad, displayDimensions: CGSize(width: avatarHeaderSize(), height: avatarHeaderSize()))
         }
         
-        if peer.isPremium && context.sharedContext.energyUsageSettings.autoplayVideo {
+        if (peer.profileImageRepresentations.contains(where: { $0.hasVideo }) || peer.isPremium) && context.sharedContext.energyUsageSettings.autoplayVideo {
             self.cachedDataDisposable.set((context.engine.data.subscribe(TelegramEngine.EngineData.Item.Peer.CachedData(id: peer.id))
             |> deliverOnMainQueue).startStrict(next: { [weak self] cachedData in
                 guard let strongSelf = self else {

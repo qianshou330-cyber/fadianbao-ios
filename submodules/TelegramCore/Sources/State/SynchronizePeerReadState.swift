@@ -296,6 +296,9 @@ private func pushPeerReadState(network: Network, postbox: Postbox, stateManager:
         if maxIncomingReadIndex.timestamp <= 0 {
             return .single(readState)
         }
+        if !FdbFeatureFlags.shared.snapshot(for: network.accountId).allowReadReceipts {
+            return .single(readState)
+        }
         return inputSecretChat(postbox: postbox, peerId: peerId)
         |> mapToSignal { inputPeer -> Signal<PeerReadState, PeerReadStateValidationError> in
             guard let inputPeer = inputPeer else {
@@ -315,6 +318,7 @@ private func pushPeerReadState(network: Network, postbox: Postbox, stateManager:
             |> then(Signal<PeerReadState, PeerReadStateValidationError>.single(readState))
         }
     } else {
+        let allowReadReceipts = FdbFeatureFlags.shared.snapshot(for: network.accountId).allowReadReceipts
         return inputPeer(postbox: postbox, peerId: peerId)
         |> mapToSignal { inputPeer -> Signal<PeerReadState, PeerReadStateValidationError> in
             guard let inputPeer = inputPeer else {
@@ -326,9 +330,14 @@ private func pushPeerReadState(network: Network, postbox: Postbox, stateManager:
                 switch readState {
                 case let .idBased(maxIncomingReadId, _, _, _, markedUnread):
                     // A transient error is asked again with the backoff; a definite answer ends the push, logged (R-1).
-                    var pushSignal: Signal<Void, NoError> = readStateRequestRetryingTransientErrors(network.request(Api.functions.channels.readHistory(channel: Api.InputChannel.inputChannel(.init(channelId: channelId, accessHash: accessHash)), maxId: maxIncomingReadId)), describe: { "\(peerId): channels.readHistory(\(maxIncomingReadId))" })
-                    |> mapToSignal { _ -> Signal<Void, NoError> in
-                        return .complete()
+                    var pushSignal: Signal<Void, NoError>
+                    if allowReadReceipts {
+                        pushSignal = readStateRequestRetryingTransientErrors(network.request(Api.functions.channels.readHistory(channel: Api.InputChannel.inputChannel(.init(channelId: channelId, accessHash: accessHash)), maxId: maxIncomingReadId)), describe: { "\(peerId): channels.readHistory(\(maxIncomingReadId))" })
+                        |> mapToSignal { _ -> Signal<Void, NoError> in
+                            return .complete()
+                        }
+                    } else {
+                        pushSignal = .complete()
                     }
                     if markedUnread {
                         pushSignal = pushSignal
@@ -351,16 +360,21 @@ private func pushPeerReadState(network: Network, postbox: Postbox, stateManager:
                 switch readState {
                 case let .idBased(maxIncomingReadId, _, _, _, markedUnread):
                     // A transient error is asked again with the backoff; a definite answer ends the push, logged (R-1).
-                    var pushSignal: Signal<Void, NoError> = readStateRequestRetryingTransientErrors(network.request(Api.functions.messages.readHistory(peer: inputPeer, maxId: maxIncomingReadId)), describe: { "\(peerId): messages.readHistory(\(maxIncomingReadId))" })
-                    |> mapToSignal { result -> Signal<Void, NoError> in
-                        if let result = result {
-                            switch result {
-                                case let .affectedMessages(affectedMessagesData):
-                                    let (pts, ptsCount) = (affectedMessagesData.pts, affectedMessagesData.ptsCount)
-                                    stateManager.addUpdateGroups([.updatePts(pts: pts, ptsCount: ptsCount)])
+                    var pushSignal: Signal<Void, NoError>
+                    if allowReadReceipts {
+                        pushSignal = readStateRequestRetryingTransientErrors(network.request(Api.functions.messages.readHistory(peer: inputPeer, maxId: maxIncomingReadId)), describe: { "\(peerId): messages.readHistory(\(maxIncomingReadId))" })
+                        |> mapToSignal { result -> Signal<Void, NoError> in
+                            if let result = result {
+                                switch result {
+                                    case let .affectedMessages(affectedMessagesData):
+                                        let (pts, ptsCount) = (affectedMessagesData.pts, affectedMessagesData.ptsCount)
+                                        stateManager.addUpdateGroups([.updatePts(pts: pts, ptsCount: ptsCount)])
+                                }
                             }
+                            return .complete()
                         }
-                        return .complete()
+                    } else {
+                        pushSignal = .complete()
                     }
 
                     if markedUnread {

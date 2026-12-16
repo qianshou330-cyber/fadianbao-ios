@@ -86,6 +86,16 @@ public func peerInfoProfilePhotos(context: AccountContext, peerId: EnginePeer.Id
                                 if case let .known(photo) = cachedData.photo {
                                     secondEntry = photo
                                 }
+                            } else if case let .known(maybePhoto) = cachedData.photo,
+                                      let photo = maybePhoto,
+                                      firstEntry.videoRepresentations.isEmpty,
+                                      !photo.videoRepresentations.isEmpty,
+                                      (avatarGalleryEntryMatchesImage(firstEntry, photo) || firstEntry.representations.contains(where: { $0.representation.hasVideo })),
+                                      let peerReference = PeerReference(peer) {
+                                let videoRepresentations = photo.videoRepresentations.map {
+                                    VideoRepresentationWithReference(representation: $0, reference: MediaResourceReference.avatar(peer: peerReference, resource: $0.resource))
+                                }
+                                firstEntry = avatarGalleryEntryWithVideoRepresentations(firstEntry, videoRepresentations: videoRepresentations, immediateThumbnailData: firstEntry.immediateThumbnailData ?? photo.immediateThumbnailData)
                             }
                             if case let .known(photo) = cachedData.fallbackPhoto {
                                 lastEntry = photo
@@ -397,9 +407,38 @@ public func avatarGalleryEntries(_ entries: [AvatarGalleryEntry], keepingImagesO
 }
 
 public func fetchedAvatarGalleryEntries(engine: TelegramEngine, account: Account, peer: EnginePeer) -> Signal<[AvatarGalleryEntry], NoError> {
-    return initialAvatarGalleryEntries(account: account, engine: engine, peer: peer)
-    |> map { entries -> [AvatarGalleryEntry] in
-        return entries ?? []
+    return combineLatest(
+        initialAvatarGalleryEntries(account: account, engine: engine, peer: peer),
+        account.postbox.peerView(id: peer.id) |> take(1)
+    )
+    |> map { entries, peerView -> [AvatarGalleryEntry] in
+        var initialEntries = entries ?? []
+        if var firstEntry = initialEntries.first,
+           firstEntry.videoRepresentations.isEmpty,
+           firstEntry.representations.first?.representation.isPersonal != true,
+           let cachedData = peerView.cachedData as? CachedUserData,
+           let peerReference = PeerReference(peer) {
+            if case let .known(maybePhoto) = cachedData.photo,
+               let photo = maybePhoto,
+               !photo.videoRepresentations.isEmpty,
+               (avatarGalleryEntryMatchesImage(firstEntry, photo) || firstEntry.representations.contains(where: { $0.representation.hasVideo })) {
+                let videoRepresentations = photo.videoRepresentations.map {
+                    VideoRepresentationWithReference(representation: $0, reference: MediaResourceReference.avatar(peer: peerReference, resource: $0.resource))
+                }
+                firstEntry = avatarGalleryEntryWithVideoRepresentations(firstEntry, videoRepresentations: videoRepresentations, immediateThumbnailData: firstEntry.immediateThumbnailData ?? photo.immediateThumbnailData)
+                initialEntries[0] = firstEntry
+            } else if case let .known(maybePhoto) = cachedData.fallbackPhoto,
+                      let photo = maybePhoto,
+                      !photo.videoRepresentations.isEmpty,
+                      avatarGalleryEntryMatchesImage(firstEntry, photo) {
+                let videoRepresentations = photo.videoRepresentations.map {
+                    VideoRepresentationWithReference(representation: $0, reference: MediaResourceReference.avatar(peer: peerReference, resource: $0.resource))
+                }
+                firstEntry = avatarGalleryEntryWithVideoRepresentations(firstEntry, videoRepresentations: videoRepresentations, immediateThumbnailData: firstEntry.immediateThumbnailData ?? photo.immediateThumbnailData)
+                initialEntries[0] = firstEntry
+            }
+        }
+        return initialEntries
     }
     |> mapToSignal { initialEntries in
         return .single(initialEntries)

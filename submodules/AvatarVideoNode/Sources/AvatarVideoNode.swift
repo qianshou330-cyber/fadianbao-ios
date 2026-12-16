@@ -271,7 +271,7 @@ public final class AvatarVideoNode: ASDisplayNode {
                         if let self {
                             self.videoLoopCount += 1
                             if self.videoLoopCount >= maxVideoLoopCount {
-                                self.itemLayer?.isVisibleForAnimations = false
+                                self.videoItemLayer?.isVisibleForAnimations = false
                             }
                         }
                     }

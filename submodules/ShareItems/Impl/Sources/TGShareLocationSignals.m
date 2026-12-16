@@ -21,8 +21,6 @@ NSString *const TGShareFoursquareVenuesCountLimit = @"25";
 NSString *const TGShareFoursquareLocale = @"en";
 NSString *const TGShareFoursquareProvider = @"foursquare";
 
-NSString *const TGShareGoogleShortenerEndpointUrl = @"https://www.googleapis.com/urlshortener/v1/url";
-NSString *const TGShareGoogleAPIKey = @"AIzaSyBCTH4aAdvi0MgDGlGNmQAaFS8GTNBrfj4";
 NSString *const TGShareGoogleMapsShortHost = @"goo.gl";
 NSString *const TGShareGoogleMapsShortPath = @"/maps";
 NSString *const TGShareGoogleMapsHost = @"google.com";
@@ -257,23 +255,6 @@ NSArray * TGQueryStringComponentsFromKeyAndArrayValue(NSString *key, NSArray *va
 
 + (MTSignal *)_googleMapsLocationForURL:(NSURL *)url
 {
-    NSString *shortenerUrl = [NSString stringWithFormat:@"%@?fields=longUrl,status&shortUrl=%@&key=%@", TGShareGoogleShortenerEndpointUrl, TGURLEncodedStringFromStringWithEncoding(url.absoluteString, NSUTF8StringEncoding), TGShareGoogleAPIKey];
-    
-    MTSignal *shortenerSignal = [[MTHttpRequestOperation dataForHttpUrl:[NSURL URLWithString:shortenerUrl]] mapToSignal:^MTSignal *(MTHttpResponse *response)
-        {
-        NSData *data = response.data;
-        
-        id json = [NSJSONSerialization JSONObjectWithData:data options:0 error:nil];
-        if (![json respondsToSelector:@selector(objectForKey:)])
-            return [MTSignal fail:nil];
-        
-        NSString *status = json[@"status"];
-        if (![status isEqualToString:@"OK"])
-            return [MTSignal fail:nil];
-        
-        return [MTSignal single:[NSURL URLWithString:json[@"longUrl"]]];
-    }];
-    
     MTSignal *(^processLongUrl)(NSURL *) = ^MTSignal *(NSURL *longUrl)
     {
         NSArray *pathComponents = longUrl.pathComponents;
@@ -313,10 +294,7 @@ NSArray * TGQueryStringComponentsFromKeyAndArrayValue(NSString *key, NSArray *va
     MTSignal *signal = nil;
     if ([self _isShortGoogleMapsURL:url])
     {
-        signal = [shortenerSignal mapToSignal:^MTSignal *(NSURL *longUrl)
-        {
-            return processLongUrl(longUrl);
-        }];
+        signal = [MTSignal fail:nil];
     }
     else
     {

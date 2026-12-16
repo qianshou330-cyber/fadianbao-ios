@@ -141,6 +141,7 @@ private struct FdbCdnCandidate {
     let primaryPath: String
     let alternatePathOn403: String?
     let expectedSize: Int64
+    let expectedFileExtension: String?
 }
 
 private func fdbBuildMediaPath(fid: String, variant: String, exp: String, sig: String) -> String {
@@ -166,10 +167,17 @@ private func fdbExtractCdnCandidate(resource: MediaResource, accountId: AccountR
     let fileReference: Data?
     let resourceSize: Int64?
     let photoSizeSpec: String?
+    let expectedFileExtension: String?
     if let docResource = resource as? CloudDocumentMediaResource {
         fileReference = docResource.fileReference
         resourceSize = docResource.size
         photoSizeSpec = nil
+        if let fileName = docResource.fileName, !fileName.isEmpty {
+            let ext = (fileName as NSString).pathExtension.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+            expectedFileExtension = ext.isEmpty ? nil : ext
+        } else {
+            expectedFileExtension = nil
+        }
     } else if let photoResource = resource as? CloudPhotoSizeMediaResource {
         let spec = photoResource.sizeSpec.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
         // Skip video avatars ("u", "p") and stripped inline thumbs ("i") -> MTProto directly.
@@ -182,10 +190,12 @@ private func fdbExtractCdnCandidate(resource: MediaResource, accountId: AccountR
         fileReference = photoResource.fileReference
         resourceSize = photoResource.size
         photoSizeSpec = spec
+        expectedFileExtension = nil
     } else if let fileResource = resource as? CloudFileMediaResource {
         fileReference = fileResource.fileReference
         resourceSize = fileResource.size
         photoSizeSpec = nil
+        expectedFileExtension = nil
     } else {
         return nil
     }
@@ -255,19 +265,42 @@ private func fdbExtractCdnCandidate(resource: MediaResource, accountId: AccountR
         bases: healthyBases,
         primaryPath: primaryPath,
         alternatePathOn403: alternatePathOn403,
-        expectedSize: expectedSize
+        expectedSize: expectedSize,
+        expectedFileExtension: expectedFileExtension
     )
 }
 
-private func fdbIsDisallowedCdnContentType(_ response: HTTPURLResponse) -> Bool {
+private let fdbHtmlDocumentExtensions: Set<String> = ["html", "htm", "xhtml", "mhtml"]
+private let fdbXmlDocumentExtensions: Set<String> = ["xml", "svg", "xhtml", "plist", "xsd", "xsl", "xslt", "rss", "atom", "kml", "gpx", "fb2", "html", "htm"]
+private let fdbJsonDocumentExtensions: Set<String> = ["json", "jsonl", "geojson", "har", "webmanifest", "map", "lottie"]
+private let fdbPlainTextDocumentExtensions: Set<String> = [
+    "txt", "log", "csv", "tsv", "md", "markdown", "ini", "cfg", "conf", "yaml", "yml", "toml",
+    "env", "properties", "rtf", "srt", "vtt", "ass", "ssa", "sub", "lrc", "ics", "vcf",
+    "sh", "bash", "zsh", "py", "js", "ts", "jsx", "tsx", "css", "scss", "less",
+    "c", "h", "cpp", "hpp", "cc", "m", "mm", "swift", "java", "kt", "go", "rs", "rb", "php",
+    "sql", "r", "pl", "lua", "bat", "ps1", "patch", "diff", "tex", "bib",
+    "html", "htm", "xhtml", "xml", "svg", "json", "jsonl"
+]
+
+private func fdbIsDisallowedCdnContentType(_ response: HTTPURLResponse, expectedFileExtension: String?) -> Bool {
     let rawContentType = (response.value(forHTTPHeaderField: "Content-Type") ?? response.mimeType ?? "").lowercased()
+    let ext = expectedFileExtension ?? ""
     if rawContentType.contains("text/html") || rawContentType.contains("application/xhtml") {
-        return true
+        return !fdbHtmlDocumentExtensions.contains(ext)
+    }
+    if rawContentType.contains("application/xml") || rawContentType.contains("text/xml") {
+        return !fdbXmlDocumentExtensions.contains(ext)
+    }
+    if rawContentType.contains("application/json") || rawContentType.contains("text/json") {
+        return !fdbJsonDocumentExtensions.contains(ext)
+    }
+    if rawContentType.contains("text/plain") {
+        return !fdbPlainTextDocumentExtensions.contains(ext)
     }
     return false
 }
 
-private func fdbLooksLikeHtmlPayloadPrefix(_ data: Data) -> Bool {
+private func fdbLooksLikeHtmlPayloadPrefix(_ data: Data, expectedFileExtension: String?) -> Bool {
     guard !data.isEmpty else {
         return false
     }
@@ -278,7 +311,14 @@ private func fdbLooksLikeHtmlPayloadPrefix(_ data: Data) -> Bool {
         .lowercased() else {
         return false
     }
-    return ascii.hasPrefix("<!doctype html") || ascii.hasPrefix("<html") || ascii.hasPrefix("<script")
+    let ext = expectedFileExtension ?? ""
+    if !fdbHtmlDocumentExtensions.contains(ext) && (ascii.hasPrefix("<!doctype html") || ascii.hasPrefix("<html") || ascii.hasPrefix("<script")) {
+        return true
+    }
+    if !fdbXmlDocumentExtensions.contains(ext) && ascii.hasPrefix("<?xml") {
+        return true
+    }
+    return false
 }
 
 private struct FdbContentRangeInfo {
@@ -657,7 +697,7 @@ private final class FdbCdnFullFetchSession: FdbCdnTaskConsumer, @unchecked Senda
                 return
             }
 
-            if fdbIsDisallowedCdnContentType(httpResponse) {
+            if fdbIsDisallowedCdnContentType(httpResponse, expectedFileExtension: self.candidate.expectedFileExtension) {
                 completionHandler(.cancel)
                 self.handleAttemptFailureLocked(tripCircuitBreaker: true, advanceHost: true)
                 return
@@ -691,7 +731,7 @@ private final class FdbCdnFullFetchSession: FdbCdnTaskConsumer, @unchecked Senda
             }
             if response.expectedContentLength > 0 && response.expectedContentLength != self.candidate.expectedSize {
                 completionHandler(.cancel)
-                self.handleAttemptFailureLocked(tripCircuitBreaker: false, advanceHost: false)
+                self.handleAttemptFailureLocked(tripCircuitBreaker: false, advanceHost: true)
                 return
             }
 
@@ -733,8 +773,8 @@ private final class FdbCdnFullFetchSession: FdbCdnTaskConsumer, @unchecked Senda
                 return
             }
 
-            // Zero dirty cache guard: sniff first chunk for mislabeled WAF HTML challenge pages.
-            if self.bytesReceived == 0 && fdbLooksLikeHtmlPayloadPrefix(data) {
+            // Zero dirty cache guard: sniff first chunk for mislabeled WAF HTML/XML challenge pages.
+            if self.bytesReceived == 0 && fdbLooksLikeHtmlPayloadPrefix(data, expectedFileExtension: self.candidate.expectedFileExtension) {
                 self.handleAttemptFailureLocked(tripCircuitBreaker: true, advanceHost: true)
                 return
             }
@@ -742,7 +782,7 @@ private final class FdbCdnFullFetchSession: FdbCdnTaskConsumer, @unchecked Senda
             let chunkOffset = self.bytesReceived
             let nextTotal = chunkOffset + Int64(data.count)
             if nextTotal > self.candidate.expectedSize {
-                self.handleAttemptFailureLocked(tripCircuitBreaker: false, advanceHost: false)
+                self.handleAttemptFailureLocked(tripCircuitBreaker: false, advanceHost: true)
                 return
             }
 
@@ -1113,7 +1153,7 @@ private final class FdbCdnRangeFetchSession: FdbCdnTaskConsumer, @unchecked Send
                 self.handleRangeFailureLocked(tripCircuitBreaker: true, advanceHost: true)
                 return
             }
-            if fdbIsDisallowedCdnContentType(httpResponse) {
+            if fdbIsDisallowedCdnContentType(httpResponse, expectedFileExtension: self.candidate.expectedFileExtension) {
                 completionHandler(.cancel)
                 self.handleRangeFailureLocked(tripCircuitBreaker: true, advanceHost: true)
                 return
@@ -1131,7 +1171,7 @@ private final class FdbCdnRangeFetchSession: FdbCdnTaskConsumer, @unchecked Send
                 }
                 if let total = contentRange.total, total != self.candidate.expectedSize {
                     completionHandler(.cancel)
-                    self.handleRangeFailureLocked(tripCircuitBreaker: false, advanceHost: false)
+                    self.handleRangeFailureLocked(tripCircuitBreaker: false, advanceHost: true)
                     return
                 }
                 if response.expectedContentLength == 0 {
@@ -1157,7 +1197,7 @@ private final class FdbCdnRangeFetchSession: FdbCdnTaskConsumer, @unchecked Send
                 }
                 if response.expectedContentLength > 0 && response.expectedContentLength != self.candidate.expectedSize {
                     completionHandler(.cancel)
-                    self.handleRangeFailureLocked(tripCircuitBreaker: false, advanceHost: false)
+                    self.handleRangeFailureLocked(tripCircuitBreaker: false, advanceHost: true)
                     return
                 }
                 self.activeResponseStart = 0
@@ -1199,7 +1239,7 @@ private final class FdbCdnRangeFetchSession: FdbCdnTaskConsumer, @unchecked Send
             guard !data.isEmpty else {
                 return
             }
-            if self.activeRangeBytesReceived == 0 && fdbLooksLikeHtmlPayloadPrefix(data) {
+            if self.activeRangeBytesReceived == 0 && fdbLooksLikeHtmlPayloadPrefix(data, expectedFileExtension: self.candidate.expectedFileExtension) {
                 self.handleRangeFailureLocked(tripCircuitBreaker: true, advanceHost: true)
                 return
             }

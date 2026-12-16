@@ -6587,8 +6587,12 @@ final class PeerInfoScreenNode: ViewControllerTracingNode, PeerInfoScreenNodePro
     }
     
     func openAvatarGallery(peer: EnginePeer, entries: [AvatarGalleryEntry], centralEntry: AvatarGalleryEntry?, animateTransition: Bool) {
-        let entriesPromise = Promise<[AvatarGalleryEntry]>(entries)
-        let galleryController = AvatarGalleryController(context: self.context, peer: peer, sourceCorners: .round, remoteEntries: entriesPromise, skipInitial: true, centralEntryIndex: centralEntry.flatMap { entries.firstIndex(of: $0) }, replaceRootController: { controller, ready in
+        let hasPendingVideoAvatar = entries.first?.videoRepresentations.isEmpty == true && (
+            entries.first?.representations.contains(where: { $0.representation.hasVideo }) == true ||
+            peer.profileImageRepresentations.contains(where: { $0.hasVideo })
+        )
+        let entriesPromise: Promise<[AvatarGalleryEntry]>? = hasPendingVideoAvatar ? nil : Promise<[AvatarGalleryEntry]>(entries)
+        let galleryController = AvatarGalleryController(context: self.context, peer: peer, sourceCorners: .round, remoteEntries: entriesPromise, skipInitial: !hasPendingVideoAvatar, centralEntryIndex: centralEntry.flatMap { entries.firstIndex(of: $0) }, replaceRootController: { controller, ready in
         })
         galleryController.openAvatarSetup = { [weak self] completion in
             self?.controller?.openAvatarForEditing(fromGallery: true, completion: { _ in

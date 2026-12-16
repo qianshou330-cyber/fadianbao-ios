@@ -312,8 +312,16 @@ public final class FdbAuthViewController: ViewController, UITextFieldDelegate {
             }
         }
         if #available(iOS 13.0, *) {
-            let viewStyle = self.displayNode.view.window?.traitCollection.userInterfaceStyle
-                ?? self.traitObserverView.traitCollection.userInterfaceStyle
+            let windowStyle = self.displayNode.view.window?.traitCollection.userInterfaceStyle
+            let observerStyle = self.traitObserverView.traitCollection.userInterfaceStyle
+            let viewStyle: UIUserInterfaceStyle
+            if let windowStyle, windowStyle != .unspecified {
+                viewStyle = windowStyle
+            } else if observerStyle != .unspecified {
+                viewStyle = observerStyle
+            } else {
+                viewStyle = UITraitCollection.current.userInterfaceStyle
+            }
             if viewStyle == .dark {
                 return true
             }
@@ -335,14 +343,6 @@ public final class FdbAuthViewController: ViewController, UITextFieldDelegate {
     }
 
     @objc private func appDidBecomeActiveForAppearance() {
-        if #available(iOS 13.0, *) {
-            let style = self.displayNode.view.window?.traitCollection.userInterfaceStyle
-                ?? self.traitObserverView.traitCollection.userInterfaceStyle
-            if style == .dark || style == .light {
-                self.applyResolvedAppearanceIfNeeded(isDark: style == .dark)
-                return
-            }
-        }
         self.applyResolvedAppearanceIfNeeded(isDark: self.currentResolvedIsDark())
     }
 

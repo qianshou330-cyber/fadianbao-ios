@@ -22,7 +22,6 @@ private struct LogoutOptionsItemArguments {
     let addAccount: () -> Void
     let setPasscode: () -> Void
     let clearCache: () -> Void
-    let changePhoneNumber: () -> Void
     let contactSupport: () -> Void
     let logout: () -> Void
 }
@@ -37,14 +36,13 @@ private enum LogoutOptionsEntry: ItemListNodeEntry, Equatable {
     case addAccount(PresentationTheme, String, String)
     case setPasscode(PresentationTheme, String, String)
     case clearCache(PresentationTheme, String, String)
-    case changePhoneNumber(PresentationTheme, String, String)
     case contactSupport(PresentationTheme, String, String)
     case logout(PresentationTheme, String)
     case logoutInfo(PresentationTheme, String)
     
     var section: ItemListSectionId {
         switch self {
-            case .alternativeHeader, .addAccount, .setPasscode, .clearCache, .changePhoneNumber, .contactSupport:
+            case .alternativeHeader, .addAccount, .setPasscode, .clearCache, .contactSupport:
                 return LogoutOptionsSection.options.rawValue
             case .logout, .logoutInfo:
                 return LogoutOptionsSection.logOut.rawValue
@@ -61,8 +59,6 @@ private enum LogoutOptionsEntry: ItemListNodeEntry, Equatable {
                 return 2
             case .clearCache:
                 return 3
-            case .changePhoneNumber:
-                return 4
             case .contactSupport:
                 return 5
             case .logout:
@@ -93,10 +89,6 @@ private enum LogoutOptionsEntry: ItemListNodeEntry, Equatable {
                 return ItemListDisclosureItem(presentationData: presentationData, systemStyle: .glass, icon: PresentationResourcesSettings.dataAndStorage, title: title, label: text, labelStyle: .multilineDetailText, sectionId: self.section, style: .blocks, disclosureStyle: .arrow, action: {
                     arguments.clearCache()
                 })
-            case let .changePhoneNumber(_, title, text):
-                return ItemListDisclosureItem(presentationData: presentationData, systemStyle: .glass, icon: PresentationResourcesSettings.changePhoneNumber, title: title, label: text, labelStyle: .multilineDetailText, sectionId: self.section, style: .blocks, disclosureStyle: .arrow, action: {
-                    arguments.changePhoneNumber()
-                })
             case let .contactSupport(_, title, text):
                 return ItemListDisclosureItem(presentationData: presentationData, systemStyle: .glass, icon: PresentationResourcesSettings.support, title: title, label: text, labelStyle: .multilineDetailText, sectionId: self.section, style: .blocks, disclosureStyle: .arrow, action: {
                     arguments.contactSupport()
@@ -121,7 +113,6 @@ private func logoutOptionsEntries(presentationData: PresentationData, canAddAcco
         entries.append(.setPasscode(presentationData.theme, presentationData.strings.LogoutOptions_SetPasscodeTitle, presentationData.strings.LogoutOptions_SetPasscodeText))
     }
     entries.append(.clearCache(presentationData.theme, presentationData.strings.LogoutOptions_ClearCacheTitle, presentationData.strings.LogoutOptions_ClearCacheText))
-    entries.append(.changePhoneNumber(presentationData.theme, presentationData.strings.LogoutOptions_ChangePhoneNumberTitle, presentationData.strings.LogoutOptions_ChangePhoneNumberText))
     entries.append(.contactSupport(presentationData.theme, presentationData.strings.LogoutOptions_ContactSupportTitle, presentationData.strings.LogoutOptions_ContactSupportText))
     entries.append(.logout(presentationData.theme, presentationData.strings.LogoutOptions_LogOut))
     entries.append(.logoutInfo(presentationData.theme, presentationData.strings.LogoutOptions_LogOutInfo))
@@ -137,6 +128,9 @@ public func logoutOptionsController(context: AccountContext, navigationControlle
     let logoutConfirmationDisposable = MetaDisposable()
     
     let arguments = LogoutOptionsItemArguments(addAccount: {
+        guard FdbFeatureFlags.shared.snapshot(for: context.account.id).allowMultiAccount else {
+            return
+        }
         let _ = (activeAccountsAndPeers(context: context)
         |> take(1)
         |> deliverOnMainQueue
@@ -156,16 +150,10 @@ public func logoutOptionsController(context: AccountContext, navigationControlle
             }
             
             if count >= maximumAvailableAccounts {
-                var replaceImpl: ((ViewController) -> Void)?
-                let controller = PremiumLimitScreen(context: context, subject: .accounts, count: Int32(count), action: {
-                    let controller = PremiumIntroScreen(context: context, source: .accounts)
-                    replaceImpl?(controller)
-                    return true
-                })
-                replaceImpl = { [weak controller] c in
-                    controller?.replace(with: c)
-                }
-                pushControllerImpl?(controller)
+                let presentationData = context.sharedContext.currentPresentationData.with { $0 }
+                presentControllerImpl?(textAlertController(context: context, title: nil, text: presentationData.strings.Premium_MaxAccountsFinalText("\(maximumAvailableAccounts)").string, actions: [
+                    TextAlertAction(type: .defaultAction, title: presentationData.strings.Common_OK, action: {})
+                ], parseMarkdown: true), nil)
             } else {
                 context.sharedContext.beginNewAuth(testingEnvironment: context.account.testingEnvironment)
                 
@@ -189,8 +177,6 @@ public func logoutOptionsController(context: AccountContext, navigationControlle
         pushControllerImpl?(StorageUsageScreen(context: context, makeStorageUsageExceptionsScreen: { category in
             return storageUsageExceptionsScreen(context: context, category: category)
         }))
-        dismissImpl?()
-    }, changePhoneNumber: {
         dismissImpl?()
     }, contactSupport: {
         let presentationData = context.sharedContext.currentPresentationData.with { $0 }
@@ -225,8 +211,9 @@ public func logoutOptionsController(context: AccountContext, navigationControlle
                 break
         }
         
+        let effectiveCanAddAccounts = canAddAccounts && FdbFeatureFlags.shared.snapshot(for: context.account.id).allowMultiAccount
         let controllerState = ItemListControllerState(presentationData: ItemListPresentationData(presentationData), title: .text(presentationData.strings.LogoutOptions_Title), leftNavigationButton: nil, rightNavigationButton: nil, backNavigationButton: ItemListBackButton(title: presentationData.strings.Common_Back))
-        let listState = ItemListNodeState(presentationData: ItemListPresentationData(presentationData), entries: logoutOptionsEntries(presentationData: presentationData, canAddAccounts: canAddAccounts, hasPasscode: hasPasscode), style: .blocks)
+        let listState = ItemListNodeState(presentationData: ItemListPresentationData(presentationData), entries: logoutOptionsEntries(presentationData: presentationData, canAddAccounts: effectiveCanAddAccounts, hasPasscode: hasPasscode), style: .blocks)
         
         return (controllerState, (listState, arguments))
     }

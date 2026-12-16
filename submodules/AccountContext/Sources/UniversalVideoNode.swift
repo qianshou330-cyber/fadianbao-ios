@@ -271,6 +271,9 @@ public final class UniversalVideoNode: ASDisplayNode {
     }
     
     public func pause() {
+        guard self.ownsContentNode else {
+            return
+        }
         self.manager.withUniversalVideoContent(id: self.content.id, { contentNode in
             if let contentNode = contentNode {
                 contentNode.pause()

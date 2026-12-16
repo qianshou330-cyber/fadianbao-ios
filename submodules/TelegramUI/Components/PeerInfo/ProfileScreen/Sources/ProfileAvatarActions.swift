@@ -42,7 +42,12 @@ final class ProfileAvatarActions {
         }
         let entries = list.galleryEntries
         let centralEntry = fromExpandedPhoto ? list.currentEntry : entries.first
-        let gallery = AvatarGalleryController(context: self.context, peer: peer, sourceCorners: fromExpandedPhoto ? .none : .round, remoteEntries: Promise<[AvatarGalleryEntry]>(entries), skipInitial: true, centralEntryIndex: centralEntry.flatMap { entries.firstIndex(of: $0) }, replaceRootController: { _, _ in
+        let hasPendingVideoAvatar = entries.first?.videoRepresentations.isEmpty == true && (
+            entries.first?.representations.contains(where: { $0.representation.hasVideo }) == true ||
+            peer.profileImageRepresentations.contains(where: { $0.hasVideo })
+        )
+        let entriesPromise: Promise<[AvatarGalleryEntry]>? = hasPendingVideoAvatar ? nil : Promise<[AvatarGalleryEntry]>(entries)
+        let gallery = AvatarGalleryController(context: self.context, peer: peer, sourceCorners: fromExpandedPhoto ? .none : .round, remoteEntries: entriesPromise, skipInitial: !hasPendingVideoAvatar, centralEntryIndex: centralEntry.flatMap { entries.firstIndex(of: $0) }, replaceRootController: { _, _ in
         })
         if peer.id == self.context.account.peerId {
             // My Profile's gallery (slice 7b): a photo added from it, a removed one leaves the list.

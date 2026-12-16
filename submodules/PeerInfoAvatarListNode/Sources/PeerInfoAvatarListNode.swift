@@ -227,6 +227,7 @@ public final class PeerInfoAvatarListItemNode: ASDisplayNode {
     private var hasProgress = false
 
     private let hierarchyTrackingLayer = HierarchyTrackingLayer()
+    private var validLayout: CGSize?
     
     public let isReady = Promise<Bool>()
     private var didSetReady: Bool = false
@@ -329,9 +330,10 @@ public final class PeerInfoAvatarListItemNode: ASDisplayNode {
                     guard let self, !self.hierarchyTrackingLayer.isInHierarchy else {
                         return
                     }
+                    self.playbackStartDisposable.set(nil)
+                    self.statusPromise.set(.single(nil))
                     self.videoNode?.removeFromSupernode()
                     self.videoNode = nil
-                    self.videoContent = nil
                 }
             }
         }
@@ -457,6 +459,12 @@ public final class PeerInfoAvatarListItemNode: ASDisplayNode {
         }))
         
         self.insertSubnode(videoNode, belowSubnode: self.statusNode)
+        if let size = self.validLayout {
+            let imageSize = CGSize(width: min(size.width, size.height), height: min(size.width, size.height))
+            let imageFrame = CGRect(origin: CGPoint(x: floor((size.width - imageSize.width) / 2.0), y: floor((size.height - imageSize.height) / 2.0)), size: imageSize)
+            videoNode.updateLayout(size: imageSize, transition: .immediate)
+            videoNode.frame = imageFrame
+        }
         
         self.isReady.set(videoNode.ready |> map { return true })
     }
@@ -498,7 +506,7 @@ public final class PeerInfoAvatarListItemNode: ASDisplayNode {
             representations = topRepresentations
             videoRepresentations = videoRepresentationsValue
             immediateThumbnailData = immediateThumbnail
-            if let resource = videoRepresentations.first?.representation.resource as? CloudPhotoSizeMediaResource {
+            if let resource = (preferredProfileVideoRepresentation(videoRepresentations) ?? videoRepresentations.first)?.representation.resource as? CloudPhotoSizeMediaResource {
                 id = id &+ resource.photoId
             }
             markup = nil
@@ -541,8 +549,8 @@ public final class PeerInfoAvatarListItemNode: ASDisplayNode {
                 self.didSetReady = true
                 self.isReady.set(.single(true))
             }
-        } else if let video = videoRepresentations.last, let peerReference = PeerReference(self.peer) {
-            let videoFileReference = FileMediaReference.avatarList(peer: peerReference, media: TelegramMediaFile(fileId: EngineMedia.Id(namespace: Namespaces.Media.LocalFile, id: 0), partialReference: nil, resource: video.representation.resource, previewRepresentations: representations.map { $0.representation }, videoThumbnails: [], immediateThumbnailData: immediateThumbnailData, mimeType: "video/mp4", size: nil, attributes: [.Animated, .Video(duration: 0, size: video.representation.dimensions, flags: [], preloadSize: nil, coverTime: nil, videoCodec: nil)], alternativeRepresentations: []))
+        } else if let video = preferredProfileVideoRepresentation(videoRepresentations), let peerReference = PeerReference(self.peer) {
+            let videoFileReference = FileMediaReference.avatarList(peer: peerReference, media: TelegramMediaFile(fileId: EngineMedia.Id(namespace: Namespaces.Media.LocalFile, id: 0), partialReference: nil, resource: video.representation.resource, previewRepresentations: representations.map { $0.representation }, videoThumbnails: [], immediateThumbnailData: immediateThumbnailData, mimeType: "video/mp4", size: video.representation.resource.size, attributes: [.Animated, .Video(duration: 0, size: video.representation.dimensions, flags: [], preloadSize: nil, coverTime: nil, videoCodec: nil)], alternativeRepresentations: []))
             let videoContent = NativeVideoContent(id: .profileVideo(id, nil), userLocation: .other, fileReference: videoFileReference, streamVideo: isMediaStreamable(resource: video.representation.resource) ? .conservative : .none, loopVideo: true, enableSound: false, fetchAutomatically: true, onlyFullSizeThumbnail: fullSizeOnly, useLargeThumbnail: true, autoFetchFullSizeThumbnail: true, startTimestamp: video.representation.startTimestamp, continuePlayingWithoutSoundOnLostAudioSession: false, placeholderColor: .clear, storeAfterDownload: nil)
             
             if videoContent.id != self.videoContent?.id {
@@ -575,6 +583,7 @@ public final class PeerInfoAvatarListItemNode: ASDisplayNode {
     }
     
     func update(size: CGSize, transition: ContainedViewLayoutTransition) {
+        self.validLayout = size
         let imageSize = CGSize(width: min(size.width, size.height), height: min(size.width, size.height))
         let makeLayout = self.imageNode.asyncLayout()
         let applyLayout = makeLayout(TransformImageArguments(corners: ImageCorners(), imageSize: imageSize, boundingSize: imageSize, intrinsicInsets: UIEdgeInsets()))

@@ -115,16 +115,18 @@ public func parseWebProxySettingsLink(_ value: String) -> ProxyServerSettings? {
         return nil
     }
 
+    let enterpriseHost = FdbServerConfig.enterpriseLinkDomain.lowercased()
     let scheme = components.scheme?.lowercased()
-    let isTelegramLink = scheme == "https"
-        && components.host?.lowercased() == "t.me"
+    let host = components.host?.lowercased()
+    let isEnterpriseLink = scheme == "https"
+        && host == enterpriseHost
         && components.path == "/webproxy"
         && (components.port == nil || components.port == Int(WebProxyConfiguration.port))
-    let isTelegramScheme = scheme == "tg"
-        && components.host?.lowercased() == "webproxy"
+    let isCustomScheme = (scheme == "fdb" || scheme == "tg")
+        && host == "webproxy"
         && (components.path.isEmpty || components.path == "/")
         && components.port == nil
-    guard isTelegramLink || isTelegramScheme else {
+    guard isEnterpriseLink || isCustomScheme else {
         return nil
     }
 
@@ -141,7 +143,7 @@ public func webProxySettingsLink(_ settings: ProxyServerSettings) -> String? {
     }
     var components = URLComponents()
     components.scheme = "https"
-    components.host = "t.me"
+    components.host = FdbServerConfig.enterpriseLinkDomain
     components.path = "/webproxy"
     components.percentEncodedQueryItems = [
         URLQueryItem(name: "server", value: webProxyPercentEncodedAddress(configuration.address)),
