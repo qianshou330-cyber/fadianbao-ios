@@ -40,6 +40,9 @@ public final class ChatAvatarNavigationNode: ASDisplayNode {
     private var communityAvatarBadgeIconView: GlassBackgroundView.ContentImageView?
     
     private var cachedDataDisposable = MetaDisposable()
+    private let fetchCachedDataDisposable = MetaDisposable()
+    private var cachedDataPeerId: EnginePeer.Id?
+    private var requestedCachedPeerDataKeys = Set<String>()
     private var hierarchyTrackingLayer: HierarchyTrackingLayer?
     
     private var trackingIsInHierarchy: Bool = false {
@@ -85,6 +88,7 @@ public final class ChatAvatarNavigationNode: ASDisplayNode {
     
     deinit {
         self.cachedDataDisposable.dispose()
+        self.fetchCachedDataDisposable.dispose()
     }
     
     override public func didLoad() {
@@ -225,34 +229,44 @@ public final class ChatAvatarNavigationNode: ASDisplayNode {
         }
         
         if let peer = peer, peer.profileImageRepresentations.contains(where: { $0.hasVideo }) || peer.isPremium {
-            self.cachedDataDisposable.set((context.account.postbox.peerView(id: peer.id)
-            |> deliverOnMainQueue).start(next: { [weak self] peerView in
-                guard let strongSelf = self else {
-                    return
-                }
-                let cachedPeerData = peerView.cachedData as? CachedUserData
-                var personalPhoto: TelegramMediaImage?
-                var profilePhoto: TelegramMediaImage?
-                var isKnown = false
-                
-                if let cachedPeerData = cachedPeerData {
-                    if case let .known(maybePersonalPhoto) = cachedPeerData.personalPhoto {
-                        personalPhoto = maybePersonalPhoto
+            if self.cachedDataPeerId != peer.id {
+                self.cachedDataPeerId = peer.id
+                self.fetchCachedDataDisposable.set(nil)
+                self.cachedDataDisposable.set((context.account.postbox.peerView(id: peer.id)
+                |> deliverOnMainQueue).start(next: { [weak self] peerView in
+                    guard let strongSelf = self else {
+                        return
+                    }
+                    let currentPeer = peerView.peers[peerView.peerId].flatMap(EnginePeer.init) ?? peer
+                    var personalPhoto: TelegramMediaImage?
+                    var profilePhoto: TelegramMediaImage?
+                    var isKnown = false
+                    
+                    if let cachedPeerData = peerView.cachedData as? CachedUserData {
+                        if case let .known(maybePersonalPhoto) = cachedPeerData.personalPhoto {
+                            personalPhoto = maybePersonalPhoto
+                            isKnown = true
+                        }
+                        if case let .known(maybePhoto) = cachedPeerData.photo {
+                            profilePhoto = maybePhoto
+                            isKnown = true
+                        }
+                        if profilePhoto == nil, case let .known(maybePhoto) = cachedPeerData.fallbackPhoto {
+                            profilePhoto = maybePhoto
+                            isKnown = true
+                        }
+                    } else if let cachedGroupData = peerView.cachedData as? CachedGroupData {
+                        profilePhoto = cachedGroupData.photo
+                        isKnown = true
+                    } else if let cachedChannelData = peerView.cachedData as? CachedChannelData {
+                        profilePhoto = cachedChannelData.photo
                         isKnown = true
                     }
-                    if case let .known(maybePhoto) = cachedPeerData.photo {
-                        profilePhoto = maybePhoto
-                        isKnown = true
-                    }
-                    if profilePhoto == nil, case let .known(maybePhoto) = cachedPeerData.fallbackPhoto {
-                        profilePhoto = maybePhoto
-                        isKnown = true
-                    }
-                }
-                
-                if isKnown {
+                    
                     let photo = personalPhoto ?? profilePhoto
-                    if let photo = photo, !photo.videoRepresentations.isEmpty || photo.emojiMarkup != nil {
+                    let hasAnimatedMedia = photo.map { !$0.videoRepresentations.isEmpty || $0.emojiMarkup != nil } ?? false
+                    
+                    if isKnown && hasAnimatedMedia, let photo = photo {
                         let videoNode: AvatarVideoNode
                         if let current = strongSelf.avatarVideoNode {
                             videoNode = current
@@ -261,7 +275,7 @@ public final class ChatAvatarNavigationNode: ASDisplayNode {
                             strongSelf.avatarNode.contentNode.addSubnode(videoNode)
                             strongSelf.avatarVideoNode = videoNode
                         }
-                        videoNode.update(peer: peer, photo: photo, size: CGSize(width: 37.0, height: 37.0))
+                        videoNode.update(peer: currentPeer, photo: photo, size: CGSize(width: 37.0, height: 37.0))
                         
                         if strongSelf.hierarchyTrackingLayer == nil {
                             let hierarchyTrackingLayer = HierarchyTrackingLayer()
@@ -280,24 +294,35 @@ public final class ChatAvatarNavigationNode: ASDisplayNode {
                             }
                             strongSelf.hierarchyTrackingLayer = hierarchyTrackingLayer
                             strongSelf.layer.addSublayer(hierarchyTrackingLayer)
+                            if strongSelf.isNodeLoaded && strongSelf.view.window != nil {
+                                strongSelf.trackingIsInHierarchy = true
+                            }
                         }
+                        strongSelf.updateVideoVisibility()
                     } else {
-                        if let avatarVideoNode = strongSelf.avatarVideoNode {
-                            avatarVideoNode.removeFromSupernode()
-                            strongSelf.avatarVideoNode = nil
+                        if isKnown {
+                            if let avatarVideoNode = strongSelf.avatarVideoNode {
+                                avatarVideoNode.removeFromSupernode()
+                                strongSelf.avatarVideoNode = nil
+                            }
+                            strongSelf.hierarchyTrackingLayer?.removeFromSuperlayer()
+                            strongSelf.hierarchyTrackingLayer = nil
+                            strongSelf.updateVideoVisibility()
                         }
-                        strongSelf.hierarchyTrackingLayer?.removeFromSuperlayer()
-                        strongSelf.hierarchyTrackingLayer = nil
+                        if currentPeer.profileImageRepresentations.contains(where: { $0.hasVideo }) {
+                            let resourceKey = currentPeer.largeProfileImage?.resource.id.stringRepresentation ?? "none"
+                            let fetchKey = "\(currentPeer.id.toInt64())_\(resourceKey)"
+                            if strongSelf.requestedCachedPeerDataKeys.insert(fetchKey).inserted {
+                                strongSelf.fetchCachedDataDisposable.set(context.engine.peers.fetchAndUpdateCachedPeerData(peerId: currentPeer.id).start())
+                            }
+                        }
                     }
-                    strongSelf.updateVideoVisibility()
-                } else {
-                    if let photo = peer.largeProfileImage, photo.hasVideo {
-                        let _ = context.engine.peers.fetchAndUpdateCachedPeerData(peerId: peer.id).start()
-                    }
-                }
-            }))
+                }))
+            }
         } else {
+            self.cachedDataPeerId = nil
             self.cachedDataDisposable.set(nil)
+            self.fetchCachedDataDisposable.set(nil)
             
             self.avatarVideoNode?.removeFromSupernode()
             self.avatarVideoNode = nil

@@ -6,10 +6,11 @@ final class FileDownload: NSObject, URLSessionDownloadDelegate {
     let fileSize: Int64?
     let isMedia: Bool
     
-    private var urlSession: URLSession!
+    private var urlSession: URLSession?
     private var completion: ((URL?, Error?) -> Void)?
     private var progressHandler: ((Double) -> Void)?
-    private var task: URLSessionDownloadTask!
+    private var task: URLSessionDownloadTask?
+    private var didFinish: Bool = false
     
     private let progressPromise = ValuePromise<Double>(0.0)
     var progressSignal: Signal<Double,  NoError> {
@@ -26,21 +27,49 @@ final class FileDownload: NSObject, URLSessionDownloadDelegate {
         super.init()
         
         let configuration = URLSessionConfiguration.default
-        self.urlSession = URLSession(configuration: configuration, delegate: self, delegateQueue: OperationQueue.main)
+        let session = URLSession(configuration: configuration, delegate: self, delegateQueue: OperationQueue.main)
+        self.urlSession = session
         
-        let downloadTask = self.urlSession.downloadTask(with: url)
-        downloadTask.resume()
+        let downloadTask = session.downloadTask(with: url)
         self.task = downloadTask
+        downloadTask.resume()
+    }
+    
+    deinit {
+        self.urlSession?.invalidateAndCancel()
+    }
+    
+    private func finish(location: URL?, error: Error?) {
+        guard !self.didFinish else {
+            return
+        }
+        self.didFinish = true
+        let completion = self.completion
+        self.completion = nil
+        self.progressHandler = nil
+        if error != nil {
+            self.urlSession?.invalidateAndCancel()
+        } else {
+            self.urlSession?.finishTasksAndInvalidate()
+        }
+        self.urlSession = nil
+        self.task = nil
+        completion?(location, error)
     }
     
     func cancel() {
-        self.task.cancel()
+        self.task?.cancel()
+        self.urlSession?.invalidateAndCancel()
+        self.finish(location: nil, error: NSError(domain: NSURLErrorDomain, code: NSURLErrorCancelled, userInfo: nil))
     }
     
     func urlSession(_ session: URLSession, downloadTask: URLSessionDownloadTask, didWriteData bytesWritten: Int64, totalBytesWritten: Int64, totalBytesExpectedToWrite: Int64) {
         var totalBytesExpectedToWrite = totalBytesExpectedToWrite
-        if totalBytesExpectedToWrite == -1, let fileSize = self.fileSize {
+        if totalBytesExpectedToWrite <= 0, let fileSize = self.fileSize, fileSize > 0 {
             totalBytesExpectedToWrite = fileSize
+        }
+        guard totalBytesExpectedToWrite > 0 else {
+            return
         }
         let progress = max(0.0, min(1.0, Double(totalBytesWritten) / Double(totalBytesExpectedToWrite)))
         self.progressHandler?(progress)
@@ -48,21 +77,30 @@ final class FileDownload: NSObject, URLSessionDownloadDelegate {
     }
     
     func urlSession(_ session: URLSession, downloadTask: URLSessionDownloadTask, didFinishDownloadingTo location: URL) {
-        self.completion?(location, nil)
+        self.finish(location: location, error: nil)
     }
     
     func urlSession(_ session: URLSession, task: URLSessionTask, didCompleteWithError error: Error?) {
         if let error = error {
-            self.completion?(nil, error)
+            self.finish(location: nil, error: error)
+        } else if !self.didFinish {
+            self.finish(location: nil, error: NSError(domain: NSURLErrorDomain, code: NSURLErrorUnknown, userInfo: nil))
+        } else {
+            self.urlSession?.finishTasksAndInvalidate()
+            self.urlSession = nil
+            self.task = nil
         }
     }
     
     static func getFileSize(url: String) -> Signal<Int64?, NoError> {
         if #available(iOS 13.0, *) {
-            guard let url = URL(string: url) else {
+            guard let parsedUrl = URL(string: url),
+                  let scheme = parsedUrl.scheme?.lowercased(),
+                  (scheme == "http" || scheme == "https"),
+                  parsedUrl.host != nil else {
                 return .single(nil)
             }
-            var request = URLRequest(url: url)
+            var request = URLRequest(url: parsedUrl)
             request.httpMethod = "HEAD"
             
             return Signal { subscriber in

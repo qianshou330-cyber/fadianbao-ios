@@ -41,6 +41,7 @@ import GlassBarButtonComponent
 import BundleIconComponent
 import LottieComponent
 import CryptoKit
+import Security
 import AlertComponent
 
 private let durgerKingBotIds: [Int64] = [5104055776, 2200339955]
@@ -963,20 +964,54 @@ public final class WebAppController: ViewController, AttachmentContainable {
             }
         }
 
+        private static func serverTrustLeafCertificateSHA256Hex(_ serverTrust: SecTrust) -> String? {
+            let leafCertificate: SecCertificate?
+            if #available(iOS 15.0, *) {
+                if let chain = SecTrustCopyCertificateChain(serverTrust) as? [SecCertificate], let first = chain.first {
+                    leafCertificate = first
+                } else {
+                    leafCertificate = nil
+                }
+            } else {
+                leafCertificate = nil
+            }
+            guard let certificate = leafCertificate else {
+                return nil
+            }
+            let derData = SecCertificateCopyData(certificate) as Data
+            guard !derData.isEmpty else {
+                return nil
+            }
+            let digest = SHA256.hash(data: derData)
+            return digest.map { String(format: "%02x", $0) }.joined()
+        }
+
         func webView(_ webView: WKWebView, didReceive challenge: URLAuthenticationChallenge, completionHandler: @escaping (URLSession.AuthChallengeDisposition, URLCredential?) -> Void) {
             if challenge.protectionSpace.authenticationMethod == NSURLAuthenticationMethodServerTrust,
                let serverTrust = challenge.protectionSpace.serverTrust {
                 let host = challenge.protectionSpace.host
                 let currentConfig = self.context.currentAppConfiguration.with { $0 }
-                let isAllowedHost: Bool
-                if case let .dictionary(dict) = currentConfig.data, dict["fdb_miniapp_insecure_hosts"] != nil {
-                    isAllowedHost = FdbFeatureFlags.isMiniappInsecureHostAllowed(host, in: currentConfig)
-                } else {
-                    isAllowedHost = FdbFeatureFlags.shared.isMiniappInsecureHostAllowed(host, accountId: self.context.account.id)
-                }
-                if isAllowedHost {
+                let policy = FdbFeatureFlags.miniappTlsPolicy(
+                    for: host,
+                    in: currentConfig,
+                    accountId: self.context.account.id
+                )
+                switch policy {
+                case let .pinned(expectedPins):
+                    if let leafHex = Self.serverTrustLeafCertificateSHA256Hex(serverTrust),
+                       expectedPins.contains(leafHex) {
+                        completionHandler(.useCredential, URLCredential(trust: serverTrust))
+                        return
+                    }
+                    Logger.shared.log("WebAppController", "TLS leaf certificate SHA-256 pin mismatch for host=\(host); failing closed")
+                    completionHandler(.performDefaultHandling, nil)
+                    return
+                case .insecureTransitionFallback:
+                    // R19-M5 locked transition fallback: only for explicitly whitelisted legacy hosts without a configured pin yet.
                     completionHandler(.useCredential, URLCredential(trust: serverTrust))
                     return
+                case .systemDefault:
+                    break
                 }
             }
             completionHandler(.performDefaultHandling, nil)
@@ -1094,6 +1129,83 @@ public final class WebAppController: ViewController, AttachmentContainable {
             self.loadErrorView?.isHidden = true
         }
 
+        private static func isSensitiveExternalUrlParamName(_ rawName: String) -> Bool {
+            var decoded = rawName.trimmingCharacters(in: .whitespacesAndNewlines)
+            for _ in 0 ..< 4 {
+                guard let next = decoded.removingPercentEncoding, next != decoded else {
+                    break
+                }
+                decoded = next
+            }
+            let lower = decoded.trimmingCharacters(in: CharacterSet(charactersIn: "?& ")).lowercased()
+            if lower.hasPrefix("tgwebapp") || lower.hasPrefix("tgwebauth") {
+                return true
+            }
+            switch lower {
+            case "token", "access_token", "auth_token", "autologin_token", "refresh_token", "id_token",
+                 "initdata", "init_data", "ws_ticket", "ticket", "session", "session_token", "auth":
+                return true
+            default:
+                return false
+            }
+        }
+
+        private static func filterSensitiveParamPairs(_ rawParamString: String) -> String {
+            let pairs = rawParamString.split(separator: "&", omittingEmptySubsequences: true)
+            let kept = pairs.filter { pair in
+                let namePart: Substring
+                if let eqIndex = pair.firstIndex(of: "=") {
+                    namePart = pair[..<eqIndex]
+                } else {
+                    namePart = pair
+                }
+                return !Self.isSensitiveExternalUrlParamName(String(namePart))
+            }
+            return kept.joined(separator: "&")
+        }
+
+        private static func sanitizedExternalSafariUrl(_ url: URL) -> String {
+            guard var components = URLComponents(url: url, resolvingAgainstBaseURL: false) else {
+                return url.absoluteString
+            }
+            if let queryItems = components.queryItems {
+                let filtered = queryItems.filter { !Self.isSensitiveExternalUrlParamName($0.name) }
+                components.queryItems = filtered.isEmpty ? nil : filtered
+            }
+            if let rawFragment = components.percentEncodedFragment ?? components.fragment, !rawFragment.isEmpty {
+                let hashParts = rawFragment.components(separatedBy: "#")
+                var sanitizedParts: [String] = []
+                for part in hashParts {
+                    if let qIndex = part.firstIndex(of: "?") {
+                        let routePrefix = String(part[..<qIndex])
+                        let querySuffix = String(part[part.index(after: qIndex)...])
+                        let keptQuery = Self.filterSensitiveParamPairs(querySuffix)
+                        if keptQuery.isEmpty {
+                            if !routePrefix.isEmpty {
+                                sanitizedParts.append(routePrefix)
+                            }
+                        } else {
+                            sanitizedParts.append("\(routePrefix)?\(keptQuery)")
+                        }
+                    } else if part.contains("=") {
+                        let kept = Self.filterSensitiveParamPairs(part)
+                        if !kept.isEmpty {
+                            sanitizedParts.append(kept)
+                        }
+                    } else if !part.isEmpty && !Self.isSensitiveExternalUrlParamName(part) {
+                        sanitizedParts.append(part)
+                    }
+                }
+                if sanitizedParts.isEmpty {
+                    components.fragment = nil
+                } else {
+                    let joined = sanitizedParts.joined(separator: "#")
+                    components.fragment = joined.removingPercentEncoding ?? joined
+                }
+            }
+            return components.url?.absoluteString ?? url.absoluteString
+        }
+
         private func openFailedUrlInSafari() {
             let candidateUrl = self.lastFailedUrl
                 ?? self.webView?.url
@@ -1104,10 +1216,11 @@ public final class WebAppController: ViewController, AttachmentContainable {
                   (scheme == "http" || scheme == "https") else {
                 return
             }
+            let sanitizedUrlString = Self.sanitizedExternalSafariUrl(url)
             self.context.sharedContext.openExternalUrl(
                 context: self.context,
                 urlContext: .generic,
-                url: url.absoluteString,
+                url: sanitizedUrlString,
                 forceExternal: true,
                 presentationData: self.context.sharedContext.currentPresentationData.with { $0 },
                 navigationController: nil,
@@ -3369,7 +3482,17 @@ public final class WebAppController: ViewController, AttachmentContainable {
                 return
             }
             
-            guard !fileName.contains("/") && fileName.lengthOfBytes(using: .utf8) < 256 && url.lengthOfBytes(using: .utf8) < 32768 else {
+            guard !fileName.isEmpty,
+                  !fileName.contains("/"),
+                  !fileName.contains("\\"),
+                  fileName != ".",
+                  fileName != "..",
+                  fileName.lengthOfBytes(using: .utf8) < 256,
+                  url.lengthOfBytes(using: .utf8) < 32768,
+                  let parsedDownloadUrl = URL(string: url),
+                  let downloadScheme = parsedDownloadUrl.scheme?.lowercased(),
+                  (downloadScheme == "http" || downloadScheme == "https"),
+                  parsedDownloadUrl.host != nil else {
                 let data: JSON = [
                     "status": "cancelled"
                 ]
@@ -3411,8 +3534,8 @@ public final class WebAppController: ViewController, AttachmentContainable {
                     return (fileSize, true)
                 }
             }
-            |> deliverOnMainQueue).start(next: { [weak self] fileSize, canDownload in
-                guard let self else {
+            |> deliverOnMainQueue).start(next: { [weak self, weak controller] fileSize, canDownload in
+                guard let self, let controller else {
                     return
                 }
                 guard canDownload else {
@@ -3460,6 +3583,16 @@ public final class WebAppController: ViewController, AttachmentContainable {
             guard let controller = self.controller else {
                 return
             }
+            guard let downloadUrl = URL(string: url),
+                  let downloadScheme = downloadUrl.scheme?.lowercased(),
+                  (downloadScheme == "http" || downloadScheme == "https"),
+                  downloadUrl.host != nil else {
+                let data: JSON = [
+                    "status": "cancelled"
+                ]
+                self.webView?.sendEvent(name: "file_download_requested", data: data.string)
+                return
+            }
             let data: JSON = [
                 "status": "downloading"
             ]
@@ -3467,7 +3600,7 @@ public final class WebAppController: ViewController, AttachmentContainable {
             
             var removeImpl: (() -> Void)?
             let fileDownload = FileDownload(
-                from: URL(string: url)!,
+                from: downloadUrl,
                 fileName: fileName,
                 fileSize: fileSize,
                 isMedia: isMedia,
@@ -3490,71 +3623,79 @@ public final class WebAppController: ViewController, AttachmentContainable {
                         undoText: self.presentationData.strings.WebApp_Download_Cancel
                     )
                 },
-                completion: { [weak self, controller] resultUrl, _ in
-                    if let resultUrl, let self {
-                        removeImpl?()
-                        
-                        let tooltipContent: UndoOverlayContent = .actionSucceeded(title: fileName, text: isMedia ? self.presentationData.strings.WebApp_Download_SavedToPhotos : self.presentationData.strings.WebApp_Download_SavedToFiles, cancel: nil, destructive: false)
-                        if isMedia {
-                            let saveToPhotos: (URL, Bool) -> Void = { url, isVideo in
-                                var fileExtension = (resultUrl.absoluteString as NSString).pathExtension
-                                if fileExtension.isEmpty {
-                                    fileExtension = "mp4"
+                completion: { [weak self, weak controller] resultUrl, _ in
+                    removeImpl?()
+                    guard let self else {
+                        return
+                    }
+                    guard let resultUrl else {
+                        self.fileDownloadTooltip?.dismissWithCommitAction()
+                        return
+                    }
+                    guard let controller else {
+                        return
+                    }
+                    
+                    let tooltipContent: UndoOverlayContent = .actionSucceeded(title: fileName, text: isMedia ? self.presentationData.strings.WebApp_Download_SavedToPhotos : self.presentationData.strings.WebApp_Download_SavedToFiles, cancel: nil, destructive: false)
+                    if isMedia {
+                        let saveToPhotos: (URL, Bool) -> Void = { url, isVideo in
+                            var fileExtension = (resultUrl.absoluteString as NSString).pathExtension
+                            if fileExtension.isEmpty {
+                                fileExtension = "mp4"
+                            }
+                            PHPhotoLibrary.shared().performChanges({
+                                if isVideo {
+                                    PHAssetChangeRequest.creationRequestForAssetFromVideo(atFileURL: url)
+                                } else {
+                                    if let fileData = try? Data(contentsOf: url) {
+                                        PHAssetCreationRequest.forAsset().addResource(with: .photo, data: fileData, options: nil)
+                                    }
                                 }
-                                PHPhotoLibrary.shared().performChanges({
-                                    if isVideo {
-                                        PHAssetChangeRequest.creationRequestForAssetFromVideo(atFileURL: url)
-                                    } else {
-                                        if let fileData = try? Data(contentsOf: url) {
-                                            PHAssetCreationRequest.forAsset().addResource(with: .photo, data: fileData, options: nil)
-                                        }
-                                    }
-                                }, completionHandler: { _, error in
-                                })
-                            }
-                            let isVideo = fileName.lowercased().hasSuffix(".mp4") || fileName.lowercased().hasSuffix(".mov")
-                            saveToPhotos(resultUrl, isVideo)
-                                               
-                            if let tooltip = self.fileDownloadTooltip {
-                                tooltip.content = tooltipContent
-                            } else {
-                                let tooltipController = UndoOverlayController(
-                                    presentationData: self.presentationData,
-                                    content: tooltipContent,
-                                    elevatedLayout: false,
-                                    position: .top,
-                                    action: { _ in
-                                        return true
-                                    }
-                                )
-                                controller.present(tooltipController, in: .current)
-                            }
-                        } else {
-                            if let tooltip = self.fileDownloadTooltip {
-                                tooltip.dismissWithCommitAction()
-                            }
-                            
-                            let tempFile = EngineTempBox.shared.file(path: resultUrl.absoluteString, fileName: fileName)
-                            let url = URL(fileURLWithPath: tempFile.path)
-                            try? FileManager.default.copyItem(at: resultUrl, to: url)
-                            
-                            let pickerController = legacyICloudFilePicker(theme: self.presentationData.theme, mode: .export, url: url, documentTypes: [], forceDarkTheme: false, dismissed: {}, completion: { [weak self, weak controller] urls in
-                                guard let self, let controller, !urls.isEmpty else {
-                                    return
-                                }
-                                let tooltipController = UndoOverlayController(
-                                    presentationData: self.presentationData,
-                                    content: tooltipContent,
-                                    elevatedLayout: false,
-                                    position: .top,
-                                    action: { _ in
-                                        return true
-                                    }
-                                )
-                                controller.present(tooltipController, in: .current)
+                            }, completionHandler: { _, error in
                             })
-                            controller.present(pickerController, in: .window(.root))
                         }
+                        let isVideo = fileName.lowercased().hasSuffix(".mp4") || fileName.lowercased().hasSuffix(".mov")
+                        saveToPhotos(resultUrl, isVideo)
+                                           
+                        if let tooltip = self.fileDownloadTooltip {
+                            tooltip.content = tooltipContent
+                        } else {
+                            let tooltipController = UndoOverlayController(
+                                presentationData: self.presentationData,
+                                content: tooltipContent,
+                                elevatedLayout: false,
+                                position: .top,
+                                action: { _ in
+                                    return true
+                                }
+                            )
+                            controller.present(tooltipController, in: .current)
+                        }
+                    } else {
+                        if let tooltip = self.fileDownloadTooltip {
+                            tooltip.dismissWithCommitAction()
+                        }
+                        
+                        let tempFile = EngineTempBox.shared.file(path: resultUrl.absoluteString, fileName: fileName)
+                        let url = URL(fileURLWithPath: tempFile.path)
+                        try? FileManager.default.copyItem(at: resultUrl, to: url)
+                        
+                        let pickerController = legacyICloudFilePicker(theme: self.presentationData.theme, mode: .export, url: url, documentTypes: [], forceDarkTheme: false, dismissed: {}, completion: { [weak self, weak controller] urls in
+                            guard let self, let controller, !urls.isEmpty else {
+                                return
+                            }
+                            let tooltipController = UndoOverlayController(
+                                presentationData: self.presentationData,
+                                content: tooltipContent,
+                                elevatedLayout: false,
+                                position: .top,
+                                action: { _ in
+                                    return true
+                                }
+                            )
+                            controller.present(tooltipController, in: .current)
+                        })
+                        controller.present(pickerController, in: .window(.root))
                     }
                 }
             )

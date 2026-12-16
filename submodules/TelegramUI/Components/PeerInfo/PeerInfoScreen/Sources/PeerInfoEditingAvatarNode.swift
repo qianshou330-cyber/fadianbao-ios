@@ -77,8 +77,11 @@ final class PeerInfoEditingAvatarNode: ASDisplayNode {
         }
         videoNode.isHidden = true
         videoNode.seek(self.videoStartTimestamp ?? 0.0)
-        Queue.mainQueue().after(0.15) {
-            videoNode.isHidden = false
+        if videoNode.canAttachContent {
+            videoNode.play()
+        }
+        Queue.mainQueue().after(0.15) { [weak videoNode] in
+            videoNode?.isHidden = false
         }
     }
     
@@ -147,7 +150,7 @@ final class PeerInfoEditingAvatarNode: ASDisplayNode {
                     videoRepresentations = videoRepresentationsValue
                     immediateThumbnailData = immediateThumbnail
                     videoId = peer.id.id._internalGetInt64Value()
-                    if let resource = videoRepresentations.first?.representation.resource as? CloudPhotoSizeMediaResource {
+                    if let resource = (preferredProfileVideoRepresentation(videoRepresentations) ?? videoRepresentations.first)?.representation.resource as? CloudPhotoSizeMediaResource {
                         videoId = videoId &+ resource.photoId
                     }
                     markup = nil
@@ -190,7 +193,8 @@ final class PeerInfoEditingAvatarNode: ASDisplayNode {
                 
                 let videoFileReference = FileMediaReference.avatarList(peer: peerReference, media: TelegramMediaFile(fileId: EngineMedia.Id(namespace: Namespaces.Media.LocalFile, id: 0), partialReference: nil, resource: video.representation.resource, previewRepresentations: representations.map { $0.representation }, videoThumbnails: [], immediateThumbnailData: immediateThumbnailData, mimeType: "video/mp4", size: video.representation.resource.size, attributes: [.Animated, .Video(duration: 0, size: video.representation.dimensions, flags: [], preloadSize: nil, coverTime: nil, videoCodec: nil)], alternativeRepresentations: []))
                 let videoContent = NativeVideoContent(id: .profileVideo(videoId, nil), userLocation: .other, fileReference: videoFileReference, streamVideo: isMediaStreamable(resource: video.representation.resource) ? .conservative : .none, loopVideo: true, enableSound: false, fetchAutomatically: true, onlyFullSizeThumbnail: false, useLargeThumbnail: true, autoFetchFullSizeThumbnail: true, startTimestamp: video.representation.startTimestamp, continuePlayingWithoutSoundOnLostAudioSession: false, placeholderColor: .clear, captureProtected: peer.isCopyProtectionEnabled, storeAfterDownload: nil)
-                if videoContent.id != self.videoContent?.id {
+                let isSameContent = videoContent.id == self.videoContent?.id && self.videoContent?.fileReference.media.resource.id == video.representation.resource.id
+                if !isSameContent || self.videoNode == nil {
                     self.videoNode?.removeFromSupernode()
                     
                     let mediaManager = self.context.sharedContext.mediaManager
@@ -199,16 +203,6 @@ final class PeerInfoEditingAvatarNode: ASDisplayNode {
                     self.videoStartTimestamp = video.representation.startTimestamp
                     self.videoContent = videoContent
                     self.videoNode = videoNode
-                    
-                    let maskPath: UIBezierPath
-                    if isForum {
-                        maskPath = UIBezierPath(roundedRect: CGRect(origin: CGPoint(), size: self.avatarNode.frame.size), cornerRadius: avatarCornerRadius)
-                    } else {
-                        maskPath = UIBezierPath(ovalIn: CGRect(origin: CGPoint(), size: self.avatarNode.frame.size))
-                    }
-                    let shape = CAShapeLayer()
-                    shape.path = maskPath.cgPath
-                    videoNode.layer.mask = shape
                     
                     self.avatarNode.contentNode.addSubnode(videoNode)
                 }
@@ -227,12 +221,18 @@ final class PeerInfoEditingAvatarNode: ASDisplayNode {
                     }
                 }
             }
-        } else if let videoNode = self.videoNode {
-            self.videoStartTimestamp = nil
-            self.videoContent = nil
-            self.videoNode = nil
-            
-            videoNode.removeFromSupernode()
+        } else {
+            if let markupNode = self.markupNode {
+                self.markupNode = nil
+                markupNode.removeFromSupernode()
+            }
+            if let videoNode = self.videoNode {
+                self.videoStartTimestamp = nil
+                self.videoContent = nil
+                self.videoNode = nil
+                
+                videoNode.removeFromSupernode()
+            }
         }
         
         if let markupNode = self.markupNode {
@@ -241,13 +241,29 @@ final class PeerInfoEditingAvatarNode: ASDisplayNode {
         }
         
         if let videoNode = self.videoNode {
+            let maskPath: UIBezierPath
+            if isForum {
+                maskPath = UIBezierPath(roundedRect: CGRect(origin: CGPoint(), size: self.avatarNode.bounds.size), cornerRadius: avatarCornerRadius)
+            } else {
+                maskPath = UIBezierPath(ovalIn: CGRect(origin: CGPoint(), size: self.avatarNode.bounds.size))
+            }
+            let shape = (videoNode.layer.mask as? CAShapeLayer) ?? CAShapeLayer()
+            shape.path = maskPath.cgPath
+            if videoNode.layer.mask !== shape {
+                videoNode.layer.mask = shape
+            }
+
             if self.canAttachVideo {
                 videoNode.updateLayout(size: self.avatarNode.bounds.size, transition: .immediate)
             }
             videoNode.frame = self.avatarNode.bounds
             
-            if isEditing != videoNode.canAttachContent {
-                videoNode.canAttachContent = isEditing && self.canAttachVideo
+            let shouldAttach = isEditing && self.canAttachVideo
+            if videoNode.canAttachContent != shouldAttach {
+                videoNode.canAttachContent = shouldAttach
+                if shouldAttach {
+                    videoNode.play()
+                }
             }
         }
     }

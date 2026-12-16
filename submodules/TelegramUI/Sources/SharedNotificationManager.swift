@@ -171,30 +171,46 @@ public final class SharedNotificationManager {
         }
         var decryptedNotifications: [(Account, Bool, [AnyHashable: Any])] = []
         for notification in self.notifications {
-            if let accountIdString = notification.dict["accountId"] as? String, let accountId = Int64(accountIdString) {
+            if let accountId = notificationInt64(notification.dict["accountId"]) {
                 inner: for (account, isCurrent, _) in accountsAndKeys {
                     if account.id.int64 == accountId {
                         decryptedNotifications.append((account, isCurrent, notification.dict))
                         break inner
                     }
                 }
-            } else {
-                if var encryptedPayload = notification.dict["p"] as? String {
-                    encryptedPayload = encryptedPayload.replacingOccurrences(of: "-", with: "+")
-                    encryptedPayload = encryptedPayload.replacingOccurrences(of: "_", with: "/")
-                    while encryptedPayload.count % 4 != 0 {
-                        encryptedPayload.append("=")
-                    }
-                    if let data = Data(base64Encoded: encryptedPayload) {
-                        inner: for (account, isCurrent, key) in accountsAndKeys {
-                            if let decryptedData = decryptedNotificationPayload(key: key, data: data) {
-                                if let decryptedDict = (try? JSONSerialization.jsonObject(with: decryptedData, options: [])) as? [AnyHashable: Any] {
-                                    decryptedNotifications.append((account, isCurrent, decryptedDict))
-                                }
-                                break inner
+            } else if var encryptedPayload = notification.dict["p"] as? String {
+                encryptedPayload = encryptedPayload.replacingOccurrences(of: "-", with: "+")
+                encryptedPayload = encryptedPayload.replacingOccurrences(of: "_", with: "/")
+                while encryptedPayload.count % 4 != 0 {
+                    encryptedPayload.append("=")
+                }
+                if let data = Data(base64Encoded: encryptedPayload) {
+                    inner: for (account, isCurrent, key) in accountsAndKeys {
+                        if let decryptedData = decryptedNotificationPayload(key: key, data: data) {
+                            if let decryptedDict = (try? JSONSerialization.jsonObject(with: decryptedData, options: [])) as? [AnyHashable: Any] {
+                                decryptedNotifications.append((account, isCurrent, decryptedDict))
                             }
+                            break inner
                         }
                     }
+                }
+            } else if let userId = notificationInt64(notification.dict["userId"]) {
+                inner: for (account, isCurrent, _) in accountsAndKeys {
+                    if account.peerId.id._internalGetInt64Value() == userId {
+                        decryptedNotifications.append((account, isCurrent, notification.dict))
+                        break inner
+                    }
+                }
+            } else if notification.dict["from_id"] != nil
+                || notification.dict["chat_id"] != nil
+                || notification.dict["channel_id"] != nil
+                || notification.dict["msg_id"] != nil
+                || notification.dict["max_id"] != nil
+                || notification.dict["call_id"] != nil
+                || notification.dict["group_call_id"] != nil
+                || notification.dict["loc-key"] != nil {
+                if let target = accountsAndKeys.first(where: { $0.1 }) ?? accountsAndKeys.first {
+                    decryptedNotifications.append((target.0, target.1, notification.dict))
                 }
             }
         }
@@ -255,15 +271,12 @@ public final class SharedNotificationManager {
                     shouldPollState = true
                 } else if locKey == "MESSAGE_DELETED" {
                     var peerId: EnginePeer.Id?
-                    if let fromId = payload["from_id"] {
-                        let fromIdValue = fromId as! NSString
-                        peerId = EnginePeer.Id(namespace: Namespaces.Peer.CloudUser, id: EnginePeer.Id.Id._internalFromInt64Value(Int64(fromIdValue as String) ?? 0))
-                    } else if let fromId = payload["chat_id"] {
-                        let fromIdValue = fromId as! NSString
-                        peerId = EnginePeer.Id(namespace: Namespaces.Peer.CloudGroup, id: EnginePeer.Id.Id._internalFromInt64Value(Int64(fromIdValue as String) ?? 0))
-                    } else if let fromId = payload["channel_id"] {
-                        let fromIdValue = fromId as! NSString
-                        peerId = EnginePeer.Id(namespace: Namespaces.Peer.CloudChannel, id: EnginePeer.Id.Id._internalFromInt64Value(Int64(fromIdValue as String) ?? 0))
+                    if let fromIdValue = notificationInt64(payload["from_id"]) {
+                        peerId = EnginePeer.Id(namespace: Namespaces.Peer.CloudUser, id: EnginePeer.Id.Id._internalFromInt64Value(fromIdValue))
+                    } else if let chatIdValue = notificationInt64(payload["chat_id"]) {
+                        peerId = EnginePeer.Id(namespace: Namespaces.Peer.CloudGroup, id: EnginePeer.Id.Id._internalFromInt64Value(chatIdValue))
+                    } else if let channelIdValue = notificationInt64(payload["channel_id"]) {
+                        peerId = EnginePeer.Id(namespace: Namespaces.Peer.CloudChannel, id: EnginePeer.Id.Id._internalFromInt64Value(channelIdValue))
                     }
                     if let peerId = peerId {
                         if let messageIds = payload["messages"] as? String {
@@ -319,54 +332,41 @@ public final class SharedNotificationManager {
                     
                     shouldPollState = true
                     
-                    if let fromId = payload["from_id"] {
-                        let fromIdValue = fromId as! NSString
-                        peerId = EnginePeer.Id(namespace: Namespaces.Peer.CloudUser, id: EnginePeer.Id.Id._internalFromInt64Value(Int64(fromIdValue as String) ?? 0))
-                    } else if let fromId = payload["chat_id"] {
-                        let fromIdValue = fromId as! NSString
-                        peerId = EnginePeer.Id(namespace: Namespaces.Peer.CloudGroup, id: EnginePeer.Id.Id._internalFromInt64Value(Int64(fromIdValue as String) ?? 0))
-                    } else if let fromId = payload["channel_id"] {
-                        let fromIdValue = fromId as! NSString
-                        peerId = EnginePeer.Id(namespace: Namespaces.Peer.CloudChannel, id: EnginePeer.Id.Id._internalFromInt64Value(Int64(fromIdValue as String) ?? 0))
+                    if let fromIdValue = notificationInt64(payload["from_id"]) {
+                        peerId = EnginePeer.Id(namespace: Namespaces.Peer.CloudUser, id: EnginePeer.Id.Id._internalFromInt64Value(fromIdValue))
+                    } else if let chatIdValue = notificationInt64(payload["chat_id"]) {
+                        peerId = EnginePeer.Id(namespace: Namespaces.Peer.CloudGroup, id: EnginePeer.Id.Id._internalFromInt64Value(chatIdValue))
+                    } else if let channelIdValue = notificationInt64(payload["channel_id"]) {
+                        peerId = EnginePeer.Id(namespace: Namespaces.Peer.CloudChannel, id: EnginePeer.Id.Id._internalFromInt64Value(channelIdValue))
                     }
                     
-                    if let msgId = payload["msg_id"] {
-                        let msgIdValue = msgId as! NSString
+                    if let msgIdValue = notificationInt64(payload["msg_id"]), let msgIdInt32 = Int32(exactly: msgIdValue) {
                         if let peerId = peerId {
-                            notificationRequestId = .messageId(EngineMessage.Id(peerId: peerId, namespace: Namespaces.Message.Cloud, id: Int32(msgIdValue.intValue)))
+                            notificationRequestId = .messageId(EngineMessage.Id(peerId: peerId, namespace: Namespaces.Message.Cloud, id: msgIdInt32))
                         }
-                    } else if let randomId = payload["random_id"] {
-                        let randomIdValue = randomId as! NSString
+                    } else if let randomIdValue = notificationInt64(payload["random_id"]) {
                         var peerId: EnginePeer.Id?
-                        if let encryptionIdString = payload["encryption_id"] as? String, let encryptionId = Int64(encryptionIdString) {
+                        if let encryptionId = notificationInt64(payload["encryption_id"]) {
                             peerId = EnginePeer.Id(namespace: Namespaces.Peer.SecretChat, id: EnginePeer.Id.Id._internalFromInt64Value(encryptionId))
                         }
-                        notificationRequestId = .globallyUniqueId(randomIdValue.longLongValue, peerId)
+                        notificationRequestId = .globallyUniqueId(randomIdValue, peerId)
                     } else {
                         shouldPollState = true
                     }
                 }
-            } else if let _ = payload["max_id"] {
+            } else if let maxIdValue = notificationInt64(payload["max_id"]) {
                 var peerId: EnginePeer.Id?
                 
-                if let fromId = payload["from_id"] {
-                    let fromIdValue = fromId as! NSString
-                    peerId = EnginePeer.Id(namespace: Namespaces.Peer.CloudUser, id: EnginePeer.Id.Id._internalFromInt64Value(Int64(fromIdValue as String) ?? 0))
-                } else if let fromId = payload["chat_id"] {
-                    let fromIdValue = fromId as! NSString
-                    peerId = EnginePeer.Id(namespace: Namespaces.Peer.CloudGroup, id: EnginePeer.Id.Id._internalFromInt64Value(Int64(fromIdValue as String) ?? 0))
-                } else if let fromId = payload["channel_id"] {
-                    let fromIdValue = fromId as! NSString
-                    peerId = EnginePeer.Id(namespace: Namespaces.Peer.CloudChannel, id: EnginePeer.Id.Id._internalFromInt64Value(Int64(fromIdValue as String) ?? 0))
+                if let fromIdValue = notificationInt64(payload["from_id"]) {
+                    peerId = EnginePeer.Id(namespace: Namespaces.Peer.CloudUser, id: EnginePeer.Id.Id._internalFromInt64Value(fromIdValue))
+                } else if let chatIdValue = notificationInt64(payload["chat_id"]) {
+                    peerId = EnginePeer.Id(namespace: Namespaces.Peer.CloudGroup, id: EnginePeer.Id.Id._internalFromInt64Value(chatIdValue))
+                } else if let channelIdValue = notificationInt64(payload["channel_id"]) {
+                    peerId = EnginePeer.Id(namespace: Namespaces.Peer.CloudChannel, id: EnginePeer.Id.Id._internalFromInt64Value(channelIdValue))
                 }
                 
-                if let peerId = peerId {
-                    if let msgId = payload["max_id"] {
-                        let msgIdValue = msgId as! NSString
-                        if msgIdValue.intValue != 0 {
-                            readMessageId = EngineMessage.Id(peerId: peerId, namespace: Namespaces.Message.Cloud, id: Int32(msgIdValue.intValue))
-                        }
-                    }
+                if let peerId = peerId, maxIdValue != 0, let maxIdInt32 = Int32(exactly: maxIdValue) {
+                    readMessageId = EngineMessage.Id(peerId: peerId, namespace: Namespaces.Message.Cloud, id: maxIdInt32)
                 }
             }
             

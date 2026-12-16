@@ -789,12 +789,7 @@ private func extractAccountManagerState(records: AccountRecordsView<TelegramAcco
                 CallSessionManagerImplementationVersion(version: version, supportsVideo: supportsVideo)
             },
             appData: self.regularDeviceToken.get() |> map { token in
-                let tokenEnvironment: String
-                #if DEBUG
-                tokenEnvironment = "sandbox"
-                #else
-                tokenEnvironment = "production"
-                #endif
+                let tokenEnvironment: String = FdbPushDiagnostics.shared.isApnsSandbox ? "sandbox" : "production"
                 
                 let data = buildConfig.bundleData(withAppToken: token, tokenType: "apns", tokenEnvironment: tokenEnvironment, signatureDict: [:])
                 if let data = data, let _ = String(data: data, encoding: .utf8) {
@@ -2447,11 +2442,13 @@ private func extractAccountManagerState(records: AccountRecordsView<TelegramAcco
     
     func application(_ application: UIApplication, didRegisterForRemoteNotificationsWithDeviceToken deviceToken: Data) {
         Logger.shared.log("App \(self.episodeId)", "register for notifications: didRegisterForRemoteNotificationsWithDeviceToken (len: \(deviceToken.count))")
+        FdbPushDiagnostics.shared.recordRegistrationSuccess()
         self.notificationTokenPromise.set(.single(deviceToken))
     }
     
     func application(_ application: UIApplication, didFailToRegisterForRemoteNotificationsWithError error: Error) {
         Logger.shared.log("App \(self.episodeId)", "register for notifications: didFailToRegisterForRemoteNotificationsWithError (error: \(error))")
+        FdbPushDiagnostics.shared.recordRegistrationFailure(error: error)
     }
     
     func application(_ application: UIApplication, didReceiveRemoteNotification userInfo: [AnyHashable : Any], fetchCompletionHandler completionHandler: @escaping (UIBackgroundFetchResult) -> Void) {
@@ -2493,7 +2490,18 @@ private func extractAccountManagerState(records: AccountRecordsView<TelegramAcco
             return
         }
 
-        if userInfo["p"] == nil {
+        let hasEncryptedPayload = userInfo["p"] != nil
+        let hasPlaintextPushPayload = userInfo["accountId"] != nil
+            || userInfo["userId"] != nil
+            || userInfo["from_id"] != nil
+            || userInfo["chat_id"] != nil
+            || userInfo["channel_id"] != nil
+            || userInfo["msg_id"] != nil
+            || userInfo["max_id"] != nil
+            || userInfo["call_id"] != nil
+            || userInfo["group_call_id"] != nil
+            || userInfo["loc-key"] != nil
+        if !hasEncryptedPayload && !hasPlaintextPushPayload {
             completionHandler(.noData)
             return
         }
@@ -3448,25 +3456,33 @@ private func extractAccountManagerState(records: AccountRecordsView<TelegramAcco
             return
         }
 
-        let isIncomingCallNotification = notificationContent.categoryIdentifier == "incomingCall"
-            || notificationContent.userInfo["call_id"] != nil
-            || notificationContent.userInfo["group_call_id"] != nil
-            || (((notificationContent.userInfo["aps"] as? [AnyHashable: Any])?["alert"] as? [AnyHashable: Any])?["loc-key"] as? String == "PHONE_CALL_REQUEST")
+        let syncDecrypted = decryptNotificationPayloadSync(userInfo: notificationContent.userInfo, accountManagerState: self.accountManagerState)
+        let initialPayload: [AnyHashable: Any]
+        if let syncDecrypted {
+            initialPayload = mergeNotificationPayload(base: notificationContent.userInfo, decrypted: syncDecrypted.payload)
+        } else {
+            initialPayload = notificationContent.userInfo
+        }
+        let initialIsIncomingCall = isIncomingCallNotificationPayload(initialPayload, categoryIdentifier: notificationContent.categoryIdentifier)
+        let hasInitialPeerOrEncryptedPayload = peerIdFromPayload(initialPayload) != nil || notificationContent.userInfo["p"] != nil
         
         // Taken before anything asynchronous (UIKit calls this on the main thread): the chats left open must not read until
         // the notification's chat has replaced them.
         var chatReadHold: NotificationOpenChatReadHold?
-        if !isIncomingCallNotification, response.actionIdentifier == UNNotificationDefaultActionIdentifier, notificationContent.userInfo["url"] == nil, peerIdFromNotification(response.notification) != nil {
+        if !initialIsIncomingCall, response.actionIdentifier == UNNotificationDefaultActionIdentifier, initialPayload["url"] == nil, hasInitialPeerOrEncryptedPayload {
             let chats = self.chatsOnScreen()
             if !chats.isEmpty {
                 chatReadHold = NotificationOpenChatReadHold(hold: self.chatReadHold, chats: chats)
             }
             Logger.shared.log("App \(self.episodeId)", "notification open: holding reads of \(chats.count) chat(s) on screen (active: \(self.isActiveValue))")
         }
-        let _ = (accountIdFromNotification(response.notification, sharedContext: self.sharedContextPromise.get())
-        |> deliverOnMainQueue).start(next: { accountId in
+        let _ = (resolveNotificationAccountAndPayload(response.notification, accountManagerState: self.accountManagerState, sharedContext: self.sharedContextPromise.get())
+        |> take(1)
+        |> deliverOnMainQueue).start(next: { accountId, resolvedPayload in
+            let isIncomingCallNotification = isIncomingCallNotificationPayload(resolvedPayload, categoryIdentifier: notificationContent.categoryIdentifier)
             if response.actionIdentifier == UNNotificationDefaultActionIdentifier {
                 if isIncomingCallNotification {
+                    chatReadHold?.dispose()
                     let _ = (self.sharedContextPromise.get()
                     |> take(1)
                     |> deliverOnMainQueue).start(next: { sharedApplicationContext in
@@ -3485,22 +3501,23 @@ private func extractAccountManagerState(records: AccountRecordsView<TelegramAcco
                     completionHandler()
                     return
                 }
-                if let dataUrl = notificationContent.userInfo["url"] as? String {
+                if let dataUrl = resolvedPayload["url"] as? String {
+                    chatReadHold?.dispose()
                     if let url = URL(string: dataUrl) {
                         self.openUrlWhenReady(accountId: accountId, url: url, external: true)
                     }
-                } else {
-                    if let (peerId, threadId) = peerIdFromNotification(response.notification) {
-                        var messageId: MessageId? = nil
-                        if notificationContent.categoryIdentifier == "c" || notificationContent.categoryIdentifier == "t" {
-                            messageId = messageIdFromNotification(peerId: peerId, notification: response.notification)
-                        }
-                        let storyId = storyIdFromNotification(peerId: peerId, notification: response.notification)
-                        self.openChatWhenReady(accountId: accountId, peerId: peerId, threadId: threadId, messageId: messageId, storyId: storyId, chatReadHold: chatReadHold)
+                } else if let (peerId, threadId) = peerIdFromPayload(resolvedPayload) {
+                    var messageId: MessageId? = nil
+                    if notificationContent.categoryIdentifier == "c" || notificationContent.categoryIdentifier == "t" || resolvedPayload["msg_id"] != nil {
+                        messageId = messageIdFromPayload(peerId: peerId, payload: resolvedPayload)
                     }
+                    let storyId = storyIdFromPayload(peerId: peerId, payload: resolvedPayload)
+                    self.openChatWhenReady(accountId: accountId, peerId: peerId, threadId: threadId, messageId: messageId, storyId: storyId, chatReadHold: chatReadHold)
+                } else {
+                    chatReadHold?.dispose()
                 }
                 completionHandler()
-            } else if response.actionIdentifier == "reply", let (peerId, threadId) = peerIdFromNotification(response.notification), let accountId = accountId {
+            } else if response.actionIdentifier == "reply", let (peerId, threadId) = peerIdFromPayload(resolvedPayload), let accountId = accountId {
                 guard let response = response as? UNTextInputNotificationResponse, !response.userText.isEmpty else {
                     completionHandler()
                     return
@@ -3523,7 +3540,7 @@ private func extractAccountManagerState(records: AccountRecordsView<TelegramAcco
                     |> take(1)
                     |> deliverOnMainQueue
                     |> mapToSignal { account -> Signal<Void, NoError> in
-                        if let messageId = messageIdFromNotification(peerId: peerId, notification: response.notification) {
+                        if let messageId = messageIdFromPayload(peerId: peerId, payload: resolvedPayload) {
                             let _ = TelegramEngine(account: account).messages.applyMaxReadMessageIdInteractively(messageId: messageId).start()
                         }
                         var replyToMessageId: MessageId?
@@ -3568,6 +3585,7 @@ private func extractAccountManagerState(records: AccountRecordsView<TelegramAcco
                 }).start())
                 self.replyFromNotificationsDisposables.add(disposable)
             } else {
+                chatReadHold?.dispose()
                 completionHandler()
             }
         })
@@ -3827,21 +3845,69 @@ private func notificationPayloadKey(data: Data) -> Data? {
     return data.subdata(in: 0 ..< 8)
 }
 
+private func decodeEncryptedNotificationPayload(_ rawEncrypted: String) -> Data? {
+    var encryptedPayload = rawEncrypted.replacingOccurrences(of: "-", with: "+")
+    encryptedPayload = encryptedPayload.replacingOccurrences(of: "_", with: "/")
+    while encryptedPayload.count % 4 != 0 {
+        encryptedPayload.append("=")
+    }
+    return Data(base64Encoded: encryptedPayload)
+}
+
+private func mergeNotificationPayload(base: [AnyHashable: Any], decrypted: [AnyHashable: Any]) -> [AnyHashable: Any] {
+    var merged = base
+    for (key, value) in decrypted {
+        merged[key] = value
+    }
+    return merged
+}
+
+private func decryptNotificationPayloadSync(
+    userInfo: [AnyHashable: Any],
+    accountManagerState: AccountManagerState?
+) -> (accountId: AccountRecordId, payload: [AnyHashable: Any])? {
+    guard let rawEncrypted = userInfo["p"] as? String,
+          let payloadData = decodeEncryptedNotificationPayload(rawEncrypted),
+          let keyId = notificationPayloadKeyId(data: payloadData),
+          let accountManagerState else {
+        return nil
+    }
+    for key in accountManagerState.notificationKeys {
+        if key.id == keyId {
+            let notificationKey = MasterNotificationKey(id: key.id, data: key.key)
+            if let decryptedData = decryptedNotificationPayload(key: notificationKey, data: payloadData),
+               let payloadJson = (try? JSONSerialization.jsonObject(with: decryptedData, options: [])) as? [AnyHashable: Any] {
+                return (key.accountId, payloadJson)
+            }
+            break
+        }
+    }
+    return nil
+}
+
+private func isIncomingCallNotificationPayload(_ payload: [AnyHashable: Any], categoryIdentifier: String) -> Bool {
+    if categoryIdentifier == "incomingCall"
+        || payload["call_id"] != nil
+        || payload["group_call_id"] != nil
+        || (payload["loc-key"] as? String == "PHONE_CALL_REQUEST") {
+        return true
+    }
+    if let aps = payload["aps"] as? [AnyHashable: Any],
+       let alert = aps["alert"] as? [AnyHashable: Any],
+       (alert["loc-key"] as? String == "PHONE_CALL_REQUEST") {
+        return true
+    }
+    return false
+}
+
 @available(iOS 10.0, *)
 private func accountIdFromNotification(_ notification: UNNotification, sharedContext: Signal<SharedApplicationContext, NoError>) -> Signal<AccountRecordId?, NoError> {
-    if let id = notification.request.content.userInfo["accountId"] as? Int64 {
-        return .single(AccountRecordId(rawValue: id))
-    } else if let idString = notification.request.content.userInfo["accountId"] as? String, let id = Int64(idString) {
+    if let id = notificationInt64(notification.request.content.userInfo["accountId"]) {
         return .single(AccountRecordId(rawValue: id))
     } else {
         var encryptedData: Data?
-        if var encryptedPayload = notification.request.content.userInfo["p"] as? String {
-            encryptedPayload = encryptedPayload.replacingOccurrences(of: "-", with: "+")
-            encryptedPayload = encryptedPayload.replacingOccurrences(of: "_", with: "/")
-            while encryptedPayload.count % 4 != 0 {
-                encryptedPayload.append("=")
-            }
-            encryptedData = Data(base64Encoded: encryptedPayload)
+        if let encryptedPayload = notification.request.content.userInfo["p"] as? String {
+            encryptedData = decodeEncryptedNotificationPayload(encryptedPayload)
         }
         if let encryptedData = encryptedData, let notificationKeyId = notificationPayloadKey(data: encryptedData) {
             return sharedContext
@@ -3888,7 +3954,55 @@ private func accountIdFromNotification(_ notification: UNNotification, sharedCon
     }
 }
 
-private func notificationInt64(_ value: Any?) -> Int64? {
+@available(iOS 10.0, *)
+private func resolveNotificationAccountAndPayload(
+    _ notification: UNNotification,
+    accountManagerState: AccountManagerState?,
+    sharedContext: Signal<SharedApplicationContext, NoError>
+) -> Signal<(accountId: AccountRecordId?, payload: [AnyHashable: Any]), NoError> {
+    let baseUserInfo = notification.request.content.userInfo
+    if let syncDecrypted = decryptNotificationPayloadSync(userInfo: baseUserInfo, accountManagerState: accountManagerState) {
+        let merged = mergeNotificationPayload(base: baseUserInfo, decrypted: syncDecrypted.payload)
+        return .single((syncDecrypted.accountId, merged))
+    }
+    if let rawEncrypted = baseUserInfo["p"] as? String,
+       let encryptedData = decodeEncryptedNotificationPayload(rawEncrypted),
+       let notificationKeyId = notificationPayloadKey(data: encryptedData) {
+        return sharedContext
+        |> take(1)
+        |> mapToSignal { sharedContext -> Signal<(accountId: AccountRecordId?, payload: [AnyHashable: Any]), NoError> in
+            return sharedContext.sharedContext.activeAccountContexts
+            |> take(1)
+            |> mapToSignal { _, contexts, _ -> Signal<(accountId: AccountRecordId?, payload: [AnyHashable: Any]), NoError> in
+                let keys = contexts.map { _, context, _ -> Signal<(AccountRecordId, MasterNotificationKey)?, NoError> in
+                    return masterNotificationsKey(account: context.account, ignoreDisabled: true)
+                    |> map { key in
+                        return (context.account.id, key)
+                    }
+                }
+                return combineLatest(keys)
+                |> map { keys -> (accountId: AccountRecordId?, payload: [AnyHashable: Any]) in
+                    for idAndKey in keys {
+                        if let (id, key) = idAndKey, key.id == notificationKeyId {
+                            if let decryptedData = decryptedNotificationPayload(key: key, data: encryptedData),
+                               let decryptedDict = (try? JSONSerialization.jsonObject(with: decryptedData, options: [])) as? [AnyHashable: Any] {
+                                return (id, mergeNotificationPayload(base: baseUserInfo, decrypted: decryptedDict))
+                            }
+                            return (id, baseUserInfo)
+                        }
+                    }
+                    return (nil, baseUserInfo)
+                }
+            }
+        }
+    }
+    return accountIdFromNotification(notification, sharedContext: sharedContext)
+    |> map { accountId in
+        return (accountId, baseUserInfo)
+    }
+}
+
+internal func notificationInt64(_ value: Any?) -> Int64? {
     guard let value else {
         return nil
     }
@@ -3905,22 +4019,28 @@ private func notificationInt64(_ value: Any?) -> Int64? {
         return Int64(int32)
     }
     if let number = value as? NSNumber {
+        if CFGetTypeID(number) == CFBooleanGetTypeID() {
+            return nil
+        }
         return number.int64Value
     }
     if let string = value as? String {
         return Int64(string.trimmingCharacters(in: .whitespacesAndNewlines))
     }
+    if let nsString = value as? NSString {
+        return Int64((nsString as String).trimmingCharacters(in: .whitespacesAndNewlines))
+    }
     return nil
 }
 
-@available(iOS 10.0, *)
-private func peerIdFromNotification(_ notification: UNNotification) -> (peerId: PeerId, threadId: Int64?)? {
-    let threadId = notificationInt64(notification.request.content.userInfo["threadId"])
+private func peerIdFromPayload(_ payload: [AnyHashable: Any]) -> (peerId: PeerId, threadId: Int64?)? {
+    let threadId = notificationInt64(payload["threadId"])
+        ?? notificationInt64(payload["msg_thread_id"])
+        ?? notificationInt64(payload["top_msg_id"])
     
-    if let peerId = notificationInt64(notification.request.content.userInfo["peerId"]) {
+    if let peerId = notificationInt64(payload["peerId"]) {
         return (PeerId(peerId), threadId)
     } else {
-        let payload = notification.request.content.userInfo
         var peerId: PeerId?
         if let fromIdValue = notificationInt64(payload["from_id"]) {
             peerId = PeerId(namespace: Namespaces.Peer.CloudUser, id: PeerId.Id._internalFromInt64Value(fromIdValue))
@@ -3940,9 +4060,11 @@ private func peerIdFromNotification(_ notification: UNNotification) -> (peerId: 
     }
 }
 
-private func messageIdFromNotification(peerId: PeerId, notification: UNNotification) -> MessageId? {
-    let payload = notification.request.content.userInfo
-    if let messageIdNamespace = payload["messageId.namespace"] as? Int32, let messageIdId = payload["messageId.id"] as? Int32 {
+private func messageIdFromPayload(peerId: PeerId, payload: [AnyHashable: Any]) -> MessageId? {
+    if let messageIdNamespaceValue = notificationInt64(payload["messageId.namespace"]),
+       let messageIdIdValue = notificationInt64(payload["messageId.id"]),
+       let messageIdNamespace = Int32(exactly: messageIdNamespaceValue),
+       let messageIdId = Int32(exactly: messageIdIdValue) {
         return MessageId(peerId: peerId, namespace: messageIdNamespace, id: messageIdId)
     }
     
@@ -3952,8 +4074,7 @@ private func messageIdFromNotification(peerId: PeerId, notification: UNNotificat
     return nil
 }
 
-private func storyIdFromNotification(peerId: PeerId, notification: UNNotification) -> StoryId? {
-    let payload = notification.request.content.userInfo
+private func storyIdFromPayload(peerId: PeerId, payload: [AnyHashable: Any]) -> StoryId? {
     if let storyIdValue = notificationInt64(payload["story_id"]), let storyIdInt32 = Int32(exactly: storyIdValue) {
         return StoryId(peerId: peerId, id: storyIdInt32)
     }

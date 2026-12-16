@@ -112,6 +112,7 @@ private enum NotificationsAndSoundsSection: Int32 {
     case badge
     case joinedNotifications
     case reset
+    case pushStatus
 }
 
 public enum NotificationsAndSoundsEntryTag: ItemListItemTag {
@@ -168,6 +169,8 @@ private enum NotificationsAndSoundsEntry: ItemListNodeEntry {
     case reset(PresentationTheme, String)
     case resetNotice(PresentationTheme, String)
     
+    case pushStatus(PresentationTheme, String, String)
+    
     var section: ItemListSectionId {
         switch self {
             case .accountsHeader, .allAccounts, .accountsInfo:
@@ -186,6 +189,8 @@ private enum NotificationsAndSoundsEntry: ItemListNodeEntry {
                 return NotificationsAndSoundsSection.joinedNotifications.rawValue
             case .reset, .resetNotice:
                 return NotificationsAndSoundsSection.reset.rawValue
+            case .pushStatus:
+                return NotificationsAndSoundsSection.pushStatus.rawValue
         }
     }
     
@@ -241,6 +246,8 @@ private enum NotificationsAndSoundsEntry: ItemListNodeEntry {
                 return 26
             case .resetNotice:
                 return 27
+            case .pushStatus:
+                return 28
         }
     }
     
@@ -421,6 +428,12 @@ private enum NotificationsAndSoundsEntry: ItemListNodeEntry {
                 } else {
                     return false
                 }
+            case let .pushStatus(lhsTheme, lhsTitle, lhsValue):
+                if case let .pushStatus(rhsTheme, rhsTitle, rhsValue) = rhs, lhsTheme === rhsTheme, lhsTitle == rhsTitle, lhsValue == rhsValue {
+                    return true
+                } else {
+                    return false
+                }
         }
     }
     
@@ -515,6 +528,8 @@ private enum NotificationsAndSoundsEntry: ItemListNodeEntry {
                 }, tag: self.tag)
             case let .resetNotice(_, text):
                 return ItemListTextItem(presentationData: presentationData, text: .plain(text), sectionId: self.section)
+            case let .pushStatus(_, title, value):
+                return ItemListDisclosureItem(presentationData: presentationData, systemStyle: .glass, title: title, label: value, labelStyle: .text, sectionId: self.section, style: .blocks, disclosureStyle: .none, action: nil)
         }
     }
 }
@@ -527,7 +542,7 @@ private func filteredGlobalSound(_ sound: PeerMessageSound) -> PeerMessageSound 
     }
 }
 
-private func notificationsAndSoundsEntries(authorizationStatus: AccessType, warningSuppressed: Bool, globalSettings: GlobalNotificationSettingsSet, inAppSettings: InAppNotificationSettings, exceptions: (users: NotificationExceptionMode, groups: NotificationExceptionMode, channels: NotificationExceptionMode, stories: NotificationExceptionMode), presentationData: PresentationData, hasMoreThanOneAccount: Bool) -> [NotificationsAndSoundsEntry] {
+private func notificationsAndSoundsEntries(authorizationStatus: AccessType, pushStatusText: String, warningSuppressed: Bool, globalSettings: GlobalNotificationSettingsSet, inAppSettings: InAppNotificationSettings, exceptions: (users: NotificationExceptionMode, groups: NotificationExceptionMode, channels: NotificationExceptionMode, stories: NotificationExceptionMode), presentationData: PresentationData, hasMoreThanOneAccount: Bool) -> [NotificationsAndSoundsEntry] {
     var entries: [NotificationsAndSoundsEntry] = []
     
     if hasMoreThanOneAccount {
@@ -621,6 +636,8 @@ private func notificationsAndSoundsEntries(authorizationStatus: AccessType, warn
     
     entries.append(.reset(presentationData.theme, presentationData.strings.Notifications_ResetAllNotifications))
     entries.append(.resetNotice(presentationData.theme, presentationData.strings.Notifications_ResetAllNotificationsHelp))
+    
+    entries.append(.pushStatus(presentationData.theme, "推送服务状态", pushStatusText))
     
     return entries
 }
@@ -850,8 +867,39 @@ public func notificationsAndSoundsController(context: AccountContext, exceptions
     }
     |> distinctUntilChanged
     
-    let signal = combineLatest(context.sharedContext.presentationData, sharedData, preferences, notificationExceptions.get(), DeviceAccess.authorizationStatus(applicationInForeground: context.sharedContext.applicationBindings.applicationInForeground, subject: .notifications), notificationsWarningSuppressed.get(), hasMoreThanOneAccount)
-        |> map { presentationData, sharedData, view, exceptions, authorizationStatus, warningSuppressed, hasMoreThanOneAccount -> (ItemListControllerState, (ItemListNodeState, Any)) in
+    let pushRegistrationState = Signal<FdbPushDiagnostics.RegistrationState, NoError> { subscriber in
+        subscriber.putNext(FdbPushDiagnostics.shared.currentRegistrationState)
+        let observer = NotificationCenter.default.addObserver(forName: FdbPushDiagnostics.didUpdateNotification, object: nil, queue: .main) { _ in
+            subscriber.putNext(FdbPushDiagnostics.shared.currentRegistrationState)
+        }
+        return ActionDisposable {
+            NotificationCenter.default.removeObserver(observer)
+        }
+    }
+    |> distinctUntilChanged
+    
+    let authorizationAndPushStatus = combineLatest(
+        DeviceAccess.authorizationStatus(applicationInForeground: context.sharedContext.applicationBindings.applicationInForeground, subject: .notifications),
+        pushRegistrationState
+    )
+    
+    let signal = combineLatest(context.sharedContext.presentationData, sharedData, preferences, notificationExceptions.get(), authorizationAndPushStatus, notificationsWarningSuppressed.get(), hasMoreThanOneAccount)
+        |> map { presentationData, sharedData, view, exceptions, authorizationAndPush, warningSuppressed, hasMoreThanOneAccount -> (ItemListControllerState, (ItemListNodeState, Any)) in
+            let (authorizationStatus, _) = authorizationAndPush
+            let permissionAuthorized: Bool
+            let permissionDenied: Bool
+            switch authorizationStatus {
+            case .allowed, .limited:
+                permissionAuthorized = true
+                permissionDenied = false
+            case .denied, .restricted:
+                permissionAuthorized = false
+                permissionDenied = true
+            case .notDetermined, .unreachable:
+                permissionAuthorized = false
+                permissionDenied = false
+            }
+            let pushStatusText = FdbPushDiagnostics.shared.statusSummary(permissionAuthorized: permissionAuthorized, permissionDenied: permissionDenied)
             
             let viewSettings: GlobalNotificationSettingsSet
             if let settings = view?.get(GlobalNotificationSettings.self) {
@@ -867,7 +915,7 @@ public func notificationsAndSoundsController(context: AccountContext, exceptions
                 inAppSettings = InAppNotificationSettings.defaultSettings
             }
             
-            let entries = notificationsAndSoundsEntries(authorizationStatus: authorizationStatus, warningSuppressed: warningSuppressed, globalSettings: viewSettings, inAppSettings: inAppSettings, exceptions: exceptions, presentationData: presentationData, hasMoreThanOneAccount: hasMoreThanOneAccount)
+            let entries = notificationsAndSoundsEntries(authorizationStatus: authorizationStatus, pushStatusText: pushStatusText, warningSuppressed: warningSuppressed, globalSettings: viewSettings, inAppSettings: inAppSettings, exceptions: exceptions, presentationData: presentationData, hasMoreThanOneAccount: hasMoreThanOneAccount)
             
             var index = 0
             var scrollToItem: ListViewScrollToItem?

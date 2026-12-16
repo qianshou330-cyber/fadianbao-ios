@@ -1690,13 +1690,188 @@ public func parseFullInternalUrl(sharedContext: SharedAccountContext, context: A
     return parseFullInternalUrl(context: context, url: url)
 }
 
+private func normalizedFdbInternalQuery(from parsedUrl: URL) -> String? {
+    guard parsedUrl.scheme?.lowercased() == "fdb",
+          let rawHost = parsedUrl.host,
+          !rawHost.isEmpty else {
+        return nil
+    }
+    let host = rawHost.lowercased()
+    let components = URLComponents(url: parsedUrl, resolvingAgainstBaseURL: false)
+    let queryItems = components?.queryItems ?? []
+    let trimmedPath = parsedUrl.path.trimmingCharacters(in: CharacterSet(charactersIn: "/"))
+
+    func makeQuerySuffix(_ items: [URLQueryItem]) -> String {
+        guard !items.isEmpty else {
+            return ""
+        }
+        var c = URLComponents()
+        c.queryItems = items
+        return c.percentEncodedQuery.map { "?\($0)" } ?? ""
+    }
+
+    switch host {
+    case "resolve":
+        var phone: String?
+        var domain: String?
+        var appName: String?
+        var threadId: Int64?
+        var post: Int32?
+        var albumId: Int64?
+        var collectionId: Int64?
+        var remainingItems: [URLQueryItem] = []
+
+        for item in queryItems {
+            let trimmedValue = item.value?.trimmingCharacters(in: .whitespacesAndNewlines)
+            switch item.name.lowercased() {
+            case "phone":
+                if let val = trimmedValue, !val.isEmpty {
+                    phone = val
+                }
+            case "domain":
+                if let val = trimmedValue, !val.isEmpty {
+                    domain = val
+                }
+            case "appname":
+                if let val = trimmedValue, !val.isEmpty {
+                    appName = val
+                }
+            case "thread":
+                if let val = trimmedValue, let parsed = Int64(val) {
+                    threadId = parsed
+                }
+            case "post":
+                if let val = trimmedValue, let parsed = Int32(val) {
+                    post = parsed
+                }
+            case "album":
+                if let val = trimmedValue, let parsed = Int64(val) {
+                    albumId = parsed
+                }
+            case "collection":
+                if let val = trimmedValue, let parsed = Int64(val) {
+                    collectionId = parsed
+                }
+            default:
+                remainingItems.append(item)
+            }
+        }
+
+        if let phone {
+            let cleanPhone = phone.trimmingCharacters(in: CharacterSet(charactersIn: "+ "))
+            guard !cleanPhone.isEmpty else {
+                return nil
+            }
+            return "+\(cleanPhone)" + makeQuerySuffix(remainingItems)
+        } else if let domain {
+            let cleanDomain = domain.trimmingCharacters(in: CharacterSet(charactersIn: "@/ "))
+            guard !cleanDomain.isEmpty else {
+                return nil
+            }
+            var path = cleanDomain
+            if let appName {
+                path += "/\(appName)"
+            }
+            if let threadId {
+                path += "/\(threadId)"
+                if let post {
+                    path += "/\(post)"
+                }
+            } else if let post {
+                path += "/\(post)"
+            }
+            if let albumId {
+                path += "/a/\(albumId)"
+            } else if let collectionId {
+                path += "/c/\(collectionId)"
+            }
+            return path + makeQuerySuffix(remainingItems)
+        }
+        return nil
+
+    case "contact":
+        if let token = queryItems.first(where: { $0.name.lowercased() == "token" })?.value?.trimmingCharacters(in: .whitespacesAndNewlines),
+           !token.isEmpty {
+            let extraItems = queryItems.filter { $0.name.lowercased() == "free" }
+            return "contact/\(token)" + makeQuerySuffix(extraItems)
+        }
+        if !trimmedPath.isEmpty {
+            let queryPart = parsedUrl.query.map { "?\($0)" } ?? ""
+            return "contact/\(trimmedPath)\(queryPart)"
+        }
+        if queryItems.contains(where: { $0.name.lowercased() == "code" }) {
+            let queryPart = parsedUrl.query.map { "?\($0)" } ?? ""
+            return "contact\(queryPart)"
+        }
+        return nil
+
+    case "join", "joinchat", "joinchannel":
+        if let invite = queryItems.first(where: { $0.name.lowercased() == "invite" })?.value?.trimmingCharacters(in: .whitespacesAndNewlines),
+           !invite.isEmpty {
+            let slug = invite.hasPrefix("+") ? String(invite.dropFirst()) : invite
+            guard !slug.isEmpty else {
+                return nil
+            }
+            return "joinchat/\(slug)"
+        }
+        if !trimmedPath.isEmpty {
+            let slug = trimmedPath.hasPrefix("+") ? String(trimmedPath.dropFirst()) : trimmedPath
+            guard !slug.isEmpty else {
+                return nil
+            }
+            return "joinchat/\(slug)"
+        }
+        return nil
+
+    case "addstickers":
+        if let set = queryItems.first(where: { $0.name.lowercased() == "set" })?.value?.trimmingCharacters(in: .whitespacesAndNewlines), !set.isEmpty {
+            return "addstickers/\(set)"
+        }
+        if !trimmedPath.isEmpty {
+            return "addstickers/\(trimmedPath)"
+        }
+        return nil
+
+    case "addemoji":
+        if let set = queryItems.first(where: { $0.name.lowercased() == "set" })?.value?.trimmingCharacters(in: .whitespacesAndNewlines), !set.isEmpty {
+            return "addemoji/\(set)"
+        }
+        if !trimmedPath.isEmpty {
+            return "addemoji/\(trimmedPath)"
+        }
+        return nil
+
+    case "addlist":
+        if let slug = queryItems.first(where: { $0.name.lowercased() == "slug" })?.value?.trimmingCharacters(in: .whitespacesAndNewlines), !slug.isEmpty {
+            return "addlist/\(slug)"
+        }
+        if !trimmedPath.isEmpty {
+            return "addlist/\(trimmedPath)"
+        }
+        return nil
+
+    case "setlanguage":
+        if let lang = queryItems.first(where: { $0.name.lowercased() == "lang" })?.value?.trimmingCharacters(in: .whitespacesAndNewlines), !lang.isEmpty {
+            return "setlanguage/\(lang)"
+        }
+        if !trimmedPath.isEmpty {
+            return "setlanguage/\(trimmedPath)"
+        }
+        return nil
+
+    default:
+        let queryPart = parsedUrl.query.map { "?\($0)" } ?? ""
+        return rawHost + parsedUrl.path + queryPart
+    }
+}
+
 // Like parseInternalUrl(context:query:), callable from tests without a shared context.
 func parseFullInternalUrl(context: AccountContext?, url: String) -> ParsedInternalUrl? {
-    if let parsedUrl = URL(string: url), parsedUrl.scheme?.lowercased() == "fdb", let host = parsedUrl.host {
-        let queryPart = parsedUrl.query.map { "?\($0)" } ?? ""
-        if let internalUrl = parseInternalUrl(context: context, query: host + parsedUrl.path + queryPart) {
-            return internalUrl
-        }
+    if let parsedUrl = URL(string: url),
+       parsedUrl.scheme?.lowercased() == "fdb",
+       let normalizedQuery = normalizedFdbInternalQuery(from: parsedUrl),
+       let internalUrl = parseInternalUrl(context: context, query: normalizedQuery) {
+        return internalUrl
     }
     let internalHosts = allInternalLinkHosts()
     let schemes = ["http://", "https://", ""]
@@ -1766,9 +1941,10 @@ public func resolveUrlImpl(context: AccountContext, peerId: EnginePeer.Id?, url:
                 }
             }
             
-            if let parsedFdbUrl = URL(string: url), parsedFdbUrl.scheme?.lowercased() == "fdb", let host = parsedFdbUrl.host {
-                let queryPart = parsedFdbUrl.query.map { "?\($0)" } ?? ""
-                if let internalUrl = parseInternalUrl(sharedContext: context.sharedContext, context: context, query: host + parsedFdbUrl.path + queryPart) {
+            if let parsedFdbUrl = URL(string: url),
+               parsedFdbUrl.scheme?.lowercased() == "fdb",
+               let normalizedQuery = normalizedFdbInternalQuery(from: parsedFdbUrl) {
+                if let internalUrl = parseInternalUrl(sharedContext: context.sharedContext, context: context, query: normalizedQuery) {
                     return resolveInternalUrl(context: context, url: internalUrl)
                     |> map { result -> ResolveUrlResult in
                         switch result {

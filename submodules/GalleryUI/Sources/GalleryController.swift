@@ -582,13 +582,13 @@ public final class GalleryControllerPresentationArguments {
 
 private enum GalleryMessageHistoryView {
     case view(MessageHistoryView, Bool)
-    case entries([MessageHistoryEntry], Bool, Bool)
+    case entries([MessageHistoryEntry], Bool, Bool, Bool)
     
     var entries: [MessageHistoryEntry] {
         switch self {
         case let .view(view, _):
             return view.entries
-        case let .entries(entries, _, _):
+        case let .entries(entries, _, _, _):
             return entries
         }
     }
@@ -604,7 +604,7 @@ private enum GalleryMessageHistoryView {
     
     var hasEarlier: Bool {
         switch self {
-        case let .entries(_, hasEarlier, _):
+        case let .entries(_, hasEarlier, _, _):
             return hasEarlier
         case let .view(view, _):
             return view.earlierId != nil
@@ -613,7 +613,7 @@ private enum GalleryMessageHistoryView {
     
     var hasLater: Bool {
         switch self {
-        case let .entries(_ , _, hasLater):
+        case let .entries(_, _, hasLater, _):
             return hasLater
         case let .view(view, _):
             return view.laterId != nil
@@ -624,8 +624,8 @@ private enum GalleryMessageHistoryView {
         switch self {
         case let .view(_, peerIsCopyProtected):
             return peerIsCopyProtected
-        case .entries:
-            return false
+        case let .entries(_, _, _, peerIsCopyProtected):
+            return peerIsCopyProtected
         }
     }
 }
@@ -875,14 +875,20 @@ public class GalleryController: ViewController, StandalonePresentableController,
                     context.engine.messages.internalReindexSavedMessagesCustomTagsIfNeeded(threadId: threadIdValue, tag: customTag)
                 }
             
+                let globalProtectContent = FdbFeatureFlags.shared.snapshot(for: context.account.id).globalProtectContent
                 message = context.account.postbox.transaction { transaction -> (Message, Bool)? in
                     guard let message = transaction.getMessage(messageId) else {
                         return nil
+                    }
+                    if globalProtectContent || message.isCopyProtected(accountId: context.account.id) {
+                        return (message, true)
                     }
                     if let peer = message.peers[message.id.peerId] as? TelegramGroup, let migrationPeerId = peer.migrationReference?.peerId, let migrationPeer = transaction.getPeer(migrationPeerId) {
                         return (message, migrationPeer.isCopyProtectionEnabled)
                     } else if let peer = message.peers[message.id.peerId] as? TelegramUser, let cachedUserData = transaction.getPeerCachedData(peerId: peer.id) as? CachedUserData {
                         return (message, cachedUserData.flags.contains(.copyProtectionEnabled) || cachedUserData.flags.contains(.myCopyProtectionEnabled))
+                    } else if let peer = message.peers[message.id.peerId], peer.isCopyProtectionEnabled {
+                        return (message, true)
                     }
                     return (message, false)
                 }
@@ -896,12 +902,42 @@ public class GalleryController: ViewController, StandalonePresentableController,
                     }
                 }
             case let .standaloneMessage(m, _):
-                message = .single((m, m.isCopyProtected()))
+                let globalProtectContent = FdbFeatureFlags.shared.snapshot(for: context.account.id).globalProtectContent
+                message = context.account.postbox.transaction { transaction -> (Message, Bool)? in
+                    var isProtected = globalProtectContent || m.isCopyProtected(accountId: context.account.id)
+                    if !isProtected {
+                        if let peer = m.peers[m.id.peerId] as? TelegramGroup, let migrationPeerId = peer.migrationReference?.peerId, let migrationPeer = transaction.getPeer(migrationPeerId) {
+                            isProtected = migrationPeer.isCopyProtectionEnabled
+                        } else if let peer = m.peers[m.id.peerId] as? TelegramUser, let cachedUserData = transaction.getPeerCachedData(peerId: peer.id) as? CachedUserData {
+                            isProtected = cachedUserData.flags.contains(.copyProtectionEnabled) || cachedUserData.flags.contains(.myCopyProtectionEnabled)
+                        } else if let peer = m.peers[m.id.peerId], peer.isCopyProtectionEnabled {
+                            isProtected = true
+                        }
+                    }
+                    return (m, isProtected)
+                }
             case let .custom(messages, messageId, _):
+                let globalProtectContent = FdbFeatureFlags.shared.snapshot(for: context.account.id).globalProtectContent
                 message = messages
                 |> take(1)
-                |> map { messages, _, _ in
-                    return messages.first(where: { $0.id == messageId }).flatMap { ($0, false) }
+                |> mapToSignal { messages, _, _ -> Signal<(Message, Bool)?, NoError> in
+                    guard let target = messages.first(where: { $0.id == messageId }) else {
+                        return .single(nil)
+                    }
+                    if globalProtectContent || target.isCopyProtected(accountId: context.account.id) {
+                        return .single((target, true))
+                    }
+                    return context.account.postbox.transaction { transaction -> (Message, Bool)? in
+                        var isProtected = false
+                        if let peer = target.peers[target.id.peerId] as? TelegramGroup, let migrationPeerId = peer.migrationReference?.peerId, let migrationPeer = transaction.getPeer(migrationPeerId) {
+                            isProtected = migrationPeer.isCopyProtectionEnabled
+                        } else if let peer = target.peers[target.id.peerId] as? TelegramUser, let cachedUserData = transaction.getPeerCachedData(peerId: peer.id) as? CachedUserData {
+                            isProtected = cachedUserData.flags.contains(.copyProtectionEnabled) || cachedUserData.flags.contains(.myCopyProtectionEnabled)
+                        } else if let peer = target.peers[target.id.peerId], peer.isCopyProtectionEnabled {
+                            isProtected = true
+                        }
+                        return (target, isProtected)
+                    }
                 }
         }
         let messageView = message
@@ -931,10 +967,10 @@ public class GalleryController: ViewController, StandalonePresentableController,
                             return .single(mapped)
                         }
                     } else {
-                        return .single(GalleryMessageHistoryView.entries([MessageHistoryEntry(message: message, isRead: false, location: nil, monthLocation: nil, attributes: MutableMessageHistoryEntryAttributes(authorIsContact: false))], false, false))
+                        return .single(GalleryMessageHistoryView.entries([MessageHistoryEntry(message: message, isRead: false, location: nil, monthLocation: nil, attributes: MutableMessageHistoryEntryAttributes(authorIsContact: false))], false, false, peerIsCopyProtected))
                 }
                 case .standaloneMessage:
-                    return .single(GalleryMessageHistoryView.entries([MessageHistoryEntry(message: message, isRead: false, location: nil, monthLocation: nil, attributes: MutableMessageHistoryEntryAttributes(authorIsContact: false))], false ,false))
+                    return .single(GalleryMessageHistoryView.entries([MessageHistoryEntry(message: message, isRead: false, location: nil, monthLocation: nil, attributes: MutableMessageHistoryEntryAttributes(authorIsContact: false))], false, false, peerIsCopyProtected))
                 case let .custom(messages, _, _):
                     return messages
                     |> map { messages, totalCount, hasMore in
@@ -944,7 +980,7 @@ public class GalleryController: ViewController, StandalonePresentableController,
                             entries.append(MessageHistoryEntry(message: message, isRead: false, location: nil, monthLocation: nil, attributes: MutableMessageHistoryEntryAttributes(authorIsContact: false)))
                             index -= 1
                         }
-                        return GalleryMessageHistoryView.entries(entries, hasMore, false)
+                        return GalleryMessageHistoryView.entries(entries, hasMore, false, peerIsCopyProtected)
                     }
             }
         }

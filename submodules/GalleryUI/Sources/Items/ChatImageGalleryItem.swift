@@ -363,7 +363,7 @@ final class ChatImageGalleryItemNode: ZoomableContentGalleryItemNode {
     }
     
     private func setupImageRecognition(_ generate: @escaping (TransformImageArguments) -> DrawingContext?, dimensions: PixelDimensions) {
-        guard let message = self.message, !message.isCopyProtected() && message.paidContent == nil else {
+        guard let message = self.message, !message.isCopyProtected(accountId: self.context.account.id) && !self.peerIsCopyProtected && !self.isSecret && message.paidContent == nil else {
             return
         }
         let displaySize = dimensions.cgSize.fitted(CGSize(width: 1280.0, height: 1280.0)).dividedByScreenScale().integralFloor
@@ -371,6 +371,15 @@ final class ChatImageGalleryItemNode: ZoomableContentGalleryItemNode {
         self.recognitionDisposable.set((recognizedContent(context: self.context, image: { return generate(TransformImageArguments(corners: ImageCorners(), imageSize: displaySize, boundingSize: displaySize, intrinsicInsets: UIEdgeInsets()))?.generateImage() }, messageId: message.id)
         |> deliverOnMainQueue).start(next: { [weak self] results in
             if let strongSelf = self {
+                guard let currentMessage = strongSelf.message,
+                      !currentMessage.isCopyProtected(accountId: strongSelf.context.account.id),
+                      !strongSelf.peerIsCopyProtected,
+                      !strongSelf.isSecret,
+                      currentMessage.paidContent == nil else {
+                    strongSelf.recognizedContentNode?.removeFromSupernode()
+                    strongSelf.recognizedContentNode = nil
+                    return
+                }
                 strongSelf.recognizedContentNode?.removeFromSupernode()
                 if !results.isEmpty {
                     let size = strongSelf.imageNode.bounds.size
@@ -464,7 +473,14 @@ final class ChatImageGalleryItemNode: ZoomableContentGalleryItemNode {
         self.translateToLanguage = translateToLanguage
         self.peerIsCopyProtected = peerIsCopyProtected
         self.isSecret = isSecret
-        self.imageNode.captureProtected = message.id.peerId.namespace == Namespaces.Peer.SecretChat || message.isCopyProtected() || peerIsCopyProtected || isSecret || message.paidContent != nil
+        let copyProtected = message.isCopyProtected(accountId: self.context.account.id) || peerIsCopyProtected || isSecret || message.paidContent != nil
+        self.imageNode.captureProtected = message.id.peerId.namespace == Namespaces.Peer.SecretChat || copyProtected
+        if copyProtected {
+            self.recognitionDisposable.set(nil)
+            self.recognizedContentNode?.removeFromSupernode()
+            self.recognizedContentNode = nil
+            self.displayTextRecognitionButton = false
+        }
         self.updateFooter(animated: false)
         
         var title: String?

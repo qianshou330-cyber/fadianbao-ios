@@ -322,7 +322,14 @@ public final class PeerInfoAvatarListItemNode: ASDisplayNode {
                 return
             }
             if value {
-                self.setupVideoPlayback()
+                if let videoNode = self.videoNode {
+                    if self.isCentral == true {
+                        videoNode.canAttachContent = true
+                        videoNode.play()
+                    }
+                } else {
+                    self.setupVideoPlayback()
+                }
             } else {
                 // A move to another superview (the chat ↔ profile expansion lends the photo, then returns it) leaves the
                 // hierarchy and re-enters it in one turn: the video goes only if the photo stays out.
@@ -376,6 +383,10 @@ public final class PeerInfoAvatarListItemNode: ASDisplayNode {
             if case .immediate = transition, fraction == 1.0 {
                 return
             }
+            if fraction <= 0.0 && self.isCentral == true {
+                videoNode.canAttachContent = true
+                videoNode.play()
+            }
             transition.updateAlpha(node: videoNode, alpha: 1.0 - fraction)
         }
         if let markupNode = self.markupNode {
@@ -400,12 +411,12 @@ public final class PeerInfoAvatarListItemNode: ASDisplayNode {
         videoNode.canAttachContent = true
         videoNode.isHidden = true
         
-        if let videoStartTimestamp = self.videoStartTimestamp {
+        if let videoStartTimestamp = self.videoStartTimestamp, videoStartTimestamp > 0.0 {
             self.playbackStartDisposable.set((videoNode.status
             |> castError(Bool.self)
             |> mapToSignal { status -> Signal<Bool, Bool> in
                 if let status = status, case .playing = status.status {
-                    if videoStartTimestamp > 0.0 && videoStartTimestamp > status.duration - 1.0 {
+                    if status.duration > 0.0 && videoStartTimestamp > status.duration - 1.0 {
                         return .fail(true)
                     }
                     return .single(true)
@@ -525,6 +536,7 @@ public final class PeerInfoAvatarListItemNode: ASDisplayNode {
         
         if let markup {
             if let videoNode = self.videoNode {
+                self.playbackStartDisposable.set(nil)
                 self.videoContent = nil
                 self.videoStartTimestamp = nil
                 self.videoNode = nil
@@ -550,16 +562,35 @@ public final class PeerInfoAvatarListItemNode: ASDisplayNode {
                 self.isReady.set(.single(true))
             }
         } else if let video = preferredProfileVideoRepresentation(videoRepresentations), let peerReference = PeerReference(self.peer) {
+            if let markupNode = self.markupNode {
+                self.markupNode = nil
+                markupNode.removeFromSupernode()
+            }
             let videoFileReference = FileMediaReference.avatarList(peer: peerReference, media: TelegramMediaFile(fileId: EngineMedia.Id(namespace: Namespaces.Media.LocalFile, id: 0), partialReference: nil, resource: video.representation.resource, previewRepresentations: representations.map { $0.representation }, videoThumbnails: [], immediateThumbnailData: immediateThumbnailData, mimeType: "video/mp4", size: video.representation.resource.size, attributes: [.Animated, .Video(duration: 0, size: video.representation.dimensions, flags: [], preloadSize: nil, coverTime: nil, videoCodec: nil)], alternativeRepresentations: []))
             let videoContent = NativeVideoContent(id: .profileVideo(id, nil), userLocation: .other, fileReference: videoFileReference, streamVideo: isMediaStreamable(resource: video.representation.resource) ? .conservative : .none, loopVideo: true, enableSound: false, fetchAutomatically: true, onlyFullSizeThumbnail: fullSizeOnly, useLargeThumbnail: true, autoFetchFullSizeThumbnail: true, startTimestamp: video.representation.startTimestamp, continuePlayingWithoutSoundOnLostAudioSession: false, placeholderColor: .clear, storeAfterDownload: nil)
             
-            if videoContent.id != self.videoContent?.id {
+            let isSameContent = videoContent.id == self.videoContent?.id && self.videoContent?.fileReference.media.resource.id == video.representation.resource.id
+            if !isSameContent {
+                if let previousVideoNode = self.videoNode {
+                    self.playbackStartDisposable.set(nil)
+                    self.statusPromise.set(.single(nil))
+                    self.statusDisposable.set(nil)
+                    self.videoNode = nil
+                    previousVideoNode.removeFromSupernode()
+                }
                 self.videoContent = videoContent
                 self.videoStartTimestamp = video.representation.startTimestamp
                 self.setupVideoPlayback()
+            } else if self.videoNode == nil {
+                self.setupVideoPlayback()
             }
         } else {
+            if let markupNode = self.markupNode {
+                self.markupNode = nil
+                markupNode.removeFromSupernode()
+            }
             if let videoNode = self.videoNode {
+                self.playbackStartDisposable.set(nil)
                 self.videoContent = nil
                 self.videoStartTimestamp = nil
                 self.videoNode = nil

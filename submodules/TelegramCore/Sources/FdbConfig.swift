@@ -527,6 +527,9 @@ public final class FdbFeatureFlags: @unchecked Sendable {
             public let botId: Int64?
             public let shortName: String
             public let hostKey: String
+            public let pinnedSslSha256: String
+            public let hasRawPinnedSslConfig: Bool
+            public let allowInsecureSsl: Bool
 
             public init(
                 routeMode: String,
@@ -535,7 +538,10 @@ public final class FdbFeatureFlags: @unchecked Sendable {
                 proxyUrl: String,
                 botId: Int64?,
                 shortName: String,
-                hostKey: String = ""
+                hostKey: String = "",
+                pinnedSslSha256: String = "",
+                hasRawPinnedSslConfig: Bool = false,
+                allowInsecureSsl: Bool = false
             ) {
                 self.routeMode = routeMode
                 self.primaryUrl = primaryUrl
@@ -544,6 +550,9 @@ public final class FdbFeatureFlags: @unchecked Sendable {
                 self.botId = botId
                 self.shortName = shortName
                 self.hostKey = hostKey
+                self.pinnedSslSha256 = pinnedSslSha256
+                self.hasRawPinnedSslConfig = hasRawPinnedSslConfig
+                self.allowInsecureSsl = allowInsecureSsl
             }
         }
 
@@ -806,6 +815,28 @@ public final class FdbFeatureFlags: @unchecked Sendable {
         return result
     }
 
+    public static func normalizePinnedSslSha256(_ raw: String) -> String {
+        var candidate = raw.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        if candidate.hasPrefix("sha256:") {
+            candidate = String(candidate.dropFirst("sha256:".count))
+        } else if candidate.hasPrefix("sha-256:") {
+            candidate = String(candidate.dropFirst("sha-256:".count))
+        }
+        candidate = candidate.replacingOccurrences(of: ":", with: "")
+            .replacingOccurrences(of: " ", with: "")
+        guard candidate.count == 64 else {
+            return ""
+        }
+        for byte in candidate.utf8 {
+            let isDigit = byte >= 48 && byte <= 57
+            let isLowerHex = byte >= 97 && byte <= 102
+            if !isDigit && !isLowerHex {
+                return ""
+            }
+        }
+        return candidate
+    }
+
     private static func parseMiniappRoutes(_ raw: JSON) -> [Snapshot.MiniAppRoute] {
         func stringValue(_ dict: [String: JSON], _ keys: [String]) -> String {
             for key in keys {
@@ -817,6 +848,29 @@ public final class FdbFeatureFlags: @unchecked Sendable {
                 }
             }
             return ""
+        }
+        func boolValue(_ dict: [String: JSON], _ keys: [String]) -> Bool {
+            for key in keys {
+                if let val = dict[key] {
+                    switch val {
+                    case let .bool(b):
+                        return b
+                    case let .number(n) where n.isFinite:
+                        return n != 0.0
+                    case let .string(s):
+                        let lower = s.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+                        if lower == "true" || lower == "1" {
+                            return true
+                        }
+                        if lower == "false" || lower == "0" {
+                            return false
+                        }
+                    default:
+                        break
+                    }
+                }
+            }
+            return false
         }
         func int64Value(_ dict: [String: JSON], _ keys: [String]) -> Int64? {
             for key in keys {
@@ -842,6 +896,9 @@ public final class FdbFeatureFlags: @unchecked Sendable {
             let proxyUrl = stringValue(dict, ["proxy_url", "proxyUrl"])
             let botId = int64Value(dict, ["bot_id", "botId", "id"])
             let shortName = stringValue(dict, ["short_name", "shortName", "name", "slug"])
+            let rawPinnedSsl = stringValue(dict, ["pinned_ssl_sha256", "pinnedSslSha256"])
+            let pinnedSslSha256 = Self.normalizePinnedSslSha256(rawPinnedSsl)
+            let allowInsecureSsl = boolValue(dict, ["allow_insecure_ssl", "allowInsecureSsl"])
             guard !fallbackUrl.isEmpty || !proxyUrl.isEmpty || !primaryUrl.isEmpty else {
                 return nil
             }
@@ -852,7 +909,10 @@ public final class FdbFeatureFlags: @unchecked Sendable {
                 proxyUrl: proxyUrl,
                 botId: botId,
                 shortName: shortName,
-                hostKey: Self.normalizeHost(hostKey)
+                hostKey: Self.normalizeHost(hostKey),
+                pinnedSslSha256: pinnedSslSha256,
+                hasRawPinnedSslConfig: !rawPinnedSsl.isEmpty,
+                allowInsecureSsl: allowInsecureSsl
             )
         }
 
@@ -877,7 +937,10 @@ public final class FdbFeatureFlags: @unchecked Sendable {
                                 proxyUrl: entry.proxyUrl,
                                 botId: parsedBotId,
                                 shortName: entry.shortName,
-                                hostKey: entry.hostKey
+                                hostKey: entry.hostKey,
+                                pinnedSslSha256: entry.pinnedSslSha256,
+                                hasRawPinnedSslConfig: entry.hasRawPinnedSslConfig,
+                                allowInsecureSsl: entry.allowInsecureSsl
                             )
                         }
                         routes.append(entry)
@@ -948,6 +1011,77 @@ public final class FdbFeatureFlags: @unchecked Sendable {
             return false
         }
         return Self.miniappInsecureHosts(in: appConfiguration).contains(normalized)
+    }
+
+    public enum MiniAppTlsPolicy: Equatable, Sendable {
+        case pinned(Set<String>)
+        case insecureTransitionFallback
+        case systemDefault
+    }
+
+    /// Evaluates the TLS validation policy for a Mini App host (P0-IOS-2 + R19-M5):
+    /// 1. If the host has a configured `pinned_ssl_sha256` (valid 64-hex), enforce strict leaf-cert SHA-256 pinning (fail-closed on mismatch).
+    /// 2. If a non-empty pin was configured on a route for this host but is malformed, fail-closed (`.systemDefault`).
+    /// 3. R19-M5 transition rule: ONLY when the host is explicitly whitelisted in `fdb_miniapp_insecure_hosts`
+    ///    (or has a route with `allow_insecure_ssl == true`) AND has NO configured `pinned_ssl_sha256` yet,
+    ///    allow temporary `.insecureTransitionFallback`.
+    /// 4. All other hosts strictly fall back to `.systemDefault` (`.performDefaultHandling`).
+    public static func miniappTlsPolicy(
+        for host: String,
+        in appConfiguration: AppConfiguration,
+        accountId: AccountRecordId? = nil
+    ) -> MiniAppTlsPolicy {
+        let targetHost = Self.normalizeHost(host)
+        guard !targetHost.isEmpty else {
+            return .systemDefault
+        }
+
+        let routes: [Snapshot.MiniAppRoute]
+        if case let .dictionary(dict) = appConfiguration.data, dict["fdb_miniapp_routes"] != nil {
+            routes = Self.miniappRoutes(in: appConfiguration)
+        } else {
+            routes = Self.shared.snapshot(for: accountId).miniappRoutes
+        }
+
+        let insecureHosts: Set<String>
+        if case let .dictionary(dict) = appConfiguration.data, dict["fdb_miniapp_insecure_hosts"] != nil {
+            insecureHosts = Self.miniappInsecureHosts(in: appConfiguration)
+        } else {
+            insecureHosts = Self.shared.snapshot(for: accountId).miniappInsecureHosts
+        }
+
+        var pinnedSet: Set<String> = []
+        var sawRawPinnedConfig = false
+        var routeAllowsInsecure = false
+
+        for route in routes {
+            let matchesHostKey = !route.hostKey.isEmpty && route.hostKey == targetHost
+            let primaryHost = route.primaryUrl.isEmpty ? "" : Self.normalizeHost(route.primaryUrl)
+            let matchesPrimary = !primaryHost.isEmpty && primaryHost == targetHost
+            guard matchesHostKey || matchesPrimary else {
+                continue
+            }
+            if !route.pinnedSslSha256.isEmpty {
+                pinnedSet.insert(route.pinnedSslSha256)
+            }
+            if route.hasRawPinnedSslConfig {
+                sawRawPinnedConfig = true
+            }
+            if route.allowInsecureSsl {
+                routeAllowsInsecure = true
+            }
+        }
+
+        if !pinnedSet.isEmpty {
+            return .pinned(pinnedSet)
+        }
+        if sawRawPinnedConfig {
+            return .systemDefault
+        }
+        if insecureHosts.contains(targetHost) || routeAllowsInsecure {
+            return .insecureTransitionFallback
+        }
+        return .systemDefault
     }
 
     public static func parse(appConfiguration: AppConfiguration) -> Snapshot? {
@@ -2936,6 +3070,146 @@ public enum FdbDiagnostics {
         return json
     }
 }
+
+/// Lightweight runtime APNs environment & non-sensitive registration status tracker (R19-M2).
+/// - Inspects `embedded.mobileprovision` once to read `Entitlements.aps-environment`:
+///   `"development"` -> `isApnsSandbox = true`, otherwise `false` (fallback `false` if stripped/absent).
+/// - Tracks only coarse human-readable registration status (never stores or logs raw device tokens).
+public final class FdbPushDiagnostics: @unchecked Sendable {
+    public enum ApnsEnvironment: Equatable, Sendable {
+        case development
+        case production
+        case missingEntitlement
+        case absent
+
+        public var isSandbox: Bool {
+            return self == .development
+        }
+    }
+
+    public enum RegistrationState: Equatable, Sendable {
+        case pending
+        case ready(sandbox: Bool)
+        case missingEntitlement
+        case failed(code: Int)
+    }
+
+    public static let shared = FdbPushDiagnostics()
+    public static let didUpdateNotification = Notification.Name("FdbPushDiagnosticsDidUpdate")
+
+    private let lock = NSLock()
+    private let detectedEnvironment: ApnsEnvironment
+    private var registrationState: RegistrationState = .pending
+
+    private init() {
+        self.detectedEnvironment = Self.detectMobileProvisionApnsEnvironment()
+    }
+
+    public var apnsEnvironment: ApnsEnvironment {
+        return self.detectedEnvironment
+    }
+
+    public var isApnsSandbox: Bool {
+        return self.detectedEnvironment.isSandbox
+    }
+
+    public var currentRegistrationState: RegistrationState {
+        self.lock.lock()
+        let state = self.registrationState
+        self.lock.unlock()
+        return state
+    }
+
+    public func recordRegistrationSuccess() {
+        let nextState: RegistrationState = .ready(sandbox: self.detectedEnvironment.isSandbox)
+        self.lock.lock()
+        let changed = self.registrationState != nextState
+        self.registrationState = nextState
+        self.lock.unlock()
+        if changed {
+            DispatchQueue.main.async {
+                NotificationCenter.default.post(name: Self.didUpdateNotification, object: nil)
+            }
+        }
+    }
+
+    public func recordRegistrationFailure(error: Error) {
+        let nsError = error as NSError
+        let nextState: RegistrationState
+        if nsError.code == 3000 {
+            nextState = .missingEntitlement
+        } else {
+            nextState = .failed(code: nsError.code)
+        }
+        self.lock.lock()
+        let changed = self.registrationState != nextState
+        self.registrationState = nextState
+        self.lock.unlock()
+        if changed {
+            DispatchQueue.main.async {
+                NotificationCenter.default.post(name: Self.didUpdateNotification, object: nil)
+            }
+        }
+    }
+
+    public func statusSummary(permissionAuthorized: Bool, permissionDenied: Bool) -> String {
+        if permissionDenied {
+            return "未开启系统通知权限"
+        }
+        let state = self.currentRegistrationState
+        switch state {
+        case let .ready(sandbox):
+            if !permissionAuthorized {
+                return "未开启系统通知权限"
+            }
+            return sandbox ? "已就绪（开发通道）" : "已就绪"
+        case .missingEntitlement:
+            return "当前签名未含推送权限"
+        case .failed:
+            if self.detectedEnvironment == .missingEntitlement {
+                return "当前签名未含推送权限"
+            }
+            return "推送通道注册异常"
+        case .pending:
+            if !permissionAuthorized {
+                return "未开启系统通知权限"
+            }
+            if self.detectedEnvironment == .missingEntitlement {
+                return "当前签名未含推送权限"
+            }
+            return "等待系统注册"
+        }
+    }
+
+    private static func detectMobileProvisionApnsEnvironment() -> ApnsEnvironment {
+        guard let provisionUrl = Bundle.main.url(forResource: "embedded", withExtension: "mobileprovision"),
+              let rawData = try? Data(contentsOf: provisionUrl),
+              !rawData.isEmpty else {
+            return .absent
+        }
+        let startMarker = Data("<plist".utf8)
+        let endMarker = Data("</plist>".utf8)
+        guard let startRange = rawData.range(of: startMarker),
+              let endRange = rawData.range(of: endMarker, options: .backwards),
+              startRange.lowerBound < endRange.upperBound else {
+            return .absent
+        }
+        let plistData = rawData.subdata(in: startRange.lowerBound ..< endRange.upperBound)
+        guard let plist = (try? PropertyListSerialization.propertyList(from: plistData, options: [], format: nil)) as? [String: Any],
+              let entitlements = plist["Entitlements"] as? [String: Any] else {
+            return .absent
+        }
+        guard let apsEnv = (entitlements["aps-environment"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased(),
+              !apsEnv.isEmpty else {
+            return .missingEntitlement
+        }
+        if apsEnv == "development" {
+            return .development
+        }
+        return .production
+    }
+}
+
 
 
 

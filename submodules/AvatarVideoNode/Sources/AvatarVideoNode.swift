@@ -208,16 +208,42 @@ public final class AvatarVideoNode: ASDisplayNode {
             self.update(markup: markup, size: size, useAnimationNode: false)
         } else if let video = smallestVideoRepresentation(photo.videoRepresentations), let peerReference = PeerReference(peer) {
             self.backgroundNode.image = nil
+            self.backgroundNode.isHidden = true
+            self.emojiMarkup = nil
+            self.animationFile = nil
+            self.didSetupAnimation = false
+            if let itemLayer = self.itemLayer {
+                self.itemLayer = nil
+                itemLayer.removeFromSuperlayer()
+            }
+            if let animationNode = self.animationNode {
+                self.animationNode = nil
+                animationNode.removeFromSupernode()
+            }
             
             let videoId = photo.id?.id ?? peer.id.id._internalGetInt64Value()
-            let videoFileReference = FileMediaReference.avatarList(peer: peerReference, media: TelegramMediaFile(fileId: EngineMedia.Id(namespace: Namespaces.Media.LocalFile, id: 0), partialReference: nil, resource: video.resource, previewRepresentations: photo.representations, videoThumbnails: [], immediateThumbnailData: photo.immediateThumbnailData, mimeType: "video/mp4", size: nil, attributes: [.Animated, .Video(duration: 0, size: video.dimensions, flags: [], preloadSize: nil, coverTime: nil, videoCodec: nil)], alternativeRepresentations: []))
+            let videoFileReference = FileMediaReference.avatarList(peer: peerReference, media: TelegramMediaFile(fileId: EngineMedia.Id(namespace: Namespaces.Media.LocalFile, id: 0), partialReference: nil, resource: video.resource, previewRepresentations: photo.representations, videoThumbnails: [], immediateThumbnailData: photo.immediateThumbnailData, mimeType: "video/mp4", size: video.resource.size, attributes: [.Animated, .Video(duration: 0, size: video.dimensions, flags: [], preloadSize: nil, coverTime: nil, videoCodec: nil)], alternativeRepresentations: []))
             let videoContent = NativeVideoContent(id: .profileVideo(videoId, nil), userLocation: .other, fileReference: videoFileReference, streamVideo: isMediaStreamable(resource: video.resource) ? .conservative : .none, loopVideo: true, enableSound: false, fetchAutomatically: true, onlyFullSizeThumbnail: false, useLargeThumbnail: true, autoFetchFullSizeThumbnail: true, startTimestamp: video.startTimestamp, continuePlayingWithoutSoundOnLostAudioSession: false, placeholderColor: .clear, captureProtected: false, storeAfterDownload: nil)
-            if videoContent.id != self.videoContent?.id {
-                self.videoNode?.removeFromSupernode()
+            let isSameContent = videoContent.id == self.videoContent?.id && self.videoContent?.fileReference.media.resource.id == video.resource.id
+            if !isSameContent {
+                self.playbackStartDisposable.set(nil)
+                if let videoNode = self.videoNode {
+                    self.videoNode = nil
+                    videoNode.removeFromSupernode()
+                }
+                if let videoItemLayer = self.videoItemLayer {
+                    self.videoItemLayer = nil
+                    videoItemLayer.removeFromSuperlayer()
+                }
+                self.videoLoopCount = 0
                 self.videoContent = videoContent
                 
                 self.videoFileDisposable?.dispose()
                 self.videoFileDisposable = self.context.engine.resources.fetch(reference: videoFileReference.resourceReference(videoFileReference.media.resource), userLocation: .peer(peer.id), userContentType: .avatar).startStrict()
+                
+                if self.visibility {
+                    self.updateVisibility(true)
+                }
             }
         }
     }
@@ -276,6 +302,9 @@ public final class AvatarVideoNode: ASDisplayNode {
                         }
                     }
                     
+                    if let (size, _) = self.validLayout {
+                        videoItemLayer.frame = CGRect(origin: .zero, size: size)
+                    }
                     self.videoItemLayer = videoItemLayer
                     self.layer.addSublayer(videoItemLayer)
                 }
@@ -313,7 +342,7 @@ public final class AvatarVideoNode: ASDisplayNode {
                         }
                     }
                     
-                    if let _ = videoContent.startTimestamp {
+                    if let startTimestamp = videoContent.startTimestamp, startTimestamp > 0.0 {
                         self.playbackStartDisposable.set((videoNode.status
                         |> map { status -> Bool in
                             if let status = status, case .playing = status.status {
@@ -338,6 +367,10 @@ public final class AvatarVideoNode: ASDisplayNode {
                         videoNode.isHidden = false
                     }
                     videoNode.canAttachContent = true
+                    if let (size, _) = self.validLayout {
+                        videoNode.frame = CGRect(origin: .zero, size: size)
+                        videoNode.updateLayout(size: size, transition: .immediate)
+                    }
                     videoNode.play()
                     
                     self.addSubnode(videoNode)
@@ -350,8 +383,11 @@ public final class AvatarVideoNode: ASDisplayNode {
         }
         if self.videoLoopCount < maxVideoLoopCount {
             self.itemLayer?.isVisibleForAnimations = isVisible
+            self.videoItemLayer?.isVisibleForAnimations = isVisible
+        } else {
+            self.itemLayer?.isVisibleForAnimations = false
+            self.videoItemLayer?.isVisibleForAnimations = false
         }
-        self.videoItemLayer?.isVisibleForAnimations = isVisible
     }
     
     public func updateLayout(size: CGSize, cornerRadius: CGFloat, transition: ContainedViewLayoutTransition) {

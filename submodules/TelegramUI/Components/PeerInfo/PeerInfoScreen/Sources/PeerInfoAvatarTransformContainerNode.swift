@@ -37,7 +37,11 @@ final class PeerInfoAvatarTransformContainerNode: ASDisplayNode {
     var canAttachVideo: Bool = true {
         didSet {
             if oldValue != self.canAttachVideo {
-                self.videoNode?.canAttachContent = !self.isExpanded && self.canAttachVideo
+                let shouldAttach = !self.isExpanded && self.canAttachVideo
+                self.videoNode?.canAttachContent = shouldAttach
+                if shouldAttach {
+                    self.videoNode?.play()
+                }
             }
         }
     }
@@ -270,7 +274,7 @@ final class PeerInfoAvatarTransformContainerNode: ASDisplayNode {
             }
             if fraction > 0.0 {
                 videoNode.pause()
-            } else {
+            } else if videoNode.canAttachContent {
                 videoNode.play()
             }
             transition.updateAlpha(node: videoNode, alpha: 1.0 - fraction)
@@ -445,7 +449,7 @@ final class PeerInfoAvatarTransformContainerNode: ASDisplayNode {
                     videoRepresentations = videoRepresentationsValue
                     immediateThumbnailData = immediateThumbnail
                     videoId = peer.id.id._internalGetInt64Value()
-                    if let resource = videoRepresentations.first?.representation.resource as? CloudPhotoSizeMediaResource {
+                    if let resource = (preferredProfileVideoRepresentation(videoRepresentations) ?? videoRepresentations.first)?.representation.resource as? CloudPhotoSizeMediaResource {
                         videoId = videoId &+ resource.photoId
                     }
                     markup = nil
@@ -465,6 +469,7 @@ final class PeerInfoAvatarTransformContainerNode: ASDisplayNode {
                 
                 if let markup {
                     if let videoNode = self.videoNode {
+                        self.playbackStartDisposable.set(nil)
                         self.videoContent = nil
                         self.videoStartTimestamp = nil
                         self.videoNode = nil
@@ -483,10 +488,19 @@ final class PeerInfoAvatarTransformContainerNode: ASDisplayNode {
                     markupNode.update(markup: markup, size: CGSize(width: 320.0, height: 320.0))
                     markupNode.updateVisibility(true)
                 } else if threadInfo == nil, let video = preferredProfileVideoRepresentation(videoRepresentations), let peerReference = PeerReference(peer) {
+                    if let markupNode = self.markupNode {
+                        self.markupNode = nil
+                        markupNode.removeFromSupernode()
+                    }
                     let videoFileReference = FileMediaReference.avatarList(peer: peerReference, media: TelegramMediaFile(fileId: EngineMedia.Id(namespace: Namespaces.Media.LocalFile, id: 0), partialReference: nil, resource: video.representation.resource, previewRepresentations: representations.map { $0.representation }, videoThumbnails: [], immediateThumbnailData: immediateThumbnailData, mimeType: "video/mp4", size: video.representation.resource.size, attributes: [.Animated, .Video(duration: 0, size: video.representation.dimensions, flags: [], preloadSize: nil, coverTime: nil, videoCodec: nil)], alternativeRepresentations: []))
                     let videoContent = NativeVideoContent(id: .profileVideo(videoId, nil), userLocation: .other, fileReference: videoFileReference, streamVideo: isMediaStreamable(resource: video.representation.resource) ? .conservative : .none, loopVideo: true, enableSound: false, fetchAutomatically: true, onlyFullSizeThumbnail: false, useLargeThumbnail: true, autoFetchFullSizeThumbnail: true, startTimestamp: video.representation.startTimestamp, continuePlayingWithoutSoundOnLostAudioSession: false, placeholderColor: .clear, captureProtected: peer.isCopyProtectionEnabled, storeAfterDownload: nil)
-                    if videoContent.id != self.videoContent?.id {
+                    let isSameContent = videoContent.id == self.videoContent?.id && self.videoContent?.fileReference.media.resource.id == video.representation.resource.id
+                    if !isSameContent || self.videoNode == nil {
+                        self.playbackStartDisposable.set(nil)
                         self.videoNode?.removeFromSupernode()
+                        self.videoNode = nil
+                        self.videoContent = nil
+                        self.videoStartTimestamp = nil
                         
                         if self.hierarchyTrackingLayer.isInHierarchy {
                             let mediaManager = self.context.sharedContext.mediaManager
@@ -494,7 +508,7 @@ final class PeerInfoAvatarTransformContainerNode: ASDisplayNode {
                             videoNode.isUserInteractionEnabled = false
                             videoNode.isHidden = true
                             
-                            if let startTimestamp = video.representation.startTimestamp {
+                            if let startTimestamp = video.representation.startTimestamp, startTimestamp > 0.0 {
                                 self.videoStartTimestamp = startTimestamp
                                 self.playbackStartDisposable.set((videoNode.status
                                 |> map { status -> Bool in
@@ -523,17 +537,6 @@ final class PeerInfoAvatarTransformContainerNode: ASDisplayNode {
                             
                             self.videoContent = videoContent
                             self.videoNode = videoNode
-                            
-                            let maskPath: UIBezierPath
-                            if isForum {
-                                maskPath = UIBezierPath(roundedRect: CGRect(origin: CGPoint(), size: self.avatarNode.frame.size), cornerRadius: avatarCornerRadius)
-                            } else {
-                                maskPath = UIBezierPath(ovalIn: CGRect(origin: CGPoint(), size: self.avatarNode.frame.size))
-                            }
-                            let shape = CAShapeLayer()
-                            shape.path = maskPath.cgPath
-                            videoNode.layer.mask = shape
-                            
                             self.avatarNode.contentNode.addSubnode(videoNode)
                         }
                     }
@@ -543,6 +546,7 @@ final class PeerInfoAvatarTransformContainerNode: ASDisplayNode {
                         markupNode.removeFromSupernode()
                     }
                     if let videoNode = self.videoNode {
+                        self.playbackStartDisposable.set(nil)
                         self.videoStartTimestamp = nil
                         self.videoContent = nil
                         self.videoNode = nil
@@ -550,12 +554,13 @@ final class PeerInfoAvatarTransformContainerNode: ASDisplayNode {
                         videoNode.removeFromSupernode()
                     }
                 }
-            } else  {
+            } else {
                 if let markupNode = self.markupNode {
                     self.markupNode = nil
                     markupNode.removeFromSupernode()
                 }
                 if let videoNode = self.videoNode {
+                    self.playbackStartDisposable.set(nil)
                     self.videoStartTimestamp = nil
                     self.videoContent = nil
                     self.videoNode = nil
@@ -570,26 +575,41 @@ final class PeerInfoAvatarTransformContainerNode: ASDisplayNode {
                 markupNode.updateLayout(size: self.avatarNode.bounds.size, cornerRadius: avatarCornerRadius, transition: .immediate)
             }
             
+            self.isExpanded = isExpanded
             if let videoNode = self.videoNode {
+                let maskPath: UIBezierPath
+                if isForum {
+                    maskPath = UIBezierPath(roundedRect: CGRect(origin: CGPoint(), size: self.avatarNode.frame.size), cornerRadius: avatarCornerRadius)
+                } else {
+                    maskPath = UIBezierPath(ovalIn: CGRect(origin: CGPoint(), size: self.avatarNode.frame.size))
+                }
+                let shape = (videoNode.layer.mask as? CAShapeLayer) ?? CAShapeLayer()
+                shape.path = maskPath.cgPath
+                if videoNode.layer.mask !== shape {
+                    videoNode.layer.mask = shape
+                }
+
                 if self.canAttachVideo {
                     videoNode.updateLayout(size: self.avatarNode.frame.size, transition: .immediate)
                 }
                 videoNode.frame = self.avatarNode.contentNode.bounds
                 
-                if isExpanded == videoNode.canAttachContent {
-                    self.isExpanded = isExpanded
-                    let update = {
-                        videoNode.canAttachContent = !self.isExpanded && self.canAttachVideo
-                        if videoNode.canAttachContent {
-                            videoNode.play()
-                        }
-                    }
-                    if isExpanded {
-                        DispatchQueue.main.async {
-                            update()
+                let shouldAttach = !self.isExpanded && self.canAttachVideo
+                if videoNode.canAttachContent != shouldAttach {
+                    if !shouldAttach {
+                        DispatchQueue.main.async { [weak self, weak videoNode] in
+                            guard let self, let videoNode, self.videoNode === videoNode else {
+                                return
+                            }
+                            let currentShouldAttach = !self.isExpanded && self.canAttachVideo
+                            videoNode.canAttachContent = currentShouldAttach
+                            if currentShouldAttach {
+                                videoNode.play()
+                            }
                         }
                     } else {
-                        update()
+                        videoNode.canAttachContent = true
+                        videoNode.play()
                     }
                 }
             }

@@ -1471,7 +1471,9 @@ extension ChatControllerImpl {
                         
                     var renderedPeer: RenderedPeer?
                     var contactStatus: ChatContactStatus?
-                    var copyProtectionEnabled = false
+                    let fdbGlobalProtectContent = FdbFeatureFlags.shared.snapshot(for: context.account.id).globalProtectContent
+                    var copyProtectionEnabled = fdbGlobalProtectContent
+                    var myCopyProtectionEnabled = false
                     var businessIntro: TelegramBusinessIntro?
                     var sendPaidMessageStars: StarsAmount?
                     var gramAddress: String?
@@ -1479,8 +1481,10 @@ extension ChatControllerImpl {
                     var disallowedGifts: TelegramDisallowedGifts?
                     var isManagedBot = false
                     if let peer = peerView.peers[peerView.peerId] {
-                        copyProtectionEnabled = peer.isCopyProtectionEnabled
+                        copyProtectionEnabled = peer.isCopyProtectionEnabled || fdbGlobalProtectContent
                         if let cachedData = peerView.cachedData as? CachedUserData {
+                            copyProtectionEnabled = copyProtectionEnabled || cachedData.flags.contains(.copyProtectionEnabled) || cachedData.flags.contains(.myCopyProtectionEnabled)
+                            myCopyProtectionEnabled = cachedData.flags.contains(.myCopyProtectionEnabled)
                             isManagedBot = cachedData.botManagerId != nil
                             gramAddress = cachedData.gramAddress
                             contactStatus = ChatContactStatus(canAddContact: !peerView.peerIsContact, peerStatusSettings: cachedData.peerStatusSettings, invitedBy: cachedData.peerStatusSettings?.botInviterId.flatMap { peerView.peers[$0] }, managingBot: managingBot)
@@ -1625,6 +1629,8 @@ extension ChatControllerImpl {
                         strongSelf.state.hasSavedChats = hasSavedChats
                         strongSelf.state.hasScheduledMessages = hasScheduledMessages
                         strongSelf.state.currentSendAsPeerId = currentSendAsPeerId
+                        strongSelf.state.copyProtectionEnabled = copyProtectionEnabled
+                        strongSelf.state.myCopyProtectionEnabled = myCopyProtectionEnabled
                         strongSelf.state.removePaidMessageFeeData = removePaidMessageFeeData
                     } else {
                         let message = messageAndTopic.message
@@ -1806,6 +1812,7 @@ extension ChatControllerImpl {
                         strongSelf.state.hasScheduledMessages = hasScheduledMessages
                         strongSelf.state.currentSendAsPeerId = currentSendAsPeerId
                         strongSelf.state.copyProtectionEnabled = copyProtectionEnabled
+                        strongSelf.state.myCopyProtectionEnabled = myCopyProtectionEnabled
                         strongSelf.state.hasSearchTags = hasSearchTags
                         strongSelf.state.isPremiumRequiredForMessaging = isPremiumRequiredForMessaging
                         strongSelf.state.hasSavedChats = hasSavedChats
