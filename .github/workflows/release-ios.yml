@@ -4,13 +4,13 @@ on:
   workflow_dispatch:
     inputs:
       version:
-        description: "Release version (e.g. 4.0.18)"
+        description: "Release version (e.g. 4.0.19)"
         required: false
-        default: "4.0.18"
+        default: "4.0.19"
       build_number:
-        description: "Numeric build number (e.g. 4000018)"
+        description: "Numeric build number (e.g. 4000019)"
         required: false
-        default: "4000018"
+        default: "4000019"
       publish_release:
         description: "Publish GitHub Release with unsigned arm64 IPA and SHA256SUMS"
         type: boolean
@@ -70,8 +70,8 @@ jobs:
           FDB_MTPROTO_PORT: ${{ secrets.FDB_MTPROTO_PORT }}
           FDB_PUBLIC_BASE_URL: ${{ secrets.FDB_PUBLIC_BASE_URL }}
           FDB_RSA_PUBKEY_PEM: ${{ secrets.FDB_RSA_PUBKEY_PEM }}
-          FDB_APP_VERSION: ${{ inputs.version || '4.0.18' }}
-          FDB_VERSION_CODE: ${{ inputs.build_number || '4000018' }}
+          FDB_APP_VERSION: ${{ inputs.version || '4.0.19' }}
+          FDB_VERSION_CODE: ${{ inputs.build_number || '4000019' }}
         run: |
           set -e
           cd /Users/Shared/fadianbao-ios
@@ -593,9 +593,9 @@ jobs:
             "- **应用标识**：\`com.fadianbao.im\`（发电报 · 仅注册 \`fdb://\` 协议，与官方 Telegram 零冲突共存）" \
             "- **架构**：原生 Swift/ObjC \`arm64\`（\`${FDB_IPA_SUFFIX}\` 纯净单主包 IPA，已彻底清除主程序与 6 个 Framework 的 Mach-O \`LC_CODE_SIGNATURE\`、\`_CodeSignature\` 与占位 \`embedded.mobileprovision\`，并通过 CI \`com.resign.gate.test\` 7/7 递归重签名严格验签门禁）" \
             "- **核心升级特性 (${TAG})**：" \
-            "  - **安全加固与防闪退清零 (P0-IOS-1 ~ P0-IOS-3 & R19-M5)**：全量替换 \`SharedNotificationManager\` 遗留 12 处 \`as! NSString\` 强转为类型安全 \`notificationInt64(_:)\`；Mini App 接入 \`pinned_ssl_sha256\` 叶子证书 SHA-256 严格钉扎（已配指纹不匹配 fail-closed，存量未配指纹白名单按 R19-M5 过渡放行）；话题群与评论区 \`.replyThread\` 补齐 \`globalProtectContent\` 与 1v1 \`CachedUserData\` 防截屏/防复制保护；图库 Live Text OCR 补齐受保护消息与私密内容拦截并透传 \`peerIsCopyProtected\`" \
-            "  - **锁屏推送 Phase 1 与单主包兼容 (R19-M2 & P1-IOS-4)**：新增运行时 \`embedded.mobileprovision\` 的 \`aps-environment\` 自动探测（精准识别 \`development\`/\`production\` 杜绝重签 \`400 BadDeviceToken\`）；通知设置页底部展示无敏感令牌的「推送服务状态」只读状态项；单主包 \`0 .appex\` 支持主进程解密 APNs 加密载荷 \`p\` 提取会话/消息跳转，并放行合法明文 APNs 触发 \`wakeupManager\` 唤醒同步" \
-            "  - **动态头像、Mini App 下载与扫码深度修复 (P1-IOS-2/3/5~8)**：修复群/频道聊天顶栏动态头像 \`CachedGroupData\`/\`CachedChannelData\` 读取与 RPC 去重杜绝死循环，补齐 \`AvatarVideoNode\` 文件大小与切头像复位及资料页/编辑页停帧修复；Mini App 下载校验 \`http/https\` 去强解包并彻底解决 \`URLSession\`/\`activeDownloads\` 泄漏，Safari 外跳剥离 \`#tgWebAppData\` 等敏感凭证；内置扫码与聊天内 \`fdb://resolve\`/\`contact\`/\`join\` 统一规范化解析" \
+            "  - **大视频 / 大文件 4 并发 OSS 直传 + ESA HTTP/3 自动兜底 + 同账号秒传 (Round 20)**：新增 \`FdbDirectUpload\` 原生直传引擎，自动解析 \`help.getAppConfig\` 的 \`fdb_direct_upload_*\` 配置，对 \`>= 2 MiB\` 非加密文件采用流式 \`CryptoKit.SHA256\` 秒传校验 + \`URLSession\` 4 并发 × \`4 MiB\` 分片直传阿里云 OSS V4 预签名 URL；首片网络/403/缺失 ETag 自动无缝切换 ESA HTTP/3 \`cdn_chunked\` 分片上传并支持单片 3 次指数退避重试，异常时零感知回落 MTProto，实现视频秒级上屏" \
+            "  - **彻底解锁 iOS MTProto 上传通道与 CDN 兜底**：将 \`MultipartUploadManager\` 默认 \`parallelParts\` 由 \`3\` 提升至 \`12\`（彻底解锁 \`MultiplexedRequestManager\` 全部 4 条独立 TCP 上传连接），并将 \`<= 10 MB\` 完整文件分片大小由 \`16 KB\` 提升至 \`256 KB / 512 KB\`（吞吐窗口扩大 16×–32×）；同时补齐 \`effectiveMediaCdnUrls\` 默认 \`https://cdn.aiwl2027.com\` 兜底，保障冷启动与弱网下载加速" \
+            "  - **商业红线全绿坚守**：保持单主包 \`0 .appex\`、\`NSAllowsArbitraryLoads=false\`、零原始上传令牌日志、Swift 6 \`-warnings-as-errors\` 零告警与 7/7 重签名门禁" \
             "- **安装包体积**：${SIZE}" \
             "- **SHA-256**：\`${SHA}\`" \
             > /tmp/ios_release_notes.md
@@ -660,8 +660,8 @@ jobs:
           FDB_MTPROTO_PORT: ${{ secrets.FDB_MTPROTO_PORT }}
           FDB_PUBLIC_BASE_URL: ${{ secrets.FDB_PUBLIC_BASE_URL }}
           FDB_RSA_PUBKEY_PEM: ${{ secrets.FDB_RSA_PUBKEY_PEM }}
-          FDB_APP_VERSION: ${{ inputs.version || '4.0.18' }}
-          FDB_VERSION_CODE: ${{ inputs.build_number || '4000018' }}
+          FDB_APP_VERSION: ${{ inputs.version || '4.0.19' }}
+          FDB_VERSION_CODE: ${{ inputs.build_number || '4000019' }}
         run: |
           set -e
           cd /Users/Shared/fadianbao-ios-sim
@@ -1279,7 +1279,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: ios-v${{ env.APP_VERSION || inputs.version || '4.0.18' }}-screenshots
+          name: ios-v${{ env.APP_VERSION || inputs.version || '4.0.19' }}-screenshots
           path: /Users/Shared/fdb-ios-screenshots/*.png
           retention-days: 30
           if-no-files-found: warn

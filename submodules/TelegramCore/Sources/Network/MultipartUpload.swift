@@ -156,7 +156,7 @@ final class MultipartUploadManager {
         if increaseParallelParts {
             self.parallelParts = 30
         } else {
-            self.parallelParts = 3
+            self.parallelParts = 12
         }
         
         self.forceNoBigParts = forceNoBigParts
@@ -242,10 +242,10 @@ final class MultipartUploadManager {
                     self.bigParts = true
                 } else {
                     self.bigParts = false
-                    if self.useLargerParts {
-                        self.defaultPartSize = 256 * 1024
+                    if resourceData.size >= 2 * 1024 * 1024 || self.useLargerParts {
+                        self.defaultPartSize = 512 * 1024
                     } else {
-                        self.defaultPartSize = 16 * 1024
+                        self.defaultPartSize = 256 * 1024
                     }
                     self.bigTotalParts = nil
                 }
@@ -423,6 +423,196 @@ enum MultipartUploadError {
     case generic
 }
 
+private final class FdbUploadRoutingState: @unchecked Sendable {
+    private let lock = NSLock()
+    private var decided: Bool = false
+    private var disposed: Bool = false
+
+    func tryDecide() -> Bool {
+        self.lock.lock()
+        defer { self.lock.unlock() }
+        if self.decided || self.disposed {
+            return false
+        }
+        self.decided = true
+        return true
+    }
+
+    func markDisposed() {
+        self.lock.lock()
+        self.disposed = true
+        self.lock.unlock()
+    }
+
+    var isDisposed: Bool {
+        self.lock.lock()
+        let value = self.disposed
+        self.lock.unlock()
+        return value
+    }
+}
+
+private func fdbMakeDirectUploadPayload(from uploadData: MultipartUploadData) -> FdbDirectUploadPayload? {
+    switch uploadData {
+    case let .resourceData(data):
+        guard data.complete, data.offset == 0, data.size > 0, !data.storagePath.isEmpty else {
+            return nil
+        }
+        if data.isEncrypted {
+            return .encryptedMediaBoxFile(path: data.storagePath, size: data.size)
+        } else {
+            return .plainFile(path: data.storagePath, size: data.size)
+        }
+    case let .data(data):
+        guard !data.isEmpty else {
+            return nil
+        }
+        return .memory(data)
+    }
+}
+
+private func fdbSniffMediaSignature(from payload: FdbDirectUploadPayload) -> (mimeType: String, ext: String, kind: String)? {
+    let probeLength = Int(min(Int64(32), payload.size))
+    guard probeLength >= 4, let header = payload.readSlice(offset: 0, length: probeLength) else {
+        return nil
+    }
+    let bytes = [UInt8](header)
+    if bytes.count >= 12 && bytes[4] == 0x66 && bytes[5] == 0x74 && bytes[6] == 0x79 && bytes[7] == 0x70 {
+        if bytes[8] == 0x71 && bytes[9] == 0x74 && bytes[10] == 0x20 && bytes[11] == 0x20 {
+            return ("video/quicktime", "mov", "video")
+        }
+        return ("video/mp4", "mp4", "video")
+    }
+    if bytes.count >= 3 && bytes[0] == 0xff && bytes[1] == 0xd8 && bytes[2] == 0xff {
+        return ("image/jpeg", "jpg", "image")
+    }
+    if bytes.count >= 8 && bytes[0] == 0x89 && bytes[1] == 0x50 && bytes[2] == 0x4e && bytes[3] == 0x47 && bytes[4] == 0x0d && bytes[5] == 0x0a && bytes[6] == 0x1a && bytes[7] == 0x0a {
+        return ("image/png", "png", "image")
+    }
+    if bytes.count >= 12 && bytes[0] == 0x52 && bytes[1] == 0x49 && bytes[2] == 0x46 && bytes[3] == 0x46 && bytes[8] == 0x57 && bytes[9] == 0x45 && bytes[10] == 0x42 && bytes[11] == 0x50 {
+        return ("image/webp", "webp", "image")
+    }
+    if bytes.count >= 6 && bytes[0] == 0x47 && bytes[1] == 0x49 && bytes[2] == 0x46 && bytes[3] == 0x38 && (bytes[4] == 0x37 || bytes[4] == 0x39) && bytes[5] == 0x61 {
+        return ("image/gif", "gif", "image")
+    }
+    if bytes.count >= 4 && bytes[0] == 0x4f && bytes[1] == 0x67 && bytes[2] == 0x67 && bytes[3] == 0x53 {
+        return ("audio/ogg", "ogg", "voice")
+    }
+    return nil
+}
+
+private func fdbResolveDirectUploadMetadata(
+    source: MultipartUploadSource,
+    tag: MediaResourceFetchTag?,
+    payload: FdbDirectUploadPayload
+) -> FdbDirectUploadMetadata {
+    var rawFileName: String? = nil
+    var rawMimeType: String? = nil
+    var kindHint: String? = nil
+    var width: Int = 0
+    var height: Int = 0
+    var durationMs: Int = 0
+
+    if case let .resource(reference) = source {
+        if case let .media(mediaRef, _) = reference {
+            if let file = mediaRef.media as? TelegramMediaFile {
+                rawFileName = file.fileName
+                rawMimeType = file.mimeType
+                for attribute in file.attributes {
+                    switch attribute {
+                    case let .Video(duration, size, _, _, _, _):
+                        width = Int(size.width)
+                        height = Int(size.height)
+                        if duration.isFinite && duration > 0.0 {
+                            durationMs = Int((duration * 1000.0).rounded())
+                        }
+                        kindHint = "video"
+                    case let .ImageSize(size):
+                        if width == 0 && height == 0 {
+                            width = Int(size.width)
+                            height = Int(size.height)
+                        }
+                    case let .Audio(isVoice, duration, _, _, _):
+                        if isVoice {
+                            kindHint = "voice"
+                        }
+                        if duration > 0 && durationMs == 0 {
+                            durationMs = duration * 1000
+                        }
+                    default:
+                        break
+                    }
+                }
+            } else if mediaRef.media is TelegramMediaImage {
+                kindHint = "image"
+            }
+        }
+    }
+
+    if kindHint == nil, let fetchTag = tag as? TelegramMediaResourceFetchTag {
+        switch fetchTag.statsCategory {
+        case .video:
+            kindHint = "video"
+        case .image:
+            kindHint = "image"
+        case .voiceMessages:
+            kindHint = "voice"
+        case .audio, .file, .generic, .call, .stickers:
+            kindHint = "file"
+        }
+    }
+
+    let sniffed = fdbSniffMediaSignature(from: payload)
+    let resolvedKind = kindHint ?? sniffed?.kind ?? "file"
+
+    let trimmedMime = rawMimeType?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+    let resolvedMimeType: String
+    if !trimmedMime.isEmpty && trimmedMime.lowercased() != "application/octet-stream" {
+        resolvedMimeType = trimmedMime
+    } else if let sniffed {
+        resolvedMimeType = sniffed.mimeType
+    } else {
+        switch resolvedKind {
+        case "video":
+            resolvedMimeType = "video/mp4"
+        case "image":
+            resolvedMimeType = "image/jpeg"
+        case "voice":
+            resolvedMimeType = "audio/ogg"
+        default:
+            resolvedMimeType = "application/octet-stream"
+        }
+    }
+
+    let trimmedName = rawFileName?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+    let resolvedFileName: String
+    if !trimmedName.isEmpty {
+        resolvedFileName = trimmedName
+    } else if let sniffed {
+        resolvedFileName = "\(resolvedKind).\(sniffed.ext)"
+    } else {
+        switch resolvedKind {
+        case "video":
+            resolvedFileName = "video.mp4"
+        case "image":
+            resolvedFileName = "image.jpg"
+        case "voice":
+            resolvedFileName = "voice.ogg"
+        default:
+            resolvedFileName = "file.bin"
+        }
+    }
+
+    return FdbDirectUploadMetadata(
+        fileName: resolvedFileName,
+        mimeType: resolvedMimeType,
+        kind: resolvedKind,
+        width: width,
+        height: height,
+        durationMs: durationMs
+    )
+}
+
 func multipartUpload(network: Network, postbox: Postbox, source: MultipartUploadSource, encrypt: Bool, tag: MediaResourceFetchTag?, hintFileSize: Int64?, hintFileIsLarge: Bool, forceNoBigParts: Bool, useLargerParts: Bool = false, increaseParallelParts: Bool = false, useMultiplexedRequests: Bool = true, useCompression: Bool = false) -> Signal<MultipartUploadResult, MultipartUploadError> {
     enum UploadInterface {
         case download(Download)
@@ -442,21 +632,25 @@ func multipartUpload(network: Network, postbox: Postbox, source: MultipartUpload
     return uploadInterface
     |> mapToSignalPromotingError { uploadInterface -> Signal<MultipartUploadResult, MultipartUploadError> in
         return Signal { [network] subscriber in
-            var encryptionKey: SecretFileEncryptionKey?
+            let encryptionKey: SecretFileEncryptionKey?
             if encrypt {
                 var aesKey = Data()
                 aesKey.count = 32
                 var aesIv = Data()
                 aesIv.count = 32
                 aesKey.withUnsafeMutableBytes { rawBytes -> Void in
-                    let bytes = rawBytes.baseAddress!
-                    arc4random_buf(bytes, 32)
+                    if let bytes = rawBytes.baseAddress {
+                        arc4random_buf(bytes, 32)
+                    }
                 }
                 aesIv.withUnsafeMutableBytes { rawBytes -> Void in
-                    let bytes = rawBytes.baseAddress!
-                    arc4random_buf(bytes, 32)
+                    if let bytes = rawBytes.baseAddress {
+                        arc4random_buf(bytes, 32)
+                    }
                 }
                 encryptionKey = SecretFileEncryptionKey(aesKey: aesKey, aesIv: aesIv)
+            } else {
+                encryptionKey = nil
             }
             
             let dataSignal: Signal<MultipartUploadData, NoError>
@@ -500,62 +694,151 @@ func multipartUpload(network: Network, postbox: Postbox, source: MultipartUpload
                     network.addNetworkSpeedLimitedEvent(event: .upload)
                 }
             }
-            
-            let manager = MultipartUploadManager(headerSize: headerSize, data: dataSignal, encryptionKey: encryptionKey, hintFileSize: hintFileSize, hintFileIsLarge: hintFileIsLarge, forceNoBigParts: forceNoBigParts, useLargerParts: useLargerParts, increaseParallelParts: increaseParallelParts, uploadPart: { part in
-                switch uploadInterface {
-                case let .download(download):
-                    return download.uploadPart(fileId: part.fileId, index: part.index, data: part.data, asBigPart: part.bigPart, bigTotalParts: part.bigTotalParts, useCompression: useCompression, onFloodWaitError: onFloodWaitError)
-                case let .multiplexed(multiplexed, datacenterId, consumerId):
-                    return Download.uploadPart(multiplexedManager: multiplexed, datacenterId: datacenterId, consumerId: consumerId, tag: nil, fileId: part.fileId, index: part.index, data: part.data, asBigPart: part.bigPart, bigTotalParts: part.bigTotalParts, useCompression: useCompression, onFloodWaitError: onFloodWaitError)
-                }
-            }, progress: { progress in
-                subscriber.putNext(.progress(progress))
-            }, completed: { result in
-                if let result = result {
-                    if let encryptionKey = encryptionKey {
-                        let keyDigest = md5(encryptionKey.aesKey + encryptionKey.aesIv)
-                        var fingerprint: Int32 = 0
-                        keyDigest.withUnsafeBytes { rawBytes -> Void in
-                            let bytes = rawBytes.baseAddress!.assumingMemoryBound(to: UInt8.self)
-                            
-                            withUnsafeMutableBytes(of: &fingerprint, { ptr -> Void in
-                                let uintPtr = ptr.baseAddress!.assumingMemoryBound(to: UInt8.self)
-                                uintPtr[0] = bytes[0] ^ bytes[4]
-                                uintPtr[1] = bytes[1] ^ bytes[5]
-                                uintPtr[2] = bytes[2] ^ bytes[6]
-                                uintPtr[3] = bytes[3] ^ bytes[7]
-                            })
-                        }
-                        if let _ = result.bigTotalParts {
-                            let inputFile = Api.InputEncryptedFile.inputEncryptedFileBigUploaded(.init(id: result.id, parts: result.partCount, keyFingerprint: fingerprint))
-                            subscriber.putNext(.inputSecretFile(inputFile, result.size, encryptionKey))
-                        } else {
-                            let inputFile = Api.InputEncryptedFile.inputEncryptedFileUploaded(.init(id: result.id, parts: result.partCount, md5Checksum: result.md5Digest, keyFingerprint: fingerprint))
-                            subscriber.putNext(.inputSecretFile(inputFile, result.size, encryptionKey))
-                        }
-                    } else {
-                        if let _ = result.bigTotalParts {
-                            let inputFile = Api.InputFile.inputFileBig(.init(id: result.id, parts: result.partCount, name: "file.jpg"))
-                            subscriber.putNext(.inputFile(inputFile))
-                        } else {
-                            let inputFile = Api.InputFile.inputFile(.init(id: result.id, parts: result.partCount, name: "file.jpg", md5Checksum: result.md5Digest))
-                            subscriber.putNext(.inputFile(inputFile))
-                        }
-                    }
-                    subscriber.putCompletion()
-                } else {
-                    subscriber.putError(.generic)
-                }
-            })
 
-            manager.start()
-            
+            let startMtprotoUpload: (Signal<MultipartUploadData, NoError>) -> Disposable = { mtprotoDataSignal in
+                let manager = MultipartUploadManager(headerSize: headerSize, data: mtprotoDataSignal, encryptionKey: encryptionKey, hintFileSize: hintFileSize, hintFileIsLarge: hintFileIsLarge, forceNoBigParts: forceNoBigParts, useLargerParts: useLargerParts, increaseParallelParts: increaseParallelParts, uploadPart: { part in
+                    switch uploadInterface {
+                    case let .download(download):
+                        return download.uploadPart(fileId: part.fileId, index: part.index, data: part.data, asBigPart: part.bigPart, bigTotalParts: part.bigTotalParts, useCompression: useCompression, onFloodWaitError: onFloodWaitError)
+                    case let .multiplexed(multiplexed, datacenterId, consumerId):
+                        return Download.uploadPart(multiplexedManager: multiplexed, datacenterId: datacenterId, consumerId: consumerId, tag: nil, fileId: part.fileId, index: part.index, data: part.data, asBigPart: part.bigPart, bigTotalParts: part.bigTotalParts, useCompression: useCompression, onFloodWaitError: onFloodWaitError)
+                    }
+                }, progress: { progress in
+                    subscriber.putNext(.progress(progress))
+                }, completed: { result in
+                    if let result = result {
+                        if let encryptionKey = encryptionKey {
+                            let keyDigest = md5(encryptionKey.aesKey + encryptionKey.aesIv)
+                            var fingerprint: Int32 = 0
+                            keyDigest.withUnsafeBytes { rawBytes -> Void in
+                                guard let baseAddress = rawBytes.baseAddress else {
+                                    return
+                                }
+                                let bytes = baseAddress.assumingMemoryBound(to: UInt8.self)
+                                
+                                withUnsafeMutableBytes(of: &fingerprint, { ptr -> Void in
+                                    guard let ptrBase = ptr.baseAddress else {
+                                        return
+                                    }
+                                    let uintPtr = ptrBase.assumingMemoryBound(to: UInt8.self)
+                                    uintPtr[0] = bytes[0] ^ bytes[4]
+                                    uintPtr[1] = bytes[1] ^ bytes[5]
+                                    uintPtr[2] = bytes[2] ^ bytes[6]
+                                    uintPtr[3] = bytes[3] ^ bytes[7]
+                                })
+                            }
+                            if let _ = result.bigTotalParts {
+                                let inputFile = Api.InputEncryptedFile.inputEncryptedFileBigUploaded(.init(id: result.id, parts: result.partCount, keyFingerprint: fingerprint))
+                                subscriber.putNext(.inputSecretFile(inputFile, result.size, encryptionKey))
+                            } else {
+                                let inputFile = Api.InputEncryptedFile.inputEncryptedFileUploaded(.init(id: result.id, parts: result.partCount, md5Checksum: result.md5Digest, keyFingerprint: fingerprint))
+                                subscriber.putNext(.inputSecretFile(inputFile, result.size, encryptionKey))
+                            }
+                        } else {
+                            if let _ = result.bigTotalParts {
+                                let inputFile = Api.InputFile.inputFileBig(.init(id: result.id, parts: result.partCount, name: "file.jpg"))
+                                subscriber.putNext(.inputFile(inputFile))
+                            } else {
+                                let inputFile = Api.InputFile.inputFile(.init(id: result.id, parts: result.partCount, name: "file.jpg", md5Checksum: result.md5Digest))
+                                subscriber.putNext(.inputFile(inputFile))
+                            }
+                        }
+                        subscriber.putCompletion()
+                    } else {
+                        subscriber.putError(.generic)
+                    }
+                })
+
+                manager.start()
+                return ActionDisposable {
+                    manager.cancel()
+                }
+            }
+
             let fetchedResourceDisposable = fetchedResource.start(error: { _ in
                 subscriber.putError(.generic)
             })
-            
+
+            let directConfig = FdbFeatureFlags.directUploadConfig(accountId: network.accountId)
+            let canAttemptDirectUpload = encryptionKey == nil
+                && !useCompression
+                && directConfig.enabled
+                && !directConfig.token.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                && directConfig.baseUrl.lowercased().hasPrefix("https://")
+
+            if !canAttemptDirectUpload {
+                let mtprotoDisposable = startMtprotoUpload(dataSignal)
+                return ActionDisposable {
+                    mtprotoDisposable.dispose()
+                    fetchedResourceDisposable.dispose()
+                }
+            }
+
+            let dataPromise = Promise<MultipartUploadData>()
+            dataPromise.set(dataSignal)
+
+            let routingState = FdbUploadRoutingState()
+            let probeDisposable = MetaDisposable()
+            let directUploadDisposable = MetaDisposable()
+            let fallbackUploadDisposable = MetaDisposable()
+
+            probeDisposable.set(dataPromise.get().start(next: { uploadData in
+                if !uploadData.complete && uploadData.size == 0 {
+                    return
+                }
+                guard routingState.tryDecide() else {
+                    return
+                }
+                probeDisposable.dispose()
+
+                if uploadData.complete,
+                   uploadData.size >= directConfig.minBytes,
+                   let payload = fdbMakeDirectUploadPayload(from: uploadData) {
+                    var rawFileId: Int64 = 0
+                    arc4random_buf(&rawFileId, MemoryLayout<Int64>.size)
+                    let directFileId: Int64 = rawFileId == 0 ? 1 : rawFileId
+                    let metadata = fdbResolveDirectUploadMetadata(source: source, tag: tag, payload: payload)
+
+                    directUploadDisposable.set(FdbDirectUpload.upload(
+                        payload: payload,
+                        metadata: metadata,
+                        mtprotoFileId: directFileId,
+                        config: directConfig
+                    ).start(next: { event in
+                        guard !routingState.isDisposed else {
+                            return
+                        }
+                        switch event {
+                        case let .progress(value):
+                            subscriber.putNext(.progress(value))
+                        case let .completed(result):
+                            let partsCount = Int32(max(1, result.totalParts))
+                            let inputFile: Api.InputFile
+                            if forceNoBigParts {
+                                inputFile = .inputFile(.init(id: result.fileId, parts: partsCount, name: result.fileName, md5Checksum: ""))
+                            } else {
+                                inputFile = .inputFileBig(.init(id: result.fileId, parts: partsCount, name: result.fileName))
+                            }
+                            subscriber.putNext(.inputFile(inputFile))
+                            subscriber.putCompletion()
+                        }
+                    }, error: { _ in
+                        guard !routingState.isDisposed else {
+                            return
+                        }
+                        fallbackUploadDisposable.set(startMtprotoUpload(dataPromise.get()))
+                    }))
+                } else {
+                    fallbackUploadDisposable.set(startMtprotoUpload(dataPromise.get()))
+                }
+            }))
+
             return ActionDisposable {
-                manager.cancel()
+                routingState.markDisposed()
+                probeDisposable.dispose()
+                directUploadDisposable.dispose()
+                fallbackUploadDisposable.dispose()
+                dataPromise.set(.complete())
                 fetchedResourceDisposable.dispose()
             }
         }

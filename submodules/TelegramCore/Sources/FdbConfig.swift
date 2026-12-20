@@ -556,6 +556,36 @@ public final class FdbFeatureFlags: @unchecked Sendable {
             }
         }
 
+        public struct DirectUploadConfig: Equatable, Sendable {
+            public static let defaultBaseUrl: String = "https://cdn.aiwl2027.com"
+            public static let defaultMinBytes: Int64 = 2 * 1024 * 1024
+            public static let defaultChunkBytes: Int64 = 4 * 1024 * 1024
+            public static let defaultConcurrency: Int = 4
+
+            public let enabled: Bool
+            public let baseUrl: String
+            public let minBytes: Int64
+            public let chunkBytes: Int64
+            public let concurrency: Int
+            public let token: String
+
+            public init(
+                enabled: Bool = true,
+                baseUrl: String = DirectUploadConfig.defaultBaseUrl,
+                minBytes: Int64 = DirectUploadConfig.defaultMinBytes,
+                chunkBytes: Int64 = DirectUploadConfig.defaultChunkBytes,
+                concurrency: Int = DirectUploadConfig.defaultConcurrency,
+                token: String = ""
+            ) {
+                self.enabled = enabled
+                self.baseUrl = baseUrl
+                self.minBytes = minBytes
+                self.chunkBytes = chunkBytes
+                self.concurrency = concurrency
+                self.token = token
+            }
+        }
+
         public static let defaultContactNoteLengthLimit: Int = 256
         public static let defaultStoryDailyLimit: Int = 5
         public static let defaultStoryMaxVideoSec: Double = 30.0
@@ -574,6 +604,7 @@ public final class FdbFeatureFlags: @unchecked Sendable {
         public var miniappRoutes: [MiniAppRoute]
         public var storyDailyLimit: Int
         public var storyMaxVideoSec: Double
+        public var directUpload: DirectUploadConfig
 
         public init(
             flags: [String: Bool] = Snapshot.defaultFlags,
@@ -589,7 +620,8 @@ public final class FdbFeatureFlags: @unchecked Sendable {
             miniappInsecureHosts: Set<String> = [],
             miniappRoutes: [MiniAppRoute] = [],
             storyDailyLimit: Int = Snapshot.defaultStoryDailyLimit,
-            storyMaxVideoSec: Double = Snapshot.defaultStoryMaxVideoSec
+            storyMaxVideoSec: Double = Snapshot.defaultStoryMaxVideoSec,
+            directUpload: DirectUploadConfig = DirectUploadConfig()
         ) {
             self.flags = flags
             self.isAdmin = isAdmin
@@ -605,6 +637,7 @@ public final class FdbFeatureFlags: @unchecked Sendable {
             self.miniappRoutes = miniappRoutes
             self.storyDailyLimit = storyDailyLimit
             self.storyMaxVideoSec = storyMaxVideoSec
+            self.directUpload = directUpload
         }
 
         public var effectiveMediaCdnUrls: [String] {
@@ -628,6 +661,9 @@ public final class FdbFeatureFlags: @unchecked Sendable {
                 for item in manifestCdns {
                     appendCandidate(item)
                 }
+            }
+            if result.isEmpty && !FdbServerConfig.hasExplicitOverride {
+                appendCandidate(FdbServerConfig.defaultHttpsFallbackBaseUrl)
             }
             return result
         }
@@ -734,12 +770,18 @@ public final class FdbFeatureFlags: @unchecked Sendable {
         public var allowStorySaveToGallery: Bool { allowMediaDownload && !globalProtectContent }
     }
 
+    public typealias DirectUploadConfig = Snapshot.DirectUploadConfig
+
     private let lock = NSLock()
     private var accountSnapshots: [AccountRecordId: Snapshot] = [:]
     private var activeAccountId: AccountRecordId? = nil
     private var defaultSnapshot = Snapshot()
 
     private init() {}
+
+    public static func directUploadConfig(accountId: AccountRecordId?) -> DirectUploadConfig {
+        return Self.shared.snapshot(for: accountId).directUpload
+    }
 
     public static func callsEnabled(in appConfiguration: AppConfiguration) -> Bool {
         if let parsed = Self.parse(appConfiguration: appConfiguration) {
@@ -1102,6 +1144,12 @@ public final class FdbFeatureFlags: @unchecked Sendable {
         var parsedMiniappRoutes: [Snapshot.MiniAppRoute] = []
         var parsedStoryDailyLimit = Snapshot.defaultStoryDailyLimit
         var parsedStoryMaxVideoSec = Snapshot.defaultStoryMaxVideoSec
+        var parsedDirectUploadEnabled = true
+        var parsedDirectUploadBaseUrl = Snapshot.DirectUploadConfig.defaultBaseUrl
+        var parsedDirectUploadMinBytes = Snapshot.DirectUploadConfig.defaultMinBytes
+        var parsedDirectUploadChunkBytes = Snapshot.DirectUploadConfig.defaultChunkBytes
+        var parsedDirectUploadConcurrency = Snapshot.DirectUploadConfig.defaultConcurrency
+        var parsedDirectUploadToken = ""
         var sawFdbKey = false
 
         func parseHttpsUrlList(_ value: JSON) -> [String] {
@@ -1201,6 +1249,42 @@ public final class FdbFeatureFlags: @unchecked Sendable {
                 if case let .number(n) = value, n.isFinite, n >= 5.0 {
                     parsedStoryMaxVideoSec = min(max(n, 5.0), 300.0)
                 }
+            } else if key == "fdb_direct_upload_enabled" {
+                sawFdbKey = true
+                if let b = parseBool(value) {
+                    parsedDirectUploadEnabled = b
+                }
+            } else if key == "fdb_direct_upload_base_url" {
+                sawFdbKey = true
+                if case let .string(rawUrl) = value {
+                    let trimmed = rawUrl.trimmingCharacters(in: .whitespacesAndNewlines)
+                    if trimmed.lowercased().hasPrefix("https://") {
+                        let normalized = trimmed.hasSuffix("/") ? String(trimmed.dropLast()) : trimmed
+                        if !normalized.isEmpty {
+                            parsedDirectUploadBaseUrl = normalized
+                        }
+                    }
+                }
+            } else if key == "fdb_direct_upload_min_bytes" {
+                sawFdbKey = true
+                if case let .number(n) = value, n.isFinite, n >= 65536.0 {
+                    parsedDirectUploadMinBytes = min(max(Int64(n), 65536), 512 * 1024 * 1024)
+                }
+            } else if key == "fdb_direct_upload_chunk_bytes" {
+                sawFdbKey = true
+                if case let .number(n) = value, n.isFinite, n >= Double(1024 * 1024) {
+                    parsedDirectUploadChunkBytes = min(max(Int64(n), 1024 * 1024), 16 * 1024 * 1024)
+                }
+            } else if key == "fdb_direct_upload_concurrency" {
+                sawFdbKey = true
+                if case let .number(n) = value, n.isFinite, n >= 1.0 {
+                    parsedDirectUploadConcurrency = min(max(Int(n), 1), 8)
+                }
+            } else if key == "fdb_direct_upload_token" {
+                sawFdbKey = true
+                if case let .string(tok) = value {
+                    parsedDirectUploadToken = tok.trimmingCharacters(in: .whitespacesAndNewlines)
+                }
             } else if key == "contact_note_length_limit" {
                 if case let .number(n) = value, n.isFinite, n >= 1.0 {
                     parsedContactNoteLengthLimit = min(Int(n), 4096)
@@ -1223,6 +1307,14 @@ public final class FdbFeatureFlags: @unchecked Sendable {
         if parsedMediaCdnBaseUrl == nil, let firstCdn = parsedMediaCdnUrls.first {
             parsedMediaCdnBaseUrl = firstCdn
         }
+        let parsedDirectUpload = Snapshot.DirectUploadConfig(
+            enabled: parsedDirectUploadEnabled,
+            baseUrl: parsedDirectUploadBaseUrl,
+            minBytes: parsedDirectUploadMinBytes,
+            chunkBytes: parsedDirectUploadChunkBytes,
+            concurrency: parsedDirectUploadConcurrency,
+            token: parsedDirectUploadToken
+        )
         return Snapshot(
             flags: parsedFlags,
             isAdmin: parsedIsAdmin,
@@ -1237,7 +1329,8 @@ public final class FdbFeatureFlags: @unchecked Sendable {
             miniappInsecureHosts: parsedMiniappInsecureHosts,
             miniappRoutes: parsedMiniappRoutes,
             storyDailyLimit: parsedStoryDailyLimit,
-            storyMaxVideoSec: parsedStoryMaxVideoSec
+            storyMaxVideoSec: parsedStoryMaxVideoSec,
+            directUpload: parsedDirectUpload
         )
     }
 
@@ -1323,10 +1416,11 @@ public final class FdbFeatureFlags: @unchecked Sendable {
             }
             self.lock.unlock()
         } else {
-            // Safely clear any stale admin status / invite code / SSL host whitelist / CDN / voice call policy when server appConfiguration has no fdb_* keys.
+            // Safely clear any stale admin status / invite code / SSL host whitelist / CDN / voice call policy / direct upload token when server appConfiguration has no fdb_* keys.
+            let defaultDirectUpload = Snapshot.DirectUploadConfig()
             self.lock.lock()
             if let accountId = accountId {
-                if var existing = self.accountSnapshots[accountId], (existing.isAdmin || !existing.adminInviteCode.isEmpty || !existing.miniappInsecureHosts.isEmpty || !existing.miniappRoutes.isEmpty || existing.mediaCdnBaseUrl != nil || !existing.mediaCdnUrls.isEmpty || !existing.voiceCallPolicy.isEmpty) {
+                if var existing = self.accountSnapshots[accountId], (existing.isAdmin || !existing.adminInviteCode.isEmpty || !existing.miniappInsecureHosts.isEmpty || !existing.miniappRoutes.isEmpty || existing.mediaCdnBaseUrl != nil || !existing.mediaCdnUrls.isEmpty || !existing.voiceCallPolicy.isEmpty || existing.directUpload != defaultDirectUpload) {
                     existing.isAdmin = false
                     existing.adminInviteCode = ""
                     existing.miniappInsecureHosts = []
@@ -1334,12 +1428,13 @@ public final class FdbFeatureFlags: @unchecked Sendable {
                     existing.mediaCdnBaseUrl = nil
                     existing.mediaCdnUrls = []
                     existing.voiceCallPolicy = ""
+                    existing.directUpload = defaultDirectUpload
                     self.accountSnapshots[accountId] = existing
                     if self.activeAccountId == accountId {
                         shouldNotify = true
                     }
                 }
-            } else if self.defaultSnapshot.isAdmin || !self.defaultSnapshot.adminInviteCode.isEmpty || !self.defaultSnapshot.miniappInsecureHosts.isEmpty || !self.defaultSnapshot.miniappRoutes.isEmpty || self.defaultSnapshot.mediaCdnBaseUrl != nil || !self.defaultSnapshot.mediaCdnUrls.isEmpty || !self.defaultSnapshot.voiceCallPolicy.isEmpty {
+            } else if self.defaultSnapshot.isAdmin || !self.defaultSnapshot.adminInviteCode.isEmpty || !self.defaultSnapshot.miniappInsecureHosts.isEmpty || !self.defaultSnapshot.miniappRoutes.isEmpty || self.defaultSnapshot.mediaCdnBaseUrl != nil || !self.defaultSnapshot.mediaCdnUrls.isEmpty || !self.defaultSnapshot.voiceCallPolicy.isEmpty || self.defaultSnapshot.directUpload != defaultDirectUpload {
                 self.defaultSnapshot.isAdmin = false
                 self.defaultSnapshot.adminInviteCode = ""
                 self.defaultSnapshot.miniappInsecureHosts = []
@@ -1347,6 +1442,7 @@ public final class FdbFeatureFlags: @unchecked Sendable {
                 self.defaultSnapshot.mediaCdnBaseUrl = nil
                 self.defaultSnapshot.mediaCdnUrls = []
                 self.defaultSnapshot.voiceCallPolicy = ""
+                self.defaultSnapshot.directUpload = defaultDirectUpload
                 if self.activeAccountId == nil {
                     shouldNotify = true
                 }
@@ -3046,6 +3142,8 @@ public enum FdbDiagnostics {
             "route_manifest_endpoint_count": manifest?.endpoints.count ?? 0,
             "media_cdn_hosts": cdnHosts,
             "media_cdn_tripped_hosts_sec": trippedHosts,
+            "direct_upload_enabled": snapshot.directUpload.enabled,
+            "direct_upload_has_token": !snapshot.directUpload.token.isEmpty,
             "china_doh_resolvers": FdbRouteFailoverManager.chinaDohResolvers,
             "txt_route_domains": FdbRouteFailoverManager.defaultTxtDomains,
             "server_version": snapshot.serverVersion,
