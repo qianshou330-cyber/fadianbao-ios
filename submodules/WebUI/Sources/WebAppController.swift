@@ -99,7 +99,7 @@ public struct WebAppParameters {
         keepAliveSignal: Signal<Never, KeepWebViewError>?,
         forceHasSettings: Bool,
         fullSize: Bool,
-        isFullscreen: Bool = true,
+        isFullscreen: Bool = false,
         sameOrigin: Bool = false,
         appSettings: BotAppSettings? = nil,
         isOnramp: Bool = false
@@ -709,7 +709,7 @@ public final class WebAppController: ViewController, AttachmentContainable {
                                 controller.dismiss()
                                 return
                             }
-                            let _ = (self.context.engine.messages.requestAppWebView(peerId: peer.id, appReference: .id(id: botApp.id, accessHash: botApp.accessHash), payload: appStart.payload, themeParams: generateWebAppThemeParams(self.presentationData.theme), compact: appStart.mode == .compact, fullscreen: appStart.mode != .compact, allowWrite: true)
+                            let _ = (self.context.engine.messages.requestAppWebView(peerId: peer.id, appReference: .id(id: botApp.id, accessHash: botApp.accessHash), payload: appStart.payload, themeParams: generateWebAppThemeParams(self.presentationData.theme), compact: appStart.mode == .compact, fullscreen: appStart.mode == .fullscreen, allowWrite: true)
                             |> deliverOnMainQueue).startStandalone(next: { [weak self] result in
                                 guard let self, let parsedUrl = URL(string: result.url) else {
                                     return
@@ -4543,7 +4543,15 @@ public final class WebAppController: ViewController, AttachmentContainable {
         }
         self.moreBarButton.addTarget(self, action: #selector(self.moreButtonPressed), forControlEvents: .touchUpInside)
         if !self.isVerifyAgeBot {
-            self.navigationItem.rightBarButtonItem = UIBarButtonItem(customDisplayNode: self.moreBarButton)
+            if let moreItem = UIBarButtonItem(customDisplayNode: self.moreBarButton) {
+                if let minimizeImage = UIImage(bundleImageName: "Instant View/MinimizeArrow")?.withRenderingMode(.alwaysTemplate) {
+                    let minimizeItem = UIBarButtonItem(image: minimizeImage, style: .plain, target: self, action: #selector(self.minimizePressed))
+                    minimizeItem.accessibilityLabel = "缩小为悬浮窗"
+                    self.navigationItem.rightBarButtonItems = [minimizeItem, moreItem]
+                } else {
+                    self.navigationItem.rightBarButtonItem = moreItem
+                }
+            }
         }
         
         self.navigationItem.backBarButtonItem = UIBarButtonItem(title: self.presentationData.strings.Common_Back, style: .plain, target: nil, action: nil)
@@ -4701,6 +4709,16 @@ public final class WebAppController: ViewController, AttachmentContainable {
         self.requestDismiss { [weak self] in
             self?.dismiss()
         }
+    }
+
+    @objc fileprivate func minimizePressed() {
+        guard self.canMinimize else {
+            return
+        }
+        if let attachmentController = self.parentController() as? AttachmentController {
+            attachmentController.convertToStandalone()
+        }
+        self.requestMinimize(topEdgeOffset: nil, initialVelocity: nil)
     }
     
     @objc fileprivate func moreButtonPressed() {

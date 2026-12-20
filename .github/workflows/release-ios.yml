@@ -4,13 +4,13 @@ on:
   workflow_dispatch:
     inputs:
       version:
-        description: "Release version (e.g. 4.0.19)"
+        description: "Release version (e.g. 4.0.20)"
         required: false
-        default: "4.0.19"
+        default: "4.0.20"
       build_number:
-        description: "Numeric build number (e.g. 4000019)"
+        description: "Numeric build number (e.g. 4000020)"
         required: false
-        default: "4000019"
+        default: "4000020"
       publish_release:
         description: "Publish GitHub Release with unsigned arm64 IPA and SHA256SUMS"
         type: boolean
@@ -70,8 +70,8 @@ jobs:
           FDB_MTPROTO_PORT: ${{ secrets.FDB_MTPROTO_PORT }}
           FDB_PUBLIC_BASE_URL: ${{ secrets.FDB_PUBLIC_BASE_URL }}
           FDB_RSA_PUBKEY_PEM: ${{ secrets.FDB_RSA_PUBKEY_PEM }}
-          FDB_APP_VERSION: ${{ inputs.version || '4.0.19' }}
-          FDB_VERSION_CODE: ${{ inputs.build_number || '4000019' }}
+          FDB_APP_VERSION: ${{ inputs.version || '4.0.20' }}
+          FDB_VERSION_CODE: ${{ inputs.build_number || '4000020' }}
         run: |
           set -e
           cd /Users/Shared/fadianbao-ios
@@ -593,9 +593,9 @@ jobs:
             "- **应用标识**：\`com.fadianbao.im\`（发电报 · 仅注册 \`fdb://\` 协议，与官方 Telegram 零冲突共存）" \
             "- **架构**：原生 Swift/ObjC \`arm64\`（\`${FDB_IPA_SUFFIX}\` 纯净单主包 IPA，已彻底清除主程序与 6 个 Framework 的 Mach-O \`LC_CODE_SIGNATURE\`、\`_CodeSignature\` 与占位 \`embedded.mobileprovision\`，并通过 CI \`com.resign.gate.test\` 7/7 递归重签名严格验签门禁）" \
             "- **核心升级特性 (${TAG})**：" \
-            "  - **大视频 / 大文件 4 并发 OSS 直传 + ESA HTTP/3 自动兜底 + 同账号秒传 (Round 20)**：新增 \`FdbDirectUpload\` 原生直传引擎，自动解析 \`help.getAppConfig\` 的 \`fdb_direct_upload_*\` 配置，对 \`>= 2 MiB\` 非加密文件采用流式 \`CryptoKit.SHA256\` 秒传校验 + \`URLSession\` 4 并发 × \`4 MiB\` 分片直传阿里云 OSS V4 预签名 URL；首片网络/403/缺失 ETag 自动无缝切换 ESA HTTP/3 \`cdn_chunked\` 分片上传并支持单片 3 次指数退避重试，异常时零感知回落 MTProto，实现视频秒级上屏" \
-            "  - **彻底解锁 iOS MTProto 上传通道与 CDN 兜底**：将 \`MultipartUploadManager\` 默认 \`parallelParts\` 由 \`3\` 提升至 \`12\`（彻底解锁 \`MultiplexedRequestManager\` 全部 4 条独立 TCP 上传连接），并将 \`<= 10 MB\` 完整文件分片大小由 \`16 KB\` 提升至 \`256 KB / 512 KB\`（吞吐窗口扩大 16×–32×）；同时补齐 \`effectiveMediaCdnUrls\` 默认 \`https://cdn.aiwl2027.com\` 兜底，保障冷启动与弱网下载加速" \
-            "  - **商业红线全绿坚守**：保持单主包 \`0 .appex\`、\`NSAllowsArbitraryLoads=false\`、零原始上传令牌日志、Swift 6 \`-warnings-as-errors\` 零告警与 7/7 重签名门禁" \
+            "  - **小程序恢复官方原生非全屏 Sheet 卡片体验 (Round 21)**：全面解除全部 9 处强制全屏覆写（\`WebAppController\` / \`ChatControllerOpenWebApp\` / \`ChatControllerOpenAttachmentMenu\` / \`PeerInfoScreen\` / \`SettingsRowActions\`），恢复官方原生 \`AttachmentController + WebAppController\` 非全屏圆角弹窗卡片展示，仅在 URL 显式指定 \`mode=fullscreen\` 或服务端返回 \`.fullScreen\` 标志时进入全屏模式" \
+            "  - **非全屏顶栏一键缩小 + 悬浮窗零重载保活**：在非全屏顶部导航栏右侧 \`···\` 左侧新增原生 \`Instant View/MinimizeArrow\` 缩小箭头按钮（支持系统浅/深色及小程序自定义顶栏配色自动适配，\`accessibilityLabel = \"缩小为悬浮窗\"\`）；点击该按钮、下拉卡片或轻点暗色遮罩均无缝收纳至 \`FloatingMinimizedPillView\` 悬浮窗并通过 \`liveKeepaliveContainer\` 保持 \`WKWebView\` 离屏存活，再次点击悬浮窗瞬时恢复非全屏卡片态且零重载" \
+            "  - **商业红线全绿坚守**：保持单主包 \`0 .appex\`、\`0 Info.plist / entitlements / PrivacyInfo\` 改动、\`NSAllowsArbitraryLoads=false\`、Swift 6 严格并发与 \`-warnings-as-errors\` 零告警与 7/7 重签名门禁" \
             "- **安装包体积**：${SIZE}" \
             "- **SHA-256**：\`${SHA}\`" \
             > /tmp/ios_release_notes.md
@@ -660,8 +660,8 @@ jobs:
           FDB_MTPROTO_PORT: ${{ secrets.FDB_MTPROTO_PORT }}
           FDB_PUBLIC_BASE_URL: ${{ secrets.FDB_PUBLIC_BASE_URL }}
           FDB_RSA_PUBKEY_PEM: ${{ secrets.FDB_RSA_PUBKEY_PEM }}
-          FDB_APP_VERSION: ${{ inputs.version || '4.0.19' }}
-          FDB_VERSION_CODE: ${{ inputs.build_number || '4000019' }}
+          FDB_APP_VERSION: ${{ inputs.version || '4.0.20' }}
+          FDB_VERSION_CODE: ${{ inputs.build_number || '4000020' }}
         run: |
           set -e
           cd /Users/Shared/fadianbao-ios-sim
@@ -1279,7 +1279,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: ios-v${{ env.APP_VERSION || inputs.version || '4.0.19' }}-screenshots
+          name: ios-v${{ env.APP_VERSION || inputs.version || '4.0.20' }}-screenshots
           path: /Users/Shared/fdb-ios-screenshots/*.png
           retention-days: 30
           if-no-files-found: warn
