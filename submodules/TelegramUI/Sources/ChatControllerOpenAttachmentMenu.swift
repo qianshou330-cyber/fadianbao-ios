@@ -505,15 +505,27 @@ extension ChatControllerImpl {
                 
                 let attachmentController = AttachmentController(context: strongSelf.context, updatedPresentationData: strongSelf.updatedPresentationData, style: .glass, chatLocation: strongSelf.chatLocation, isScheduledMessages: isScheduledMessages, isEditingMessage: isEditingMessage, buttons: buttons, initialButton: initialButton, customEmojiAvailable: strongSelf.presentationInterfaceState.customEmojiAvailable)
                 attachmentController.attachmentButton = strongSelf.chatDisplayNode.getAttachmentButton()
-                attachmentController.shouldMinimizeOnSwipe = { [weak attachmentController] button in
+                attachmentController.shouldMinimizeOnSwipe = { [weak self, weak attachmentController] button in
                     if case .app = button {
+                        if let strongSelf = self, let attachmentController, strongSelf.attachmentController === attachmentController {
+                            strongSelf.attachmentController = nil
+                            strongSelf.canReadHistory.set(true)
+                        }
                         attachmentController?.convertToStandalone()
                         return true
                     }
                     return false
                 }
-                attachmentController.didDismiss = { [weak self] in
-                    self?.attachmentController = nil
+                attachmentController.didMinimize = { [weak self, weak attachmentController] in
+                    if let strongSelf = self, let attachmentController, strongSelf.attachmentController === attachmentController {
+                        strongSelf.attachmentController = nil
+                    }
+                    self?.canReadHistory.set(true)
+                }
+                attachmentController.didDismiss = { [weak self, weak attachmentController] in
+                    if let strongSelf = self, let attachmentController, strongSelf.attachmentController === attachmentController {
+                        strongSelf.attachmentController = nil
+                    }
                     self?.canReadHistory.set(true)
                 }
                 attachmentController.getSourceRect = { [weak self] in

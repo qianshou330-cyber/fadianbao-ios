@@ -4,13 +4,13 @@ on:
   workflow_dispatch:
     inputs:
       version:
-        description: "Release version (e.g. 4.0.20)"
+        description: "Release version (e.g. 4.0.21)"
         required: false
-        default: "4.0.20"
+        default: "4.0.21"
       build_number:
-        description: "Numeric build number (e.g. 4000020)"
+        description: "Numeric build number (e.g. 4000021)"
         required: false
-        default: "4000020"
+        default: "4000021"
       publish_release:
         description: "Publish GitHub Release with unsigned arm64 IPA and SHA256SUMS"
         type: boolean
@@ -70,8 +70,8 @@ jobs:
           FDB_MTPROTO_PORT: ${{ secrets.FDB_MTPROTO_PORT }}
           FDB_PUBLIC_BASE_URL: ${{ secrets.FDB_PUBLIC_BASE_URL }}
           FDB_RSA_PUBKEY_PEM: ${{ secrets.FDB_RSA_PUBKEY_PEM }}
-          FDB_APP_VERSION: ${{ inputs.version || '4.0.20' }}
-          FDB_VERSION_CODE: ${{ inputs.build_number || '4000020' }}
+          FDB_APP_VERSION: ${{ inputs.version || '4.0.21' }}
+          FDB_VERSION_CODE: ${{ inputs.build_number || '4000021' }}
         run: |
           set -e
           cd /Users/Shared/fadianbao-ios
@@ -593,8 +593,10 @@ jobs:
             "- **应用标识**：\`com.fadianbao.im\`（发电报 · 仅注册 \`fdb://\` 协议，与官方 Telegram 零冲突共存）" \
             "- **架构**：原生 Swift/ObjC \`arm64\`（\`${FDB_IPA_SUFFIX}\` 纯净单主包 IPA，已彻底清除主程序与 6 个 Framework 的 Mach-O \`LC_CODE_SIGNATURE\`、\`_CodeSignature\` 与占位 \`embedded.mobileprovision\`，并通过 CI \`com.resign.gate.test\` 7/7 递归重签名严格验签门禁）" \
             "- **核心升级特性 (${TAG})**：" \
-            "  - **小程序恢复官方原生非全屏 Sheet 卡片体验 (Round 21)**：全面解除全部 9 处强制全屏覆写（\`WebAppController\` / \`ChatControllerOpenWebApp\` / \`ChatControllerOpenAttachmentMenu\` / \`PeerInfoScreen\` / \`SettingsRowActions\`），恢复官方原生 \`AttachmentController + WebAppController\` 非全屏圆角弹窗卡片展示，仅在 URL 显式指定 \`mode=fullscreen\` 或服务端返回 \`.fullScreen\` 标志时进入全屏模式" \
-            "  - **非全屏顶栏一键缩小 + 悬浮窗零重载保活**：在非全屏顶部导航栏右侧 \`···\` 左侧新增原生 \`Instant View/MinimizeArrow\` 缩小箭头按钮（支持系统浅/深色及小程序自定义顶栏配色自动适配，\`accessibilityLabel = \"缩小为悬浮窗\"\`）；点击该按钮、下拉卡片或轻点暗色遮罩均无缝收纳至 \`FloatingMinimizedPillView\` 悬浮窗并通过 \`liveKeepaliveContainer\` 保持 \`WKWebView\` 离屏存活，再次点击悬浮窗瞬时恢复非全屏卡片态且零重载" \
+            "  - **相册/拍摄转码视频 100% 命中 OSS 4×4 MiB 并发直传加速 (Round 22 P0)**：修复 \`MultipartUpload\` 在 \`LocalFileVideoMediaResource\` 流式转码发出首段 \`complete == false\` 时即误锁死回退 MTProto 的问题；改为对视频/大文件直传候选资源延迟路由决策，待转码产出最终完整文件后再统一评估命中 OSS 并发直传与 SHA-256 秒传，同时内置 30s 停滞 / 180s 上限超时回退与取消清理，确保小文件与实时语音不受影响" \
+            "  - **777000 验证码中英文防窥打码 & 防截屏作废全面修复**：新增共享 \`FdbLoginCodeMatcher\`（改用 \`(?<![0-9])([0-9]{5,8})(?![0-9])\` 数值边界并优先锚定中英文关键词），彻底修复中文验证码因英文冒号/句点与 ICU \`\\b\` 失效导致明文泄露的问题；会话列表与通知横幅自动打码（进 777000 窗口明文直读），防止重复叠加 Spoiler，修正 \`ChatMessageNotificationItem\` 覆盖丢失已有实体的上游笔误，并同步加固 777000 防截屏作废检测" \
+            "  - **直传内存/安全与 TLS Pinning Fail-Closed 加固**：\`FdbDirectUpload\` 流式 SHA-256 与文件分片读取循环体包入 \`autoreleasepool\` 消除 256MB 瞬时内存峰值，新增服务端 \`partSize <= 16 MiB\` 上限校验，\`sendBestEffortAbort\` 改用独立同源 HTTPS \`URLSessionDelegate\` 禁止跨站重定向泄露上传令牌；\`WebAppController\` 证书指纹 Pinning 失配严格调用 \`.cancelAuthenticationChallenge\` 强制 Fail-Closed，\`FdbConfig.miniappTlsPolicy\` 完整纳管 \`fallbackUrl\` / \`proxyUrl\` 域名且 \`mergedRouteUrl\` 完整保留原始深路径与查询参数" \
+            "  - **小程序非全屏/缩小 5 处边界闭环**：iPad / \`.split\` 分栏动态隐藏顶栏缩小按钮并在切入 \`.split\` 时安全清理悬浮窗；全屏态缩小回调统一经 \`minimizePressed()\` 补齐 \`convertToStandalone()\`；缩小时在 \`ChatControllerOpenAttachmentMenu\` 正确恢复 \`canReadHistory\`；\`MinimizedContainerImpl\` 清空容器时重置 \`isExpanded = false\` 杜绝全屏触控锁死；\`WebAppController.beforeMaximize\` 在 \`chatPeer == nil\` 时仍 guaranteed 回调 \`completion()\` 防止悬浮窗无法恢复" \
             "  - **商业红线全绿坚守**：保持单主包 \`0 .appex\`、\`0 Info.plist / entitlements / PrivacyInfo\` 改动、\`NSAllowsArbitraryLoads=false\`、Swift 6 严格并发与 \`-warnings-as-errors\` 零告警与 7/7 重签名门禁" \
             "- **安装包体积**：${SIZE}" \
             "- **SHA-256**：\`${SHA}\`" \
@@ -660,8 +662,8 @@ jobs:
           FDB_MTPROTO_PORT: ${{ secrets.FDB_MTPROTO_PORT }}
           FDB_PUBLIC_BASE_URL: ${{ secrets.FDB_PUBLIC_BASE_URL }}
           FDB_RSA_PUBKEY_PEM: ${{ secrets.FDB_RSA_PUBKEY_PEM }}
-          FDB_APP_VERSION: ${{ inputs.version || '4.0.20' }}
-          FDB_VERSION_CODE: ${{ inputs.build_number || '4000020' }}
+          FDB_APP_VERSION: ${{ inputs.version || '4.0.21' }}
+          FDB_VERSION_CODE: ${{ inputs.build_number || '4000021' }}
         run: |
           set -e
           cd /Users/Shared/fadianbao-ios-sim
@@ -1279,7 +1281,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: ios-v${{ env.APP_VERSION || inputs.version || '4.0.20' }}-screenshots
+          name: ios-v${{ env.APP_VERSION || inputs.version || '4.0.21' }}-screenshots
           path: /Users/Shared/fdb-ios-screenshots/*.png
           retention-days: 30
           if-no-files-found: warn

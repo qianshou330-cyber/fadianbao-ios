@@ -40,10 +40,16 @@ enum FdbDirectUploadPayload: Sendable {
                 buffer.reserveCapacity(length)
                 while buffer.count < length {
                     let remaining = length - buffer.count
-                    guard let piece = try handle.read(upToCount: remaining), !piece.isEmpty else {
+                    let readOk: Bool = autoreleasepool {
+                        guard let piece = try? handle.read(upToCount: remaining), !piece.isEmpty else {
+                            return false
+                        }
+                        buffer.append(piece)
+                        return true
+                    }
+                    guard readOk else {
                         return nil
                     }
-                    buffer.append(piece)
                 }
                 return buffer
             } catch {
@@ -85,11 +91,17 @@ enum FdbDirectUploadPayload: Sendable {
                     return nil
                 }
                 let toRead = Int(min(Int64(Self.sha256ChunkBytes), totalSize - hashedBytes))
-                guard let chunk = try? handle.read(upToCount: toRead), !chunk.isEmpty else {
+                let readBytes: Int64 = autoreleasepool {
+                    guard let chunk = try? handle.read(upToCount: toRead), !chunk.isEmpty else {
+                        return -1
+                    }
+                    hasher.update(data: chunk)
+                    return Int64(chunk.count)
+                }
+                guard readBytes > 0 else {
                     return nil
                 }
-                hasher.update(data: chunk)
-                hashedBytes += Int64(chunk.count)
+                hashedBytes += readBytes
             }
         case let .encryptedMediaBoxFile(path, _):
             guard let reader = MediaBoxContent.reader(path: path) else {
@@ -101,17 +113,23 @@ enum FdbDirectUploadPayload: Sendable {
                     return nil
                 }
                 let toRead = Int(min(Int64(Self.sha256ChunkBytes), totalSize - hashedBytes))
-                var chunk = Data(count: toRead)
-                let readCount = chunk.withUnsafeMutableBytes { rawBuffer -> Int in
-                    guard let baseAddress = rawBuffer.baseAddress else {
-                        return -1
+                let readOk: Bool = autoreleasepool {
+                    var chunk = Data(count: toRead)
+                    let readCount = chunk.withUnsafeMutableBytes { rawBuffer -> Int in
+                        guard let baseAddress = rawBuffer.baseAddress else {
+                            return -1
+                        }
+                        return reader.read(baseAddress, count: toRead, at: hashedBytes)
                     }
-                    return reader.read(baseAddress, count: toRead, at: hashedBytes)
+                    guard readCount == toRead else {
+                        return false
+                    }
+                    hasher.update(data: chunk)
+                    return true
                 }
-                guard readCount == toRead else {
+                guard readOk else {
                     return nil
                 }
-                hasher.update(data: chunk)
                 hashedBytes += Int64(toRead)
             }
         case let .memory(data):
@@ -335,10 +353,37 @@ private final class FdbDirectUploadProgressDelegate: NSObject, URLSessionTaskDel
         newRequest request: URLRequest,
         completionHandler: @escaping (URLRequest?) -> Void
     ) {
-        if request.url?.scheme?.lowercased() == "https",
-           let newHost = request.url?.host?.lowercased(),
-           let origHost = task.originalRequest?.url?.host?.lowercased(),
-           newHost == origHost {
+        if let newUrl = request.url,
+           let origUrl = task.originalRequest?.url,
+           newUrl.scheme?.lowercased() == "https",
+           origUrl.scheme?.lowercased() == "https",
+           let newHost = newUrl.host?.lowercased(), !newHost.isEmpty,
+           let origHost = origUrl.host?.lowercased(), !origHost.isEmpty,
+           newHost == origHost,
+           (newUrl.port ?? 443) == (origUrl.port ?? 443) {
+            completionHandler(request)
+        } else {
+            completionHandler(nil)
+        }
+    }
+}
+
+private final class FdbDirectUploadAbortDelegate: NSObject, URLSessionTaskDelegate, @unchecked Sendable {
+    func urlSession(
+        _ session: URLSession,
+        task: URLSessionTask,
+        willPerformHTTPRedirection response: HTTPURLResponse,
+        newRequest request: URLRequest,
+        completionHandler: @escaping (URLRequest?) -> Void
+    ) {
+        if let newUrl = request.url,
+           let origUrl = task.originalRequest?.url,
+           newUrl.scheme?.lowercased() == "https",
+           origUrl.scheme?.lowercased() == "https",
+           let newHost = newUrl.host?.lowercased(), !newHost.isEmpty,
+           let origHost = origUrl.host?.lowercased(), !origHost.isEmpty,
+           newHost == origHost,
+           (newUrl.port ?? 443) == (origUrl.port ?? 443) {
             completionHandler(request)
         } else {
             completionHandler(nil)
@@ -349,7 +394,17 @@ private final class FdbDirectUploadProgressDelegate: NSObject, URLSessionTaskDel
 private final class FdbDirectUploadSession: @unchecked Sendable {
     private static let maxPartAttempts = 4
     private static let maxPresignBatchSize = 64
+    private static let maxPartSizeBytes: Int64 = 16 * 1024 * 1024
     private static let retryBackoffSeconds: [TimeInterval] = [0.5, 1.5, 3.0]
+    private static let abortSession: URLSession = {
+        let configuration = URLSessionConfiguration.ephemeral
+        configuration.urlCache = nil
+        configuration.requestCachePolicy = .reloadIgnoringLocalCacheData
+        configuration.timeoutIntervalForRequest = 10.0
+        configuration.timeoutIntervalForResource = 15.0
+        configuration.waitsForConnectivity = false
+        return URLSession(configuration: configuration, delegate: FdbDirectUploadAbortDelegate(), delegateQueue: nil)
+    }()
 
     private let payload: FdbDirectUploadPayload
     private let metadata: FdbDirectUploadMetadata
@@ -504,13 +559,32 @@ private final class FdbDirectUploadSession: @unchecked Sendable {
         return stopped
     }
 
+    private static func isSameOriginHttps(_ lhs: URL, _ rhs: URL) -> Bool {
+        guard lhs.scheme?.lowercased() == "https",
+              rhs.scheme?.lowercased() == "https",
+              let lhsHost = lhs.host?.lowercased(), !lhsHost.isEmpty,
+              let rhsHost = rhs.host?.lowercased(), !rhsHost.isEmpty else {
+            return false
+        }
+        return lhsHost == rhsHost && (lhs.port ?? 443) == (rhs.port ?? 443)
+    }
+
     private static func resolveHttpsUrl(baseUrl: String, endpointOrPath: String) -> URL? {
+        guard let parsedBase = URL(string: baseUrl),
+              parsedBase.scheme?.lowercased() == "https",
+              let baseHost = parsedBase.host,
+              !baseHost.isEmpty else {
+            return nil
+        }
         let trimmed = endpointOrPath.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else {
             return nil
         }
         let candidate: String
         if trimmed.hasPrefix("/") {
+            guard !trimmed.hasPrefix("//") else {
+                return nil
+            }
             candidate = "\(baseUrl)\(trimmed)"
         } else if trimmed.lowercased().hasPrefix("https://") {
             candidate = trimmed
@@ -518,9 +592,7 @@ private final class FdbDirectUploadSession: @unchecked Sendable {
             return nil
         }
         guard let url = URL(string: candidate),
-              url.scheme?.lowercased() == "https",
-              let host = url.host,
-              !host.isEmpty else {
+              Self.isSameOriginHttps(url, parsedBase) else {
             return nil
         }
         return url
@@ -549,7 +621,7 @@ private final class FdbDirectUploadSession: @unchecked Sendable {
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
         request.setValue(token, forHTTPHeaderField: "X-Fdb-Upload-Token")
         request.httpBody = body
-        let task = URLSession.shared.dataTask(with: request) { _, _, _ in }
+        let task = Self.abortSession.dataTask(with: request) { _, _, _ in }
         task.resume()
     }
 
@@ -824,9 +896,11 @@ private final class FdbDirectUploadSession: @unchecked Sendable {
                   !uploadId.isEmpty,
                   let partSize = decoded.partSize,
                   partSize > 0,
+                  partSize <= Self.maxPartSizeBytes,
                   let totalParts = decoded.totalParts,
                   totalParts >= 1,
                   totalParts <= 10000 else {
+                Logger.shared.log("FdbDirectUpload", "init rejected invalid part params partSize=\(decoded.partSize ?? -1) totalParts=\(decoded.totalParts ?? -1)")
                 self.finishFailure(.invalidResponse)
                 return
             }

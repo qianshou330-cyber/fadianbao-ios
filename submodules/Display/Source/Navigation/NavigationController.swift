@@ -1122,11 +1122,6 @@ open class NavigationController: UINavigationController, ContainableController, 
                     splitContainer.update(layout: layout, masterControllers: masterControllers, detailControllers: detailControllers, detailsPlaceholderNode: self.detailsPlaceholderNode, transition: .immediate)
                     flatContainer.statusBarStyleUpdated = nil
                     flatContainer.removeFromSupernode()
-                    
-                    if let minimizedContainer = self.minimizedContainer {
-                        minimizedContainer.removeFromSupernode()
-                        self.minimizedContainer = nil
-                    }
                 case let .split(splitContainer):
                     if previousModalContainer == nil {
                         splitContainer.canHaveKeyboardFocus = true
@@ -1153,6 +1148,17 @@ open class NavigationController: UINavigationController, ContainableController, 
                 }
                 splitContainer.frame = CGRect(origin: CGPoint(), size: layout.size)
                 splitContainer.update(layout: layout, masterControllers: masterControllers, detailControllers: detailControllers, detailsPlaceholderNode: self.detailsPlaceholderNode, transition: .immediate)
+            }
+            if let minimizedContainer = self.minimizedContainer {
+                self.isMaximizing = false
+                self.minimizedContainer = nil
+                minimizedContainer.willMaximize = nil
+                minimizedContainer.willDismiss = nil
+                minimizedContainer.didDismiss = nil
+                minimizedContainer.statusBarStyleUpdated = nil
+                minimizedContainer.dismissAll(completion: { [weak minimizedContainer] in
+                    minimizedContainer?.removeFromSupernode()
+                })
             }
         }
         
@@ -1835,6 +1841,9 @@ open class NavigationController: UINavigationController, ContainableController, 
     }
         
     public func minimizeViewController(_ viewController: MinimizableController, topEdgeOffset: CGFloat? = nil, damping: CGFloat? = nil, velocity: CGFloat? = nil, beforeMaximize: @escaping (NavigationController, @escaping () -> Void) -> Void, setupContainer: (MinimizedContainer?) -> MinimizedContainer?, animated: Bool) {
+        guard !self.isMasterDetailSplit else {
+            return
+        }
         let transition: ContainedViewLayoutTransition = animated ? .animated(duration: 0.4, curve: .customSpring(damping: damping ?? 124.0, initialVelocity: velocity ?? 0.0)) : .immediate
         
         let minimizedContainer = setupContainer(self.minimizedContainer)

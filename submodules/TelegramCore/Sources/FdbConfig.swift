@@ -1099,8 +1099,12 @@ public final class FdbFeatureFlags: @unchecked Sendable {
         for route in routes {
             let matchesHostKey = !route.hostKey.isEmpty && route.hostKey == targetHost
             let primaryHost = route.primaryUrl.isEmpty ? "" : Self.normalizeHost(route.primaryUrl)
+            let fallbackHost = route.fallbackUrl.isEmpty ? "" : Self.normalizeHost(route.fallbackUrl)
+            let proxyHost = route.proxyUrl.isEmpty ? "" : Self.normalizeHost(route.proxyUrl)
             let matchesPrimary = !primaryHost.isEmpty && primaryHost == targetHost
-            guard matchesHostKey || matchesPrimary else {
+            let matchesFallback = !fallbackHost.isEmpty && fallbackHost == targetHost
+            let matchesProxy = !proxyHost.isEmpty && proxyHost == targetHost
+            guard matchesHostKey || matchesPrimary || matchesFallback || matchesProxy else {
                 continue
             }
             if !route.pinnedSslSha256.isEmpty {
@@ -3305,6 +3309,90 @@ public final class FdbPushDiagnostics: @unchecked Sendable {
             return .development
         }
         return .production
+    }
+}
+
+/// Shared Chinese/English/i18n login & verification code matcher for 777000 chat list previews,
+/// in-app notification banners, and anti-screenshot code invalidation.
+/// Avoids ICU `\b` (which treats CJK ideographs as `\w` and fails when Han characters abut digits)
+/// by using numeric lookarounds `(?<![0-9])([0-9]{5,8})(?![0-9])` and prioritizing keyword-anchored matches.
+public enum FdbLoginCodeMatcher: Sendable {
+    private static let keywordCodeRegex = try? NSRegularExpression(
+        pattern: ##"(?:验证码|登录码|登陆码|校验码|动态码|安全码|确认码|重置码|(?<![A-Za-z])(?:(?:login|verification|confirmation|security|auth|one[- ]time)\s+)?code)(?:[是为]|\s+is)?[\s:：\-—–=【\[\(（"'“「『]{0,8}(?<![0-9])([0-9]{5,8})(?![0-9])"##,
+        options: [.caseInsensitive]
+    )
+
+    private static let reverseKeywordCodeRegex = try? NSRegularExpression(
+        pattern: ##"(?<![0-9])([0-9]{5,8})(?![0-9])[\s】\]\)）"'”」』]{0,4}(?:是|为|\s*is)(?:您的|你的|\s+your)?[\s\p{Han}A-Za-z]{0,12}(?:验证码|登录码|登陆码|校验码|动态码|安全码|确认码|重置码|(?<![A-Za-z])code(?![A-Za-z]))"##,
+        options: [.caseInsensitive]
+    )
+
+    private static let colonCodeRegex = try? NSRegularExpression(
+        pattern: ##"(?:[:：]\s*)(?<![0-9])([0-9]{5,8})(?![0-9])(?=[.。,，!！\)）\(（\s]|$)"##,
+        options: []
+    )
+
+    private static let standaloneCodeRegex = try? NSRegularExpression(
+        pattern: ##"(?<![0-9])([0-9]{5,8})(?![0-9])"##,
+        options: []
+    )
+
+    private static func firstGroupRange(using regex: NSRegularExpression?, in text: String, length: Int) -> NSRange? {
+        guard let regex, length > 0 else {
+            return nil
+        }
+        guard let match = regex.firstMatch(in: text, options: [], range: NSRange(location: 0, length: length)),
+              match.numberOfRanges > 1 else {
+            return nil
+        }
+        let range = match.range(at: 1)
+        guard range.location != NSNotFound,
+              range.length > 0,
+              range.location + range.length <= length else {
+            return nil
+        }
+        return range
+    }
+
+    /// Returns the UTF-16 `NSRange` of the first matched 5–8 digit verification code in `text`.
+    public static func firstCodeRange(
+        in text: String,
+        isTelegramNotifications: Bool,
+        allowStandaloneFallback: Bool = false
+    ) -> NSRange? {
+        let length = (text as NSString).length
+        guard length >= 5 else {
+            return nil
+        }
+        if let range = Self.firstGroupRange(using: Self.keywordCodeRegex, in: text, length: length) {
+            return range
+        }
+        if let range = Self.firstGroupRange(using: Self.reverseKeywordCodeRegex, in: text, length: length) {
+            return range
+        }
+        if let range = Self.firstGroupRange(using: Self.colonCodeRegex, in: text, length: length) {
+            return range
+        }
+        if !isTelegramNotifications || allowStandaloneFallback {
+            return Self.firstGroupRange(using: Self.standaloneCodeRegex, in: text, length: length)
+        }
+        return nil
+    }
+
+    /// Returns the first matched 5–8 digit verification code substring in `text`.
+    public static func firstCodeString(
+        in text: String,
+        isTelegramNotifications: Bool = true,
+        allowStandaloneFallback: Bool = true
+    ) -> String? {
+        guard let range = Self.firstCodeRange(
+            in: text,
+            isTelegramNotifications: isTelegramNotifications,
+            allowStandaloneFallback: allowStandaloneFallback
+        ) else {
+            return nil
+        }
+        return (text as NSString).substring(with: range)
     }
 }
 

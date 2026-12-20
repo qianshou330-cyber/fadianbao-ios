@@ -551,13 +551,49 @@ public final class WebAppController: ViewController, AttachmentContainable {
                 return nil
             }
             if let originalComponents = URLComponents(url: originalUrl, resolvingAgainstBaseURL: false) {
-                if (targetComponents.fragment == nil || targetComponents.fragment?.isEmpty == true),
+                let originalPath = originalComponents.percentEncodedPath
+                if !originalPath.isEmpty && originalPath != "/" {
+                    let normalizedOriginalPath = originalPath.hasPrefix("/") ? originalPath : "/\(originalPath)"
+                    let targetPath = targetComponents.percentEncodedPath
+                    if targetPath.isEmpty || targetPath == "/" {
+                        targetComponents.percentEncodedPath = normalizedOriginalPath
+                    } else {
+                        let trimmedTarget = targetPath.hasSuffix("/") ? String(targetPath.dropLast()) : targetPath
+                        if normalizedOriginalPath == trimmedTarget || normalizedOriginalPath.hasPrefix(trimmedTarget + "/") {
+                            targetComponents.percentEncodedPath = normalizedOriginalPath
+                        } else {
+                            targetComponents.percentEncodedPath = trimmedTarget + normalizedOriginalPath
+                        }
+                    }
+                }
+                if let originalQuery = originalComponents.percentEncodedQuery, !originalQuery.isEmpty {
+                    if let existingQuery = targetComponents.percentEncodedQuery, !existingQuery.isEmpty {
+                        let existingParts = existingQuery.split(separator: "&", omittingEmptySubsequences: true)
+                        let existingKeys = Set(existingParts.map { part -> String in
+                            if let eqIdx = part.firstIndex(of: "=") {
+                                return String(part[..<eqIdx])
+                            }
+                            return String(part)
+                        })
+                        let extraParts = originalQuery.split(separator: "&", omittingEmptySubsequences: true).filter { part in
+                            let key: String
+                            if let eqIdx = part.firstIndex(of: "=") {
+                                key = String(part[..<eqIdx])
+                            } else {
+                                key = String(part)
+                            }
+                            return !existingKeys.contains(key)
+                        }
+                        if !extraParts.isEmpty {
+                            targetComponents.percentEncodedQuery = existingQuery + "&" + extraParts.joined(separator: "&")
+                        }
+                    } else {
+                        targetComponents.percentEncodedQuery = originalQuery
+                    }
+                }
+                if (targetComponents.percentEncodedFragment == nil || targetComponents.percentEncodedFragment?.isEmpty == true),
                    let originalFragment = originalComponents.percentEncodedFragment, !originalFragment.isEmpty {
                     targetComponents.percentEncodedFragment = originalFragment
-                }
-                if (targetComponents.queryItems == nil || targetComponents.queryItems?.isEmpty == true),
-                   let originalQuery = originalComponents.percentEncodedQuery, !originalQuery.isEmpty {
-                    targetComponents.percentEncodedQuery = originalQuery
                 }
             }
             return targetComponents.url
@@ -1004,7 +1040,7 @@ public final class WebAppController: ViewController, AttachmentContainable {
                         return
                     }
                     Logger.shared.log("WebAppController", "TLS leaf certificate SHA-256 pin mismatch for host=\(host); failing closed")
-                    completionHandler(.performDefaultHandling, nil)
+                    completionHandler(.cancelAuthenticationChallenge, nil)
                     return
                 case .insecureTransitionFallback:
                     // R19-M5 locked transition fallback: only for explicitly whitelisted legacy hosts without a configured pin yet.
@@ -1427,7 +1463,7 @@ public final class WebAppController: ViewController, AttachmentContainable {
                                 guard let self else {
                                     return
                                 }
-                                self.controller?.requestMinimize(topEdgeOffset: nil, initialVelocity: nil)
+                                self.controller?.minimizePressed()
                             },
                             morePressed: { [weak self] node, gesture in
                                 guard let self else {
@@ -4456,6 +4492,8 @@ public final class WebAppController: ViewController, AttachmentContainable {
     private let moreBarButton: MoreHeaderButton
     /// Whether the bar's left item is its back button (the app shows one) rather than its close button.
     private var leftItemIsBack: Bool?
+    /// Whether the bar's right items currently include the minimize button (hidden on iPad / `.split` layouts).
+    private var rightItemsShowMinimize: Bool?
     
     private let context: AccountContext
     public let source: WebAppParameters.Source
@@ -4542,17 +4580,7 @@ public final class WebAppController: ViewController, AttachmentContainable {
             self.morePressed(view: self.navigationBar?.navigationButtonContextContainer(sourceView: sourceNode.view) ?? sourceNode.view, gesture: gesture)
         }
         self.moreBarButton.addTarget(self, action: #selector(self.moreButtonPressed), forControlEvents: .touchUpInside)
-        if !self.isVerifyAgeBot {
-            if let moreItem = UIBarButtonItem(customDisplayNode: self.moreBarButton) {
-                if let minimizeImage = UIImage(bundleImageName: "Instant View/MinimizeArrow")?.withRenderingMode(.alwaysTemplate) {
-                    let minimizeItem = UIBarButtonItem(image: minimizeImage, style: .plain, target: self, action: #selector(self.minimizePressed))
-                    minimizeItem.accessibilityLabel = "缩小为悬浮窗"
-                    self.navigationItem.rightBarButtonItems = [minimizeItem, moreItem]
-                } else {
-                    self.navigationItem.rightBarButtonItem = moreItem
-                }
-            }
-        }
+        self.updateRightNavigationButtons()
         
         self.navigationItem.backBarButtonItem = UIBarButtonItem(title: self.presentationData.strings.Common_Back, style: .plain, target: nil, action: nil)
         
@@ -4624,6 +4652,46 @@ public final class WebAppController: ViewController, AttachmentContainable {
             self.navigationItem.setLeftBarButton(UIBarButtonItem(title: "___close", style: .plain, target: self, action: #selector(self.cancelPressed)), animated: animated)
         }
     }
+
+    private var isMinimizeSupportedInCurrentLayout: Bool {
+        if let layout = self.validLayout {
+            if layout.metrics.isTablet {
+                return false
+            }
+        } else if UIDevice.current.userInterfaceIdiom == .pad {
+            return false
+        }
+        if (self.navigationController as? NavigationController)?.isMasterDetailSplit == true {
+            return false
+        }
+        if (self.parentController()?.navigationController as? NavigationController)?.isMasterDetailSplit == true {
+            return false
+        }
+        if self.getNavigationController()?.isMasterDetailSplit == true {
+            return false
+        }
+        return true
+    }
+
+    private func updateRightNavigationButtons() {
+        guard !self.isVerifyAgeBot else {
+            return
+        }
+        let showMinimize = self.isMinimizeSupportedInCurrentLayout
+        guard self.rightItemsShowMinimize != showMinimize else {
+            return
+        }
+        self.rightItemsShowMinimize = showMinimize
+        if let moreItem = UIBarButtonItem(customDisplayNode: self.moreBarButton) {
+            if showMinimize, let minimizeImage = UIImage(bundleImageName: "Instant View/MinimizeArrow")?.withRenderingMode(.alwaysTemplate) {
+                let minimizeItem = UIBarButtonItem(image: minimizeImage, style: .plain, target: self, action: #selector(self.minimizePressed))
+                minimizeItem.accessibilityLabel = "缩小为悬浮窗"
+                self.navigationItem.rightBarButtonItems = [minimizeItem, moreItem]
+            } else {
+                self.navigationItem.rightBarButtonItems = [moreItem]
+            }
+        }
+    }
     
     private var isVerifyAgeBot: Bool {
         if let ageBotUsername = self.context.currentAppConfiguration.with({ $0 }).data?["verify_age_bot_username"] as? String {
@@ -4655,11 +4723,10 @@ public final class WebAppController: ViewController, AttachmentContainable {
                 TelegramEngine.EngineData.Item.Peer.Peer(id: self.peerId)
             )
             |> deliverOnMainQueue).start(next: { [weak self] chatPeer in
-                guard let self, let chatPeer else {
-                    return
+                if let self, let chatPeer {
+                    self.context.sharedContext.navigateToChatController(NavigateToChatControllerParams(navigationController: navigationController, context: self.context, chatLocation: .peer(chatPeer), keepStack: .always, completion: { _ in
+                    }))
                 }
-                self.context.sharedContext.navigateToChatController(NavigateToChatControllerParams(navigationController: navigationController, context: self.context, chatLocation: .peer(chatPeer), keepStack: .always, completion: { _ in
-                }))
                 completion()
             })
         }
@@ -4969,6 +5036,7 @@ public final class WebAppController: ViewController, AttachmentContainable {
     private var validLayout: ContainerViewLayout?
     override public func containerLayoutUpdated(_ layout: ContainerViewLayout, transition: ContainedViewLayoutTransition) {
         self.validLayout = layout
+        self.updateRightNavigationButtons()
         super.containerLayoutUpdated(layout, transition: transition)
         
         let navigationBarHeight = self.navigationLayout(layout: layout).navigationFrame.maxY
@@ -5041,7 +5109,7 @@ public final class WebAppController: ViewController, AttachmentContainable {
     }
     
     public var isMinimizable: Bool {
-        return true
+        return self.isMinimizeSupportedInCurrentLayout
     }
     
     public func requestMinimize(topEdgeOffset: CGFloat?, initialVelocity: CGFloat?) {
@@ -5067,7 +5135,7 @@ public final class WebAppController: ViewController, AttachmentContainable {
     }
     
     fileprivate var canMinimize: Bool {
-        return self.controllerNode.canMinimize
+        return self.controllerNode.canMinimize && self.isMinimizeSupportedInCurrentLayout
     }
     
     public var minimizedIcon: UIImage? {

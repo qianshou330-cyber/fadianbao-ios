@@ -427,6 +427,8 @@ private final class FdbUploadRoutingState: @unchecked Sendable {
     private let lock = NSLock()
     private var decided: Bool = false
     private var disposed: Bool = false
+    private var lastPartialSize: Int64 = -1
+    private var hasArmedMaxWait: Bool = false
 
     func tryDecide() -> Bool {
         self.lock.lock()
@@ -436,6 +438,23 @@ private final class FdbUploadRoutingState: @unchecked Sendable {
         }
         self.decided = true
         return true
+    }
+
+    func recordPartialProgress(size: Int64) -> (armStall: Bool, armMaxWait: Bool) {
+        self.lock.lock()
+        defer { self.lock.unlock() }
+        if self.decided || self.disposed {
+            return (false, false)
+        }
+        let armMaxWait = !self.hasArmedMaxWait
+        if armMaxWait {
+            self.hasArmedMaxWait = true
+        }
+        let armStall = self.lastPartialSize < 0 || size > self.lastPartialSize
+        if size > self.lastPartialSize {
+            self.lastPartialSize = size
+        }
+        return (armStall, armMaxWait)
     }
 
     func markDisposed() {
@@ -450,6 +469,50 @@ private final class FdbUploadRoutingState: @unchecked Sendable {
         self.lock.unlock()
         return value
     }
+}
+
+private func fdbShouldWaitForCompleteBeforeRouting(
+    source: MultipartUploadSource,
+    tag: MediaResourceFetchTag?,
+    hintFileSize: Int64?,
+    hintFileIsLarge: Bool,
+    minDirectBytes: Int64
+) -> Bool {
+    guard case let .resource(reference) = source else {
+        // `.custom` is live recording pre-upload (stream over MTProto immediately);
+        // `.data` and `.tempFile` always emit `complete == true` upfront.
+        return false
+    }
+    if let fetchTag = tag as? TelegramMediaResourceFetchTag {
+        switch fetchTag.statsCategory {
+        case .voiceMessages, .stickers, .call:
+            return false
+        case .video, .image, .audio, .file, .generic:
+            break
+        }
+    }
+    if case let .media(mediaRef, _) = reference, let file = mediaRef.media as? TelegramMediaFile {
+        for attribute in file.attributes {
+            switch attribute {
+            case let .Audio(isVoice, _, _, _, _):
+                if isVoice {
+                    return false
+                }
+            case let .Video(_, _, flags, _, _, _):
+                if flags.contains(TelegramMediaVideoFlags.instantRoundVideo) {
+                    return false
+                }
+            case .Sticker:
+                return false
+            default:
+                break
+            }
+        }
+    }
+    if !hintFileIsLarge, let hintFileSize, hintFileSize > 0, hintFileSize < minDirectBytes {
+        return false
+    }
+    return true
 }
 
 private func fdbMakeDirectUploadPayload(from uploadData: MultipartUploadData) -> FdbDirectUploadPayload? {
@@ -774,25 +837,69 @@ func multipartUpload(network: Network, postbox: Postbox, source: MultipartUpload
                 }
             }
 
+            let shouldWaitForComplete = fdbShouldWaitForCompleteBeforeRouting(
+                source: source,
+                tag: tag,
+                hintFileSize: hintFileSize,
+                hintFileIsLarge: hintFileIsLarge,
+                minDirectBytes: directConfig.minBytes
+            )
+
             let dataPromise = Promise<MultipartUploadData>()
-            dataPromise.set(dataSignal)
 
             let routingState = FdbUploadRoutingState()
             let probeDisposable = MetaDisposable()
+            let stallTimeoutDisposable = MetaDisposable()
+            let maxWaitTimeoutDisposable = MetaDisposable()
             let directUploadDisposable = MetaDisposable()
             let fallbackUploadDisposable = MetaDisposable()
 
-            probeDisposable.set(dataPromise.get().start(next: { uploadData in
-                if !uploadData.complete && uploadData.size == 0 {
-                    return
-                }
+            let fallbackToMtproto: (String) -> Void = { reason in
                 guard routingState.tryDecide() else {
                     return
                 }
                 probeDisposable.dispose()
+                stallTimeoutDisposable.dispose()
+                maxWaitTimeoutDisposable.dispose()
+                if !reason.isEmpty {
+                    Logger.shared.log("FdbDirectUpload", "routing fallback to MTProto reason=\(reason)")
+                }
+                fallbackUploadDisposable.set(startMtprotoUpload(dataPromise.get()))
+            }
 
-                if uploadData.complete,
-                   uploadData.size >= directConfig.minBytes,
+            probeDisposable.set(dataPromise.get().start(next: { uploadData in
+                if !uploadData.complete {
+                    if uploadData.size == 0 {
+                        return
+                    }
+                    if shouldWaitForComplete {
+                        let (armStall, armMaxWait) = routingState.recordPartialProgress(size: uploadData.size)
+                        if armStall {
+                            stallTimeoutDisposable.set((Signal<Void, NoError>.single(())
+                            |> delay(30.0, queue: Queue.concurrentDefaultQueue())).start(next: {
+                                fallbackToMtproto("partial_stall")
+                            }))
+                        }
+                        if armMaxWait {
+                            maxWaitTimeoutDisposable.set((Signal<Void, NoError>.single(())
+                            |> delay(180.0, queue: Queue.concurrentDefaultQueue())).start(next: {
+                                fallbackToMtproto("partial_max_wait")
+                            }))
+                        }
+                        return
+                    }
+                    fallbackToMtproto("")
+                    return
+                }
+
+                guard routingState.tryDecide() else {
+                    return
+                }
+                probeDisposable.dispose()
+                stallTimeoutDisposable.dispose()
+                maxWaitTimeoutDisposable.dispose()
+
+                if uploadData.size >= directConfig.minBytes,
                    let payload = fdbMakeDirectUploadPayload(from: uploadData) {
                     var rawFileId: Int64 = 0
                     arc4random_buf(&rawFileId, MemoryLayout<Int64>.size)
@@ -833,9 +940,15 @@ func multipartUpload(network: Network, postbox: Postbox, source: MultipartUpload
                 }
             }))
 
+            dataPromise.set(dataSignal |> afterCompleted {
+                fallbackToMtproto("data_completed_incomplete")
+            })
+
             return ActionDisposable {
                 routingState.markDisposed()
                 probeDisposable.dispose()
+                stallTimeoutDisposable.dispose()
+                maxWaitTimeoutDisposable.dispose()
                 directUploadDisposable.dispose()
                 fallbackUploadDisposable.dispose()
                 dataPromise.set(.complete())

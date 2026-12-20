@@ -688,7 +688,7 @@ public class AttachmentController: ViewController, MinimizableController {
                 }
                 let initialVelocity: CGFloat = delta > 0.0 ? velocity / delta : 0.0
 
-                if controller.shouldMinimizeOnSwipe?(self.currentType) == true {
+                if self.supportsMinimizeInCurrentLayout, controller.shouldMinimizeOnSwipe?(self.currentType) == true {
                     self.minimize(damping: damping, initialVelocity: initialVelocity)
                     return false
                 } else {
@@ -948,8 +948,21 @@ public class AttachmentController: ViewController, MinimizableController {
         }
 
         private var didMaximizeOnce = false
+        fileprivate var supportsMinimizeInCurrentLayout: Bool {
+            guard let controller = self.controller,
+                  let layout = self.validLayout,
+                  !layout.metrics.isTablet,
+                  let navigationController = controller.navigationController as? NavigationController,
+                  !navigationController.isMasterDetailSplit else {
+                return false
+            }
+            return true
+        }
+
         fileprivate func minimize(damping: CGFloat? = nil, initialVelocity: CGFloat? = nil) {
-            guard let controller = self.controller, let navigationController = controller.navigationController as? NavigationController else {
+            guard self.supportsMinimizeInCurrentLayout,
+                  let controller = self.controller,
+                  let navigationController = controller.navigationController as? NavigationController else {
                 return
             }
             // The minimized card captures the sheet where it belongs, not half-grown inside the appearance's views.
@@ -998,7 +1011,7 @@ public class AttachmentController: ViewController, MinimizableController {
             }
             if case .ended = recognizer.state {
                 if let lastController = self.currentControllers.last {
-                    if let controller = self.controller, let layout = self.validLayout, !layout.metrics.isTablet, controller.shouldMinimizeOnSwipe?(self.currentType) == true {
+                    if self.supportsMinimizeInCurrentLayout, let controller = self.controller, controller.shouldMinimizeOnSwipe?(self.currentType) == true {
                         self.minimize()
                         return
                     }
@@ -1828,6 +1841,9 @@ public class AttachmentController: ViewController, MinimizableController {
     }
 
     public func minimizeIfNeeded() {
+        guard self.isNodeLoaded, self.node.supportsMinimizeInCurrentLayout else {
+            return
+        }
         if self.shouldMinimizeOnSwipe?(self.node.currentType) == true {
             self.node.minimize()
         }
@@ -1861,6 +1877,9 @@ public class AttachmentController: ViewController, MinimizableController {
     public var ensureUnfocused = true
 
     public func requestMinimize(topEdgeOffset: CGFloat?, initialVelocity: CGFloat?) {
+        guard self.isNodeLoaded, self.node.supportsMinimizeInCurrentLayout else {
+            return
+        }
         self.node.minimize()
     }
 
@@ -1897,11 +1916,18 @@ public class AttachmentController: ViewController, MinimizableController {
         return false
     }
 
+    public var didMinimize: () -> Void = {}
+
     public var isMinimized: Bool = false {
         didSet {
             self.mainController.isMinimized = self.isMinimized
-            if self.isMinimized != oldValue, self.isNodeLoaded {
-                self.node.updateCornersHeldRounded(transition: .animated(duration: 0.3, curve: .easeInOut))
+            if self.isMinimized != oldValue {
+                if self.isNodeLoaded {
+                    self.node.updateCornersHeldRounded(transition: .animated(duration: 0.3, curve: .easeInOut))
+                }
+                if self.isMinimized {
+                    self.didMinimize()
+                }
             }
         }
     }

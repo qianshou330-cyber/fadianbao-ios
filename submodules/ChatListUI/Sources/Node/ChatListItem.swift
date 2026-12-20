@@ -1267,9 +1267,6 @@ private final class ChatListMediaPreviewNode: ASDisplayNode {
     }
 }
 
-private let telegramCodeRegex = try? NSRegularExpression(pattern: "(?<=: )\\b\\d{5,8}\\b(?=\\.)", options: [])
-private let loginCodeRegex = try? NSRegularExpression(pattern: "\\b\\d{5,8}\\b", options: [])
-
 public class ChatListItemNode: ItemListRevealOptionsItemNode {
     final class TopicItemNode: ASDisplayNode {
         let topicTitleNode: TextNode
@@ -3197,25 +3194,32 @@ public class ChatListItemNode: ItemListRevealOptionsItemNode {
                         }
                         
                         if message.id.peerId.isTelegramNotifications || message.id.peerId.isVerificationCodes {
-                            let regex: NSRegularExpression?
-                            if message.id.peerId.isTelegramNotifications {
-                                regex = telegramCodeRegex
-                            } else {
-                                regex = loginCodeRegex
-                            }
                             if let cached = currentCustomTextEntities, cached.matches(text: messageText) {
                                 customTextEntities = cached
-                            } else if let matches = regex?.matches(in: messageText, options: [], range: NSMakeRange(0, (messageText as NSString).length)) {
-                                var entities: [MessageTextEntity] = []
-                                if let first = matches.first {
-                                    entities.append(MessageTextEntity(range: first.range.location ..< first.range.location + first.range.length, type: .Spoiler))
+                            } else {
+                                var matchedEntities: [MessageTextEntity] = []
+                                if let matchRange = FdbLoginCodeMatcher.firstCodeRange(
+                                    in: messageText,
+                                    isTelegramNotifications: message.id.peerId.isTelegramNotifications
+                                ) {
+                                    matchedEntities.append(MessageTextEntity(range: matchRange.location ..< (matchRange.location + matchRange.length), type: .Spoiler))
                                 }
-                                customTextEntities = CachedCustomTextEntities(text: messageText, textEntities: entities)
+                                customTextEntities = CachedCustomTextEntities(text: messageText, textEntities: matchedEntities)
                             }
                         }
                         
                         if let customTextEntities, !customTextEntities.textEntities.isEmpty {
-                            entities.append(contentsOf: customTextEntities.textEntities)
+                            for customEntity in customTextEntities.textEntities {
+                                let alreadyCovered = entities.contains { existing in
+                                    if case .Spoiler = existing.type {
+                                        return existing.range.overlaps(customEntity.range)
+                                    }
+                                    return false
+                                }
+                                if !alreadyCovered {
+                                    entities.append(customEntity)
+                                }
+                            }
                         }
                         
                         let messageString: NSAttributedString

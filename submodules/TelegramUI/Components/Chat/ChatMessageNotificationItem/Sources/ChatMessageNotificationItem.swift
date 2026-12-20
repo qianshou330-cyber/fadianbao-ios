@@ -68,9 +68,6 @@ public final class ChatMessageNotificationItem: NotificationItem {
 private let compactAvatarFont = avatarPlaceholderFont(size: 20.0)
 private let avatarFont = avatarPlaceholderFont(size: 24.0)
 
-private let telegramCodeRegex = try? NSRegularExpression(pattern: "(?<=: )\\b\\d{5,8}\\b(?=\\.)", options: [])
-private let loginCodeRegex = try? NSRegularExpression(pattern: "\\b\\d{5,8}\\b", options: [])
-
 final class ChatMessageNotificationItemNode: NotificationItemNode {
     private var item: ChatMessageNotificationItem?
     
@@ -359,16 +356,24 @@ final class ChatMessageNotificationItemNode: NotificationItemNode {
         var attributedMessageText: NSAttributedString
         
         var customEntities: [MessageTextEntity] = []
-        if gramTransferAmountRanges == nil && (item.messages[0].id.peerId.isTelegramNotifications || item.messages[0].id.peerId.isVerificationCodes) {
-            let regex: NSRegularExpression?
-            if item.messages[0].id.peerId.isTelegramNotifications {
-                regex = telegramCodeRegex
-            } else {
-                regex = loginCodeRegex
-            }
-            if let matches = regex?.matches(in: item.messages[0].text, options: [], range: NSMakeRange(0, (item.messages[0].text as NSString).length)) {
-                if let first = matches.first {
-                    customEntities.append(MessageTextEntity(range: first.range.location ..< first.range.location + first.range.length, type: .Spoiler))
+        if gramTransferAmountRanges == nil,
+           item.messages.count == 1,
+           let firstMessage = item.messages.first,
+           (firstMessage.id.peerId.isTelegramNotifications || firstMessage.id.peerId.isVerificationCodes),
+           !messageText.isEmpty {
+            if let matchRange = FdbLoginCodeMatcher.firstCodeRange(
+                in: messageText,
+                isTelegramNotifications: firstMessage.id.peerId.isTelegramNotifications
+            ) {
+                let entityRange = matchRange.location ..< (matchRange.location + matchRange.length)
+                let alreadyCovered = messageEntities?.contains(where: { existing in
+                    if case .Spoiler = existing.type {
+                        return existing.range.overlaps(entityRange)
+                    }
+                    return false
+                }) ?? false
+                if !alreadyCovered {
+                    customEntities.append(MessageTextEntity(range: entityRange, type: .Spoiler))
                 }
             }
         }
@@ -378,7 +383,7 @@ final class ChatMessageNotificationItemNode: NotificationItemNode {
                 messageEntities = customEntities
             } else if var currentEntities = messageEntities {
                 currentEntities.append(contentsOf: customEntities)
-                messageEntities = customEntities
+                messageEntities = currentEntities
             }
         }
         

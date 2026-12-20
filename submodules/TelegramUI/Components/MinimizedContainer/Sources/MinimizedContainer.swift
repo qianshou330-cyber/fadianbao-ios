@@ -1007,7 +1007,21 @@ public class MinimizedContainerImpl: ASDisplayNode, MinimizedContainer, ASScroll
         
         self.items.removeAll(where: { $0.id == item.id })
         self.refreshFloatingPillTitleSubscription()
-        self.requestUpdate(transition: .animated(duration: 0.25, curve: .easeInOut))
+        if self.items.isEmpty {
+            self.isExpanded = false
+            self.blurView.effect = nil
+            self.blurView.isUserInteractionEnabled = false
+            self.dimView.alpha = 0.0
+            self.scrollView.isHidden = true
+            self.scrollView.isScrollEnabled = false
+            self.expandedTapGestureRecoginzer?.isEnabled = false
+            self.floatingPillView.isHidden = true
+            self.requestUpdate(transition: .animated(duration: 0.25, curve: .easeInOut))
+            self.willDismiss?(self)
+            self.didDismiss?(self)
+        } else {
+            self.requestUpdate(transition: .animated(duration: 0.25, curve: .easeInOut))
+        }
     }
     
     private enum Transition: Equatable {
@@ -1142,12 +1156,20 @@ public class MinimizedContainerImpl: ASDisplayNode, MinimizedContainer, ASScroll
     }
     
     public func dismissAll(completion: @escaping () -> Void) {
+        self.isExpanded = false
+        self.blurView.effect = nil
+        self.blurView.isUserInteractionEnabled = false
+        self.dimView.alpha = 0.0
+        self.scrollView.isHidden = true
+        self.scrollView.isScrollEnabled = false
+        self.expandedTapGestureRecoginzer?.isEnabled = false
+
         let pendingRequests = self.pendingMaximizeRequests
         self.pendingMaximizeRequests.removeAll()
         for pending in pendingRequests {
             pending.2(true)
         }
-        if self.validLayout == nil {
+        if self.validLayout == nil || self.isApplyingTransition {
             for itemNode in self.itemNodes.values {
                 itemNode.detachLiveKeepaliveIfOwned()
                 itemNode.removeFromSupernode()
@@ -1160,6 +1182,7 @@ public class MinimizedContainerImpl: ASDisplayNode, MinimizedContainer, ASScroll
             self.refreshFloatingPillTitleSubscription()
             self.floatingPillView.isHidden = true
             self.currentTransition = nil
+            self.isApplyingTransition = false
             completion()
             return
         }
