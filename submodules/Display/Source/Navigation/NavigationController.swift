@@ -1859,16 +1859,27 @@ open class NavigationController: UINavigationController, ContainableController, 
     }
     
     private var isMaximizing = false
+    private var minimizedDismissGeneration: UInt64 = 0
     public func maximizeViewController(_ viewController: MinimizableController, animated: Bool) {
-        guard let minimizedContainer = self.minimizedContainer, !self.isMaximizing else {
+        guard let minimizedContainer = self.minimizedContainer,
+              !self.isMaximizing,
+              minimizedContainer.controllers.contains(where: { $0 === viewController }) else {
             return
         }
+        let expectedGeneration = self.minimizedDismissGeneration
         if animated {
             self.isMaximizing = true
             self.updateContainersNonReentrant(transition: .animated(duration: 0.4, curve: .spring))
         }
-        minimizedContainer.maximizeController(viewController, animated: animated, completion: { [weak self] dismissed in
+        minimizedContainer.maximizeController(viewController, animated: animated, completion: { [weak self, weak minimizedContainer] dismissed in
             guard let self else {
+                return
+            }
+            guard self.minimizedDismissGeneration == expectedGeneration,
+                  let activeContainer = self.minimizedContainer,
+                  let expectedContainer = minimizedContainer,
+                  activeContainer === expectedContainer else {
+                self.isMaximizing = false
                 return
             }
             var viewControllers = self.viewControllers
@@ -1881,14 +1892,15 @@ open class NavigationController: UINavigationController, ContainableController, 
             
             self.isMaximizing = false
             
-            if dismissed, let minimizedContainer = self.minimizedContainer {
+            if dismissed, let currentContainer = self.minimizedContainer, currentContainer === expectedContainer {
                 self.minimizedContainer = nil
-                minimizedContainer.removeFromSupernode()
+                currentContainer.removeFromSupernode()
             }
         })
     }
     
     public func dismissMinimizedControllers(animated: Bool) {
+        self.minimizedDismissGeneration &+= 1
         self.isMaximizing = false
         guard let minimizedContainer = self.minimizedContainer else {
             return

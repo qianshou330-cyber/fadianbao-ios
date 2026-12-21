@@ -215,25 +215,56 @@ final class WebAppWebView: WKWebView {
     }
     
     var useSecuredEventProxy = true
-    func bindTrustedOrigin(from url: URL) {
-        guard self.trustedOrigin == nil else {
-            return
-        }
+    private var didSetupEventProxy = false
+
+    private func rebuildUserScripts(eventProxyScript: WKUserScript) {
+        let contentController = self.configuration.userContentController
+        contentController.removeAllUserScripts()
+
+        let selectionScript = WKUserScript(source: selectionSource, injectionTime: .atDocumentEnd, forMainFrameOnly: true)
+        contentController.addUserScript(selectionScript)
+
+        let videoScript = WKUserScript(source: videoSource, injectionTime: .atDocumentStart, forMainFrameOnly: false)
+        contentController.addUserScript(videoScript)
+
+        contentController.addUserScript(eventProxyScript)
+    }
+
+    func updateTrustedOrigin(from url: URL, allowRebind: Bool = false) {
         guard let origin = normalizedOrigin(url: url) else {
             return
         }
+        if let existing = self.trustedOrigin {
+            if existing == origin && self.useSecuredEventProxy && self.didSetupEventProxy {
+                return
+            }
+            guard allowRebind else {
+                return
+            }
+        }
 
+        self.useSecuredEventProxy = true
         self.trustedOrigin = origin
+        self.didSetupEventProxy = true
 
         let eventProxyScript = WKUserScript(source: securedEventProxySource(trustedOrigin: origin), injectionTime: .atDocumentStart, forMainFrameOnly: true)
-        self.configuration.userContentController.addUserScript(eventProxyScript)
+        self.rebuildUserScripts(eventProxyScript: eventProxyScript)
+    }
+
+    func bindTrustedOrigin(from url: URL) {
+        self.updateTrustedOrigin(from: url, allowRebind: false)
     }
     
     func setupEventProxySource() {
+        if !self.useSecuredEventProxy && self.didSetupEventProxy {
+            return
+        }
         self.useSecuredEventProxy = false
+        self.trustedOrigin = nil
+        self.didSetupEventProxy = true
         
         let eventProxyScript = WKUserScript(source: eventProxySource(), injectionTime: .atDocumentStart, forMainFrameOnly: true)
-        self.configuration.userContentController.addUserScript(eventProxyScript)
+        self.rebuildUserScripts(eventProxyScript: eventProxyScript)
     }
 
     func isTrustedMainFrameMessage(_ message: WKScriptMessage) -> Bool {

@@ -876,13 +876,13 @@ func multipartUpload(network: Network, postbox: Postbox, source: MultipartUpload
                         let (armStall, armMaxWait) = routingState.recordPartialProgress(size: uploadData.size)
                         if armStall {
                             stallTimeoutDisposable.set((Signal<Void, NoError>.single(())
-                            |> delay(30.0, queue: Queue.concurrentDefaultQueue())).start(next: {
+                            |> delay(90.0, queue: Queue.concurrentDefaultQueue())).start(next: {
                                 fallbackToMtproto("partial_stall")
                             }))
                         }
                         if armMaxWait {
                             maxWaitTimeoutDisposable.set((Signal<Void, NoError>.single(())
-                            |> delay(180.0, queue: Queue.concurrentDefaultQueue())).start(next: {
+                            |> delay(300.0, queue: Queue.concurrentDefaultQueue())).start(next: {
                                 fallbackToMtproto("partial_max_wait")
                             }))
                         }

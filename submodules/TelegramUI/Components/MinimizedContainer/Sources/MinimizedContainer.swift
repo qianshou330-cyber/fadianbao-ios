@@ -56,10 +56,10 @@ private final class FloatingMinimizedPillView: UIView {
     var onClose: (() -> Void)?
 
     private var currentTitle: String = "小程序"
-    private var isDarkTheme: Bool = false
+    private var isDarkTheme: Bool?
 
     override init(frame: CGRect) {
-        self.blurView = UIVisualEffectView(effect: UIBlurEffect(style: .systemChromeMaterial))
+        self.blurView = UIVisualEffectView(effect: nil)
         self.closeIconView = UIImageView(image: generateFloatingPillCloseIconImage())
 
         super.init(frame: frame)
@@ -113,6 +113,7 @@ private final class FloatingMinimizedPillView: UIView {
         self.closeIconView.isUserInteractionEnabled = false
         self.closeBackgroundView.addSubview(self.closeIconView)
 
+        self.closeButton.accessibilityLabel = "关闭悬浮窗"
         self.closeButton.addTarget(self, action: #selector(self.closePressed), for: .touchUpInside)
         self.containerView.addSubview(self.closeButton)
 
@@ -140,6 +141,9 @@ private final class FloatingMinimizedPillView: UIView {
         let isDark = theme.overallDarkAppearance
         if self.isDarkTheme != isDark || self.blurView.effect == nil {
             self.isDarkTheme = isDark
+            if #available(iOS 13.0, *) {
+                self.overrideUserInterfaceStyle = isDark ? .dark : .light
+            }
             self.blurView.effect = UIBlurEffect(style: isDark ? .systemChromeMaterialDark : .systemChromeMaterialLight)
         }
         self.tintOverlayView.backgroundColor = isDark
@@ -568,6 +572,8 @@ public class MinimizedContainerImpl: ASDisplayNode, MinimizedContainer, ASScroll
     private var currentTransition: Transition?
     private var pendingAction: PendingAction?
     private var isApplyingTransition = false
+    private var dismissGeneration: UInt64 = 0
+    private var appliedBlurIsDark: Bool?
     private var validLayout: ContainerViewLayout?
     
     public var controllers: [MinimizableController] {
@@ -638,8 +644,19 @@ public class MinimizedContainerImpl: ASDisplayNode, MinimizedContainer, ASScroll
             guard let self else {
                 return
             }
+            let wasDark = self.presentationData.theme.overallDarkAppearance
             self.presentationData = presentationData
             self.updateFloatingPillContent()
+            let isDark = presentationData.theme.overallDarkAppearance
+            if wasDark != isDark {
+                if self.isExpanded {
+                    self.appliedBlurIsDark = isDark
+                    self.blurView.effect = UIBlurEffect(style: isDark ? .dark : .light)
+                }
+                for itemNode in self.itemNodes.values {
+                    itemNode.theme = presentationData.theme
+                }
+            }
         })
     }
     
@@ -1059,8 +1076,12 @@ public class MinimizedContainerImpl: ASDisplayNode, MinimizedContainer, ASScroll
         guard let navigationController = self.navigationController else {
             return
         }
+        let expectedGeneration = self.dismissGeneration
         item.beforeMaximize(navigationController, { [weak self] in
-            self?.navigationController?.maximizeViewController(item.controller, animated: true)
+            guard let self, self.dismissGeneration == expectedGeneration else {
+                return
+            }
+            self.navigationController?.maximizeViewController(item.controller, animated: true)
         })
     }
     
@@ -1080,7 +1101,7 @@ public class MinimizedContainerImpl: ASDisplayNode, MinimizedContainer, ASScroll
     }
 
     private func drainPendingMaximizeRequests() {
-        guard !self.isApplyingTransition, !self.pendingMaximizeRequests.isEmpty else {
+        guard !self.isApplyingTransition, self.currentTransition != .dismissAll, !self.pendingMaximizeRequests.isEmpty else {
             return
         }
         let next = self.pendingMaximizeRequests.removeFirst()
@@ -1118,14 +1139,17 @@ public class MinimizedContainerImpl: ASDisplayNode, MinimizedContainer, ASScroll
     }
     
     public func maximizeController(_ viewController: MinimizableController, animated: Bool, completion: @escaping (Bool) -> Void) {
+        if case .dismissAll = self.currentTransition {
+            return
+        }
         if self.isApplyingTransition {
             self.pendingMaximizeRequests.append((viewController, animated, completion))
             return
         }
         guard let item = self.items.first(where: { $0.controller === viewController }) else {
-            completion(self.items.count == 0)
             return
         }
+        let expectedGeneration = self.dismissGeneration
         if !animated || self.validLayout == nil {
             self.items.removeAll(where: { $0.id == item.id })
             if let itemNode = self.itemNodes.removeValue(forKey: item.id) {
@@ -1145,7 +1169,7 @@ public class MinimizedContainerImpl: ASDisplayNode, MinimizedContainer, ASScroll
         self.isExpanded = false
         self.currentTransition = .maximize(itemId: item.id)
         self.requestUpdate(transition: .animated(duration: 0.3, curve: .spring), completion: { [weak self] _ in
-            guard let self else {
+            guard let self, self.dismissGeneration == expectedGeneration else {
                 return
             }
             completion(self.items.count == 0)
@@ -1156,7 +1180,9 @@ public class MinimizedContainerImpl: ASDisplayNode, MinimizedContainer, ASScroll
     }
     
     public func dismissAll(completion: @escaping () -> Void) {
+        self.dismissGeneration &+= 1
         self.isExpanded = false
+        self.appliedBlurIsDark = nil
         self.blurView.effect = nil
         self.blurView.isUserInteractionEnabled = false
         self.dimView.alpha = 0.0
@@ -1164,11 +1190,8 @@ public class MinimizedContainerImpl: ASDisplayNode, MinimizedContainer, ASScroll
         self.scrollView.isScrollEnabled = false
         self.expandedTapGestureRecoginzer?.isEnabled = false
 
-        let pendingRequests = self.pendingMaximizeRequests
+        self.pendingAction = nil
         self.pendingMaximizeRequests.removeAll()
-        for pending in pendingRequests {
-            pending.2(true)
-        }
         if self.validLayout == nil || self.isApplyingTransition {
             for itemNode in self.itemNodes.values {
                 itemNode.detachLiveKeepaliveIfOwned()
@@ -1299,15 +1322,18 @@ public class MinimizedContainerImpl: ASDisplayNode, MinimizedContainer, ASScroll
         
         containerTransition.updateFrame(view: self.blurView, frame: bounds)
         containerTransition.updateFrame(view: self.dimView, frame: bounds)
+        let targetBlurIsDark = self.presentationData.theme.overallDarkAppearance
         if self.isExpanded {
-            if self.blurView.effect == nil {
+            if self.blurView.effect == nil || self.appliedBlurIsDark != targetBlurIsDark {
+                self.appliedBlurIsDark = targetBlurIsDark
                 UIView.animate(withDuration: 0.25, animations: {
-                    self.blurView.effect = UIBlurEffect(style: self.presentationData.theme.overallDarkAppearance ? .dark : .light)
+                    self.blurView.effect = UIBlurEffect(style: targetBlurIsDark ? .dark : .light)
                     self.dimView.alpha = 1.0
                 })
             }
         } else {
             if self.blurView.effect != nil {
+                self.appliedBlurIsDark = nil
                 UIView.animate(withDuration: 0.25, animations: {
                     self.blurView.effect = nil
                     self.dimView.alpha = 0.0
@@ -1316,12 +1342,23 @@ public class MinimizedContainerImpl: ASDisplayNode, MinimizedContainer, ASScroll
         }
         self.blurView.isUserInteractionEnabled = self.isExpanded
         self.bottomEdgeView.isHidden = true
-        self.scrollView.isHidden = !self.isExpanded
+        let keepScrollViewVisibleDuringTransition: Bool
+        if let currentTransition = self.currentTransition {
+            switch currentTransition {
+            case .collapse, .dismiss:
+                keepScrollViewVisibleDuringTransition = true
+            default:
+                keepScrollViewVisibleDuringTransition = false
+            }
+        } else {
+            keepScrollViewVisibleDuringTransition = false
+        }
+        self.scrollView.isHidden = !self.isExpanded && !keepScrollViewVisibleDuringTransition
 
         let bottomEdgeHeight = 95.0 + layout.intrinsicInsets.bottom
         let bottomEdgeOrigin = layout.size.height - bottomEdgeHeight
 
-        if !self.isDraggingFloatingPill {
+        if !self.isDraggingFloatingPill && !self.isApplyingTransition {
             self.layoutFloatingPill(layout: layout, transition: containerTransition)
         }
         
@@ -1538,6 +1575,7 @@ public class MinimizedContainerImpl: ASDisplayNode, MinimizedContainer, ASScroll
         
         if let currentTransition = self.currentTransition {
             self.isApplyingTransition = true
+            let expectedGeneration = self.dismissGeneration
             switch currentTransition {
             case let .minimize(itemId):
                 guard let itemNode = self.itemNodes[itemId] else {
@@ -1559,7 +1597,10 @@ public class MinimizedContainerImpl: ASDisplayNode, MinimizedContainer, ASScroll
                         self.floatingPillView.alpha = 1.0
                         self.floatingPillView.transform = .identity
                     },
-                    completion: { _ in
+                    completion: { [weak self] _ in
+                        guard let self, self.dismissGeneration == expectedGeneration else {
+                            return
+                        }
                         self.completeTransition(currentTransition, completion: completion)
                     }
                 )
@@ -1580,10 +1621,16 @@ public class MinimizedContainerImpl: ASDisplayNode, MinimizedContainer, ASScroll
                             self.floatingPillView.transform = CGAffineTransform(scaleX: 0.84, y: 0.84)
                         }
                     },
-                    completion: { _ in
+                    completion: { [weak self] _ in
+                        guard let self, self.dismissGeneration == expectedGeneration else {
+                            return
+                        }
                         self.completeTransition(currentTransition, completion: completion, cleanup: {
                             self.itemNodes[itemId] = nil
                             itemNode.removeFromSupernode()
+                            if self.items.isEmpty {
+                                self.floatingPillView.isHidden = true
+                            }
                             self.floatingPillView.transform = .identity
                             self.floatingPillView.alpha = 1.0
                             self.requestUpdate(transition: .immediate)
@@ -1600,7 +1647,7 @@ public class MinimizedContainerImpl: ASDisplayNode, MinimizedContainer, ASScroll
                 if self.items.count == 1, maximizeLastStandingController {
                     if let itemNode = self.itemNodes.first(where: { $0.0 != itemId })?.value, let navigationController = self.navigationController {
                         itemNode.item.beforeMaximize(navigationController, { [weak self] in
-                            guard let self else {
+                            guard let self, self.dismissGeneration == expectedGeneration else {
                                 return
                             }
                             let dimView = UIView()
@@ -1619,7 +1666,11 @@ public class MinimizedContainerImpl: ASDisplayNode, MinimizedContainer, ASScroll
                                 }
                             }
                             
-                            transition.updatePosition(node: itemNode, position: CGPoint(x: layout.size.width / 2.0, y: layout.size.height / 2.0 + topInset + self.scrollView.contentOffset.y), completion: { _ in
+                            transition.updatePosition(node: itemNode, position: CGPoint(x: layout.size.width / 2.0, y: layout.size.height / 2.0 + topInset + self.scrollView.contentOffset.y), completion: { [weak self] _ in
+                                guard let self, self.dismissGeneration == expectedGeneration else {
+                                    dimView.removeFromSuperview()
+                                    return
+                                }
                                 self.completeTransition(currentTransition, completion: completion, cleanup: {
                                     self.itemNodes[itemId] = nil
                                     itemNode.removeFromSupernode()
@@ -1635,7 +1686,10 @@ public class MinimizedContainerImpl: ASDisplayNode, MinimizedContainer, ASScroll
                     transition.updatePosition(node: dismissedItemNode, position: CGPoint(x: -layout.size.width, y: dismissedItemNode.position.y))
                 } else {
                     let isLast = self.items.isEmpty
-                    transition.updatePosition(node: dismissedItemNode, position: CGPoint(x: -layout.size.width, y: dismissedItemNode.position.y), completion: { _ in
+                    transition.updatePosition(node: dismissedItemNode, position: CGPoint(x: -layout.size.width, y: dismissedItemNode.position.y), completion: { [weak self] _ in
+                        guard let self, self.dismissGeneration == expectedGeneration else {
+                            return
+                        }
                         self.completeTransition(currentTransition, completion: completion, cleanup: {
                             self.itemNodes[itemId] = nil
                             dismissedItemNode.removeFromSupernode()
@@ -1669,7 +1723,10 @@ public class MinimizedContainerImpl: ASDisplayNode, MinimizedContainer, ASScroll
                         self.floatingPillView.alpha = 0.0
                         self.floatingPillView.transform = CGAffineTransform(scaleX: 0.72, y: 0.72)
                     },
-                    completion: { _ in
+                    completion: { [weak self] _ in
+                        guard let self, self.dismissGeneration == expectedGeneration else {
+                            return
+                        }
                         self.floatingPillView.isHidden = true
                         self.floatingPillView.transform = .identity
                         self.floatingPillView.alpha = 1.0
@@ -1677,7 +1734,10 @@ public class MinimizedContainerImpl: ASDisplayNode, MinimizedContainer, ASScroll
                     }
                 )
             case .collapse:
-                transition.updateBounds(layer: self.scrollView.layer, bounds: CGRect(origin: .zero, size: self.scrollView.bounds.size), completion: { _ in
+                transition.updateBounds(layer: self.scrollView.layer, bounds: CGRect(origin: .zero, size: self.scrollView.bounds.size), completion: { [weak self] _ in
+                    guard let self, self.dismissGeneration == expectedGeneration else {
+                        return
+                    }
                     self.completeTransition(currentTransition, completion: completion, cleanup: {
                         self.requestUpdate(transition: .immediate)
                     })

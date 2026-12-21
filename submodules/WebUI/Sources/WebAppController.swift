@@ -655,7 +655,7 @@ public final class WebAppController: ViewController, AttachmentContainable {
             self.hideLoadErrorOverlay()
 
             if self.controller?.sameOrigin == true {
-                self.webView?.bindTrustedOrigin(from: effectiveUrl)
+                self.webView?.updateTrustedOrigin(from: effectiveUrl, allowRebind: isFallbackAttempt)
             } else {
                 self.webView?.setupEventProxySource()
             }
@@ -1453,6 +1453,7 @@ public final class WebAppController: ViewController, AttachmentContainable {
                             statusBarStyle: self.fullScreenStatusBarStyle,
                             hasBack: self.hasBackButton,
                             showsBackButton: sideColumnFrame == nil,
+                            showsMinimizeButton: controller.isMinimizeSupported(for: layout),
                             backPressed: { [weak self] in
                                 guard let self else {
                                     return
@@ -4653,8 +4654,8 @@ public final class WebAppController: ViewController, AttachmentContainable {
         }
     }
 
-    private var isMinimizeSupportedInCurrentLayout: Bool {
-        if let layout = self.validLayout {
+    fileprivate func isMinimizeSupported(for layout: ContainerViewLayout?) -> Bool {
+        if let layout {
             if layout.metrics.isTablet {
                 return false
             }
@@ -4671,6 +4672,10 @@ public final class WebAppController: ViewController, AttachmentContainable {
             return false
         }
         return true
+    }
+
+    private var isMinimizeSupportedInCurrentLayout: Bool {
+        return self.isMinimizeSupported(for: self.validLayout)
     }
 
     private func updateRightNavigationButtons() {
@@ -4836,11 +4841,12 @@ public final class WebAppController: ViewController, AttachmentContainable {
                 let isActive = progress < 1.0 - .ulpOfOne
                 let progressString: String
                 if isActive {
-                    if let fileSize = activeDownload.fileSize {
+                    if let fileSize = activeDownload.fileSize, fileSize > 0 {
                         let downloadedSize = Int64(Double(fileSize) * progress)
                         progressString = "\(dataSizeString(downloadedSize, formatting: DataSizeStringFormatting(presentationData: presentationData))) / \(dataSizeString(fileSize, formatting: DataSizeStringFormatting(presentationData: presentationData)))"
                     } else {
-                        progressString = "\(Int32(progress))%"
+                        let percent = Int32(max(0.0, min(100.0, round(progress * 100.0))))
+                        progressString = "\(percent)%"
                     }
                 } else {
                     progressString = activeDownload.isMedia ? presentationData.strings.WebApp_Download_SavedToPhotos : presentationData.strings.WebApp_Download_SavedToFiles

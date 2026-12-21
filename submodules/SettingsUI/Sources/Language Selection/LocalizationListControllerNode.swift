@@ -115,7 +115,22 @@ private enum LanguageListEntry: Comparable, Identifiable {
             case let .localizationTitle(text, section):
                 return ItemListSectionHeaderItem(presentationData: ItemListPresentationData(presentationData), text: text, sectionId: section)
             case let .localization(_, info, type, selected, activity, revealed, editing):
-                return LocalizationListItem(presentationData: ItemListPresentationData(presentationData), systemStyle: .glass, id: info?.languageCode ?? "", title: info?.title ?? " ", subtitle: info?.localizedTitle ?? " ", checked: selected, activity: activity, loading: info == nil, editing: LocalizationListItemEditing(editable: !selected && !searchMode && !(info?.isOfficial ?? true), editing: editing, revealed: !selected && revealed, reorderable: false), sectionId: type == .official ? LanguageListSection.official.rawValue : LanguageListSection.unofficial.rawValue, alwaysPlain: searchMode, action: {
+                let displayTitle: String
+                let displaySubtitle: String
+                if let info = info {
+                    let isZh = info.languageCode.lowercased().hasPrefix("zh")
+                    if isZh && !info.localizedTitle.isEmpty && info.localizedTitle != info.title && !info.title.contains("中文") {
+                        displayTitle = info.localizedTitle
+                        displaySubtitle = info.title
+                    } else {
+                        displayTitle = info.title
+                        displaySubtitle = info.localizedTitle
+                    }
+                } else {
+                    displayTitle = " "
+                    displaySubtitle = " "
+                }
+                return LocalizationListItem(presentationData: ItemListPresentationData(presentationData), systemStyle: .glass, id: info?.languageCode ?? "", title: displayTitle, subtitle: displaySubtitle, checked: selected, activity: activity, loading: info == nil, editing: LocalizationListItemEditing(editable: !selected && !searchMode && !(info?.isOfficial ?? true), editing: editing, revealed: !selected && revealed, reorderable: false), sectionId: type == .official ? LanguageListSection.official.rawValue : LanguageListSection.unofficial.rawValue, alwaysPlain: searchMode, action: {
                     if let info = info {
                         selectLocalization(info)
                     }

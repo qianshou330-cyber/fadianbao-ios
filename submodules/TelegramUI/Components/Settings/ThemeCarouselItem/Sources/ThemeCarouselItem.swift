@@ -413,10 +413,25 @@ private final class ThemeCarouselThemeItemIconNode: ListViewItemNode {
                 string = "❌"
                 self?.imageNode.backgroundColor = item.theme.list.mediaPlaceholderColor
             } else if let _ = item.themeReference?.emoticon {
-            } else if case .builtin(.neutral) = item.themeReference {
-                string = item.channelMode ? "" : "🩶"
+            } else if case let .builtin(builtin) = item.themeReference {
+                if item.channelMode {
+                    string = ""
+                } else {
+                    switch builtin {
+                    case .neutral, .neutralNight:
+                        string = "🩶"
+                    case .day:
+                        string = "☀️"
+                    case .nightAccent:
+                        string = "🌌"
+                    case .night:
+                        string = "🌙"
+                    case .dayClassic:
+                        string = "🎨"
+                    }
+                }
             } else {
-                string = item.channelMode ? "" : "🎨" 
+                string = item.channelMode ? "" : "🎨"
             }
             
             let emojiTitle = NSAttributedString(string: string ?? "", font: Font.regular(20.0), textColor: .black)
@@ -429,16 +444,24 @@ private final class ThemeCarouselThemeItemIconNode: ListViewItemNode {
                         
                     if updatedThemeReference || updatedWallpaper || updatedNightMode || updatedChannelMode || updatedBubbleless {
                         if var themeReference = item.themeReference {
+                            var effectiveNightMode = item.nightMode
                             if case .builtin(.neutral) = themeReference, item.nightMode {
                                 themeReference = .builtin(.neutralNight)
-                            } else if case .builtin = themeReference, item.nightMode {
-                                themeReference = .builtin(.night)
+                            } else if case let .builtin(builtin) = themeReference {
+                                switch builtin {
+                                case .dayClassic, .day:
+                                    effectiveNightMode = false
+                                case .nightAccent, .night, .neutralNight:
+                                    effectiveNightMode = true
+                                case .neutral:
+                                    break
+                                }
                             }
                             
                             let color = item.themeSpecificAccentColors[themeReference.index]
                             let wallpaper = item.themeSpecificChatWallpapers[themeReference.index]
                             
-                            strongSelf.imageNode.setSignal(themeIconImage(account: item.context.account, accountManager: item.context.sharedContext.accountManager, theme: themeReference, color: color, wallpaper: wallpaper ?? item.wallpaper, nightMode: item.nightMode, channelMode: item.channelMode, emoticon: true, bubbleless: item.bubbleless))
+                            strongSelf.imageNode.setSignal(themeIconImage(account: item.context.account, accountManager: item.context.sharedContext.accountManager, theme: themeReference, color: color, wallpaper: wallpaper ?? item.wallpaper, nightMode: effectiveNightMode, channelMode: item.channelMode, emoticon: true, bubbleless: item.bubbleless))
                             strongSelf.imageNode.backgroundColor = nil
                         } else {
                             

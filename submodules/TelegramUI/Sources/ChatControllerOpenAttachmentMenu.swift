@@ -349,9 +349,10 @@ extension ChatControllerImpl {
                 }
             }
             
+            let defaultInitialButton = availableButtons.contains(.gallery) ? .gallery : availableButtons.first
             let buttons: Signal<([AttachmentButtonType], [AttachmentButtonType], AttachmentButtonType?), NoError>
             if isEditingMessage {
-                buttons = .single((availableButtons, availableButtons, availableButtons.contains(.gallery) ? .gallery : availableButtons[0]))
+                buttons = .single((availableButtons, availableButtons, defaultInitialButton))
             } else if let peer = self.presentationInterfaceState.renderedPeer?.peer, !isScheduledMessages, !peer.isDeleted {
                 buttons = combineLatest(
                     self.context.engine.messages.attachMenuBots(),
@@ -363,9 +364,9 @@ extension ChatControllerImpl {
                     var initialButton: AttachmentButtonType?
                     switch subject {
                     case .default:
-                        initialButton = .gallery
+                        initialButton = defaultInitialButton
                     case .gift:
-                        initialButton = .gift
+                        initialButton = availableButtons.contains(.gift) ? .gift : defaultInitialButton
                     default:
                         break
                     }
@@ -407,7 +408,7 @@ extension ChatControllerImpl {
                     return (buttons, allButtons, initialButton)
                 }
             } else {
-                buttons = .single((availableButtons, availableButtons, .gallery))
+                buttons = .single((availableButtons, availableButtons, defaultInitialButton))
             }
             
             let dataSettings = self.context.sharedContext.accountManager.transaction { transaction -> GeneratedMediaStoreSettings in

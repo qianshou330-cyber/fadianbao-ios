@@ -214,7 +214,7 @@ func parseInternalUrl(context: AccountContext?, query: String) -> ParsedInternal
         }
         if !pathComponents.isEmpty && !pathComponents[0].isEmpty {
             let peerName: String = pathComponents[0]
-            if ["api", "admin", "static", "assets", "downloads", "miniapps"].contains(peerName.lowercased()) {
+            if ["api", "admin", "static", "assets", "downloads", "miniapps", "privacy", "terms", "tos", "faq", "legal", "support"].contains(peerName.lowercased()) {
                 return nil
             }
             
@@ -1982,7 +1982,7 @@ public func resolveUrlImpl(context: AccountContext, peerId: EnginePeer.Id?, url:
                     let basePrefix = scheme + basePath + "/"
                     var url = url
                     let lowercasedUrl = url.lowercased()
-                    if (lowercasedUrl.hasPrefix(scheme) && (lowercasedUrl.hasSuffix(".\(basePath)") || lowercasedUrl.contains(".\(basePath)/") || lowercasedUrl.contains(".\(basePath)?"))) {
+                    if basePath == "t.me", (lowercasedUrl.hasPrefix(scheme) && (lowercasedUrl.hasSuffix(".\(basePath)") || lowercasedUrl.contains(".\(basePath)/") || lowercasedUrl.contains(".\(basePath)?"))) {
                         let restUrl = String(url[scheme.endIndex...])
                         if let slashRange = restUrl.range(of: "/"), let baseRange = restUrl.range(of: basePath), slashRange.lowerBound < baseRange.lowerBound {
                         } else {

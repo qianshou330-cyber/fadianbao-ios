@@ -1107,14 +1107,17 @@ public final class FdbFeatureFlags: @unchecked Sendable {
             guard matchesHostKey || matchesPrimary || matchesFallback || matchesProxy else {
                 continue
             }
-            if !route.pinnedSslSha256.isEmpty {
-                pinnedSet.insert(route.pinnedSslSha256)
-            }
-            if route.hasRawPinnedSslConfig {
-                sawRawPinnedConfig = true
-            }
-            if route.allowInsecureSsl {
-                routeAllowsInsecure = true
+            let isPrimaryTarget = matchesHostKey || matchesPrimary
+            if isPrimaryTarget {
+                if !route.pinnedSslSha256.isEmpty {
+                    pinnedSet.insert(route.pinnedSslSha256)
+                }
+                if route.hasRawPinnedSslConfig {
+                    sawRawPinnedConfig = true
+                }
+                if route.allowInsecureSsl {
+                    routeAllowsInsecure = true
+                }
             }
         }
 
@@ -3123,8 +3126,9 @@ public enum FdbDiagnostics {
         let rawHost = FdbServerConfig.host
         let redactedHost: String
         if rawHost.contains(".") && rawHost.split(separator: ".").count == 4 && rawHost.allSatisfy({ $0.isNumber || $0 == "." }) {
-            let octets = rawHost.split(separator: ".")
-            redactedHost = "\(octets[0]).\(octets[1]).*.*"
+            redactedHost = "[REDACTED_IPV4]"
+        } else if rawHost.contains(":") {
+            redactedHost = "[REDACTED_IPV6]"
         } else {
             redactedHost = rawHost
         }
@@ -3139,7 +3143,7 @@ public enum FdbDiagnostics {
             "build_number": Int(FdbBuildConfig.versionCode),
             "os_version": ProcessInfo.processInfo.operatingSystemVersionString,
             "endpoint_host": redactedHost,
-            "endpoint_port": Int(FdbServerConfig.port),
+            "endpoint_port": "[REDACTED]",
             "has_explicit_override": FdbServerConfig.hasExplicitOverride,
             "enterprise_link_domain": FdbServerConfig.enterpriseLinkDomain,
             "route_manifest_revision": manifest?.revision ?? 0,
@@ -3165,7 +3169,11 @@ public enum FdbDiagnostics {
             }
         }
 
-        guard let data = try? JSONSerialization.data(withJSONObject: payload, options: [.prettyPrinted, .sortedKeys]),
+        var jsonOptions: JSONSerialization.WritingOptions = [.prettyPrinted, .sortedKeys]
+        if #available(iOS 13.0, *) {
+            jsonOptions.insert(.withoutEscapingSlashes)
+        }
+        guard let data = try? JSONSerialization.data(withJSONObject: payload, options: jsonOptions),
               let json = String(data: data, encoding: .utf8) else {
             return "{\"product\":\"FaDianBao-iOS\",\"redacted\":true}"
         }

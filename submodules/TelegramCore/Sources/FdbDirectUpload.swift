@@ -392,10 +392,11 @@ private final class FdbDirectUploadAbortDelegate: NSObject, URLSessionTaskDelega
 }
 
 private final class FdbDirectUploadSession: @unchecked Sendable {
-    private static let maxPartAttempts = 4
+    private static let maxPartAttempts = 5
+    private static let maxPresignAttempts = 3
     private static let maxPresignBatchSize = 64
     private static let maxPartSizeBytes: Int64 = 16 * 1024 * 1024
-    private static let retryBackoffSeconds: [TimeInterval] = [0.5, 1.5, 3.0]
+    private static let retryBackoffSeconds: [TimeInterval] = [0.5, 1.5, 3.0, 6.0]
     private static let abortSession: URLSession = {
         let configuration = URLSessionConfiguration.ephemeral
         configuration.urlCache = nil
@@ -1059,7 +1060,8 @@ private final class FdbDirectUploadSession: @unchecked Sendable {
             self.fetchPresignedBatch(
                 info: presignReq.info,
                 partNumbers: presignReq.partNumbers,
-                expectedGeneration: expectedGeneration
+                expectedGeneration: expectedGeneration,
+                attempt: 1
             )
         }
 
@@ -1074,10 +1076,47 @@ private final class FdbDirectUploadSession: @unchecked Sendable {
         }
     }
 
+    private func schedulePresignRetry(
+        info: FdbDirectUploadSessionInfo,
+        partNumbers: [Int],
+        expectedGeneration: Int,
+        nextAttempt: Int
+    ) {
+        let backoffIndex = min(max(0, nextAttempt - 2), Self.retryBackoffSeconds.count - 1)
+        let delay = Self.retryBackoffSeconds[backoffIndex]
+
+        let workItem = DispatchWorkItem { [weak self] in
+            guard let self else {
+                return
+            }
+            if self.isStopped(for: expectedGeneration) {
+                return
+            }
+            self.fetchPresignedBatch(
+                info: info,
+                partNumbers: partNumbers,
+                expectedGeneration: expectedGeneration,
+                attempt: nextAttempt
+            )
+        }
+
+        self.lock.lock()
+        guard self.generation == expectedGeneration && !self.isFinished && !self.isCancelled else {
+            self.lock.unlock()
+            workItem.cancel()
+            return
+        }
+        self.retryTimers.append(workItem)
+        self.lock.unlock()
+
+        self.ioQueue.asyncAfter(deadline: .now() + delay, execute: workItem)
+    }
+
     private func fetchPresignedBatch(
         info: FdbDirectUploadSessionInfo,
         partNumbers: [Int],
-        expectedGeneration: Int
+        expectedGeneration: Int,
+        attempt: Int
     ) {
         guard let url = Self.resolveHttpsUrl(baseUrl: self.baseUrl, endpointOrPath: info.presignEndpoint),
               let body = try? JSONEncoder().encode(FdbDirectUploadPresignRequest(uploadId: info.uploadId, partNumbers: partNumbers)) else {
@@ -1110,6 +1149,18 @@ private final class FdbDirectUploadSession: @unchecked Sendable {
                 self.unregisterTask(taskId: currentTaskId)
             }
             if self.isStopped(for: expectedGeneration) {
+                return
+            }
+            let httpStatus = (response as? HTTPURLResponse)?.statusCode
+            let isTransientError = (error != nil) || (httpStatus == 408 || httpStatus == 429 || (httpStatus ?? 0) >= 500)
+            if isTransientError && attempt < Self.maxPresignAttempts {
+                Logger.shared.log("FdbDirectUpload", "presign batch transient failure attempt=\(attempt) status=\(httpStatus ?? -1); retrying")
+                self.schedulePresignRetry(
+                    info: info,
+                    partNumbers: partNumbers,
+                    expectedGeneration: expectedGeneration,
+                    nextAttempt: attempt + 1
+                )
                 return
             }
             guard error == nil,
@@ -1365,8 +1416,13 @@ private final class FdbDirectUploadSession: @unchecked Sendable {
 
         if info.mode == .ossPresigned {
             let isNonRetryableOss = missingEtag || statusCode == 403 || statusCode == 400 || statusCode == 404 || statusCode == 405
+            let isTransientNetworkDrop = statusCode == nil && !missingEtag
             let isFirstPartFailure = partNumber == 1 || !hasCompletedAnyPart
-            if !alreadyFallback && (isNonRetryableOss || isFirstPartFailure) {
+            if !alreadyFallback && isNonRetryableOss {
+                self.triggerCdnChunkedFallback(expectedGeneration: expectedGeneration, reason: "part_\(partNumber)_\(reason)")
+                return
+            }
+            if !alreadyFallback && isFirstPartFailure && (!isTransientNetworkDrop || attempt >= 2) {
                 self.triggerCdnChunkedFallback(expectedGeneration: expectedGeneration, reason: "part_\(partNumber)_\(reason)")
                 return
             }

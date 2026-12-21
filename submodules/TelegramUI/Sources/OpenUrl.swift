@@ -249,7 +249,7 @@ private func isInternalEnterpriseLinkUrl(_ parsedUrl: URL) -> Bool {
         return false
     }
     let firstSegment = path.split(separator: "/").first.map { String($0).lowercased() } ?? ""
-    if ["api", "admin", "static", "assets", "downloads", "miniapps"].contains(firstSegment) {
+    if ["api", "admin", "static", "assets", "downloads", "miniapps", "privacy", "terms", "tos", "faq", "legal", "support"].contains(firstSegment) {
         return false
     }
     return true
@@ -495,19 +495,25 @@ private func openCheckedExternalUrl(context: AccountContext, urlContext: OpenURL
                 return
             }
             let trimmedDeepPath = parsedUrl.path.trimmingCharacters(in: CharacterSet(charactersIn: "/"))
+            let encodedQuerySuffix: String
+            if let encodedQuery = URLComponents(url: parsedUrl, resolvingAgainstBaseURL: false)?.percentEncodedQuery, !encodedQuery.isEmpty {
+                encodedQuerySuffix = "?\(encodedQuery)"
+            } else {
+                encodedQuerySuffix = ""
+            }
             if !trimmedDeepPath.isEmpty {
                 if host == "u" {
-                    convertedUrl = makeTelegramUrl("/u/\(trimmedDeepPath)")
+                    convertedUrl = makeTelegramUrl("/u/\(trimmedDeepPath)\(encodedQuerySuffix)")
                 } else if host == "join" || host == "joinchat" {
                     let slug = trimmedDeepPath.hasPrefix("+") ? String(trimmedDeepPath.dropFirst()) : trimmedDeepPath
                     if !slug.isEmpty {
-                        convertedUrl = makeTelegramUrl("/joinchat/\(slug)")
+                        convertedUrl = makeTelegramUrl("/joinchat/\(slug)\(encodedQuerySuffix)")
                     }
                 } else if host == "contact" {
-                    convertedUrl = makeTelegramUrl("/contact/\(trimmedDeepPath)")
+                    convertedUrl = makeTelegramUrl("/contact/\(trimmedDeepPath)\(encodedQuerySuffix)")
                 }
             } else if host.hasPrefix("+") {
-                convertedUrl = makeTelegramUrl("/\(host)")
+                convertedUrl = makeTelegramUrl("/\(host)\(encodedQuerySuffix)")
             }
             if let query = parsedUrl.query, let params = QueryParameters(query) {
                 switch host {

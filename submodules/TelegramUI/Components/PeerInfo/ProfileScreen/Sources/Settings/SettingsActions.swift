@@ -225,17 +225,8 @@ extension SettingsScreen {
             self.trimPush(themeSettingsController(context: context))
         case .language:
             self.trimPush(LocalizationListController(context: context))
-        case .premium:
-            self.push(context.sharedContext.makePremiumIntroController(context: context, source: .settings, forceDark: false, dismissed: nil))
-        case .premiumGift:
-            guard !self.presentAccountFrozenInfoIfNeeded() else {
-                return
-            }
-            let _ = (context.account.stateManager.contactBirthdays
-            |> take(1)
-            |> deliverOnMainQueue).start(next: { [weak self] birthdays in
-                self?.push(context.sharedContext.makePremiumGiftController(context: context, source: .settings(birthdays), completion: nil))
-            })
+        case .premium, .premiumGift:
+            self.present(textAlertController(context: context, title: nil, text: "发电报暂未开放该功能。", actions: [TextAlertAction(type: .defaultAction, title: self.presentationData.strings.Common_OK, action: {})]), in: .window(.root))
         case .stickers:
             if let settings = self.currentData?.globalSettings {
                 self.trimPush(installedStickerPacksController(context: context, mode: .general, archivedPacks: settings.archivedStickerPacks, updatedPacks: { [weak self] packs in
@@ -301,51 +292,8 @@ extension SettingsScreen {
             self.push(UserAppearanceScreen(context: context, updatedPresentationData: nil))
         case .powerSaving:
             self.trimPush(energySavingSettingsScreen(context: context))
-        case .businessSetup:
-            guard !self.presentAccountFrozenInfoIfNeeded() else {
-                return
-            }
-            self.trimPush(context.sharedContext.makeBusinessSetupScreen(context: context))
-        case .premiumManagement:
-            let premiumConfiguration = PremiumConfiguration.with(appConfiguration: context.currentAppConfiguration.with { $0 })
-            let url = premiumConfiguration.subscriptionManagementUrl
-            guard !url.isEmpty else {
-                return
-            }
-            context.sharedContext.openExternalUrl(context: context, urlContext: .generic, url: url, forceExternal: !url.hasPrefix("tg://") && !url.contains("?start="), presentationData: self.presentationData, navigationController: self.navigationController as? NavigationController, dismissInput: {})
-        case .stars:
-            if let starsContext = self.starsContext {
-                self.trimPush(context.sharedContext.makeStarsTransactionsScreen(context: context, starsContext: starsContext))
-            }
-        case .ton:
-            if let tonContext = self.tonContext {
-                self.trimPush(context.sharedContext.makeStarsTransactionsScreen(context: context, starsContext: tonContext))
-            }
-        case .wallet:
-            guard WalletConfiguration.with(appConfiguration: context.currentAppConfiguration.with { $0 }).isAvailable else {
-                // `wallet_available` can be stale: the server is asked once before saying so (e777572b6c).
-                if self.isRefreshingWalletAvailability {
-                    return
-                }
-                self.isRefreshingWalletAvailability = true
-                let _ = (context.engine.accountData.refreshedAppConfiguration()
-                |> map(Optional.init)
-                |> timeout(5.0, queue: Queue.mainQueue(), alternate: .single(nil))
-                |> deliverOnMainQueue).start(next: { [weak self] appConfiguration in
-                    guard let self else {
-                        return
-                    }
-                    self.isRefreshingWalletAvailability = false
-                    if let appConfiguration, WalletConfiguration.with(appConfiguration: appConfiguration).isAvailable {
-                        let _ = context.currentAppConfiguration.swap(appConfiguration)
-                        self.trimPush(context.sharedContext.makeWalletScreen(context: context))
-                    } else {
-                        self.present(UndoOverlayController(presentationData: self.presentationData, content: .info(title: nil, text: self.presentationData.strings.Wallet_Unavailable, timeout: nil, customUndoText: nil), action: { _ in return false }), in: .window(.root))
-                    }
-                })
-                return
-            }
-            self.trimPush(context.sharedContext.makeWalletScreen(context: context))
+        case .businessSetup, .premiumManagement, .stars, .ton, .wallet:
+            self.present(textAlertController(context: context, title: nil, text: "发电报暂未开放该功能。", actions: [TextAlertAction(type: .defaultAction, title: self.presentationData.strings.Common_OK, action: {})]), in: .window(.root))
         }
     }
 
@@ -355,23 +303,13 @@ extension SettingsScreen {
         let context = self.context
         let _ = (activeAccountsAndPeers(context: context)
         |> take(1)
-        |> deliverOnMainQueue).startStandalone(next: { accountAndPeer, accountsAndPeers in
+        |> deliverOnMainQueue).startStandalone(next: { [weak self] accountAndPeer, accountsAndPeers in
             let current = SettingsAccountKind(isPremium: accountAndPeer?.1.isPremium == true, isTest: context.account.testingEnvironment)
             let others = accountsAndPeers.map { SettingsAccountKind(isPremium: $0.1.isPremium, isTest: $0.0.account.testingEnvironment) }
             let limit = settingsAddAccountLimit(current: current, others: others)
             if limit.reached {
-                var replaceImpl: ((ViewController) -> Void)?
-                let controller = PremiumLimitScreen(context: context, subject: .accounts, count: Int32(limit.count), action: {
-                    let controller = PremiumIntroScreen(context: context, source: .accounts)
-                    replaceImpl?(controller)
-                    return true
-                })
-                replaceImpl = { [weak controller] c in
-                    controller?.replace(with: c)
-                }
-                if let navigationController = context.sharedContext.mainWindow?.viewController as? NavigationController {
-                    navigationController.pushViewController(controller)
-                }
+                let presentationData = context.sharedContext.currentPresentationData.with { $0 }
+                self?.present(textAlertController(context: context, title: nil, text: "已达到最大账号数量上限。", actions: [TextAlertAction(type: .defaultAction, title: presentationData.strings.Common_OK, action: {})]), in: .window(.root))
             } else {
                 context.sharedContext.beginNewAuth(testingEnvironment: context.account.testingEnvironment)
             }

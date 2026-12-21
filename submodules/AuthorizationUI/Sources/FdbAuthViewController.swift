@@ -68,7 +68,6 @@ public final class FdbAuthViewController: ViewController, UITextFieldDelegate {
     private var opsTapTimestamps: [CFAbsoluteTime] = []
     private var logoAnimationSlots: [LogoAnimationSlot] = []
     private var logoShadowHolders: [UIView] = []
-    private var otpAnimationNode: DefaultAnimatedStickerNodeImpl?
 
     private var currentStep: AuthStep = .phoneStep1
     private var currentPhone: String = ""
@@ -176,9 +175,6 @@ public final class FdbAuthViewController: ViewController, UITextFieldDelegate {
             slot.animationNode?.reset()
         }
         self.logoAnimationSlots.removeAll()
-        self.otpAnimationNode?.visibility = false
-        self.otpAnimationNode?.reset()
-        self.otpAnimationNode = nil
         NotificationCenter.default.removeObserver(self)
     }
 
@@ -224,6 +220,11 @@ public final class FdbAuthViewController: ViewController, UITextFieldDelegate {
     private func applyAppearancePalette() {
         self.displayNode.backgroundColor = self.bgColor
         self.statusBar.statusBarStyle = self.isDarkAppearance ? .White : .Black
+        if #available(iOS 13.0, *) {
+            // Keep traitObserverView inheriting system traits while aligning form/keyboard chrome
+            // to the active palette so dark mode never flashes light subviews.
+            self.stageClipView.overrideUserInterfaceStyle = self.isDarkAppearance ? .dark : .light
+        }
 
         self.backButton.tintColor = self.primaryTextColor
         self.backButton.setTitleColor(self.primaryTextColor, for: .normal)
@@ -299,7 +300,6 @@ public final class FdbAuthViewController: ViewController, UITextFieldDelegate {
         for slot in self.logoAnimationSlots {
             slot.animationNode?.visibility = self.isViewVisible && (slot.step == self.currentStep)
         }
-        self.otpAnimationNode?.visibility = self.isViewVisible && (self.currentStep == .otpStep2)
     }
 
     private func currentResolvedIsDark(explicitStyle: UIUserInterfaceStyle? = nil) -> Bool {
@@ -308,7 +308,7 @@ public final class FdbAuthViewController: ViewController, UITextFieldDelegate {
                 return true
             }
             if style == .light {
-                return false
+                return self.presentationData.theme.overallDarkAppearance
             }
         }
         if #available(iOS 13.0, *) {
@@ -355,11 +355,7 @@ public final class FdbAuthViewController: ViewController, UITextFieldDelegate {
             guard let self else {
                 return
             }
-            if style == .dark || style == .light {
-                self.applyResolvedAppearanceIfNeeded(isDark: style == .dark)
-            } else {
-                self.applyResolvedAppearanceIfNeeded(isDark: self.currentResolvedIsDark())
-            }
+            self.applyResolvedAppearanceIfNeeded(isDark: self.currentResolvedIsDark(explicitStyle: style))
         }
         self.displayNode.view.addSubview(self.traitObserverView)
 
@@ -378,8 +374,8 @@ public final class FdbAuthViewController: ViewController, UITextFieldDelegate {
 
         NSLayoutConstraint.activate([
             self.stageClipView.topAnchor.constraint(equalTo: self.displayNode.view.safeAreaLayoutGuide.topAnchor),
-            self.stageClipView.leadingAnchor.constraint(equalTo: self.displayNode.view.leadingAnchor),
-            self.stageClipView.trailingAnchor.constraint(equalTo: self.displayNode.view.trailingAnchor),
+            self.stageClipView.leadingAnchor.constraint(equalTo: self.displayNode.view.safeAreaLayoutGuide.leadingAnchor),
+            self.stageClipView.trailingAnchor.constraint(equalTo: self.displayNode.view.safeAreaLayoutGuide.trailingAnchor),
             self.stageClipView.bottomAnchor.constraint(equalTo: self.displayNode.view.keyboardLayoutGuide.topAnchor),
         ])
 
@@ -404,14 +400,8 @@ public final class FdbAuthViewController: ViewController, UITextFieldDelegate {
                 guard let self else {
                     return
                 }
-                let previousDark = self.presentationData.theme.overallDarkAppearance
                 self.presentationData = presentationData
-                let updatedDark = presentationData.theme.overallDarkAppearance
-                if updatedDark != previousDark {
-                    self.applyResolvedAppearanceIfNeeded(isDark: updatedDark)
-                } else {
-                    self.applyResolvedAppearanceIfNeeded(isDark: self.currentResolvedIsDark())
-                }
+                self.applyResolvedAppearanceIfNeeded(isDark: self.currentResolvedIsDark())
             }))
         }
 
@@ -446,10 +436,7 @@ public final class FdbAuthViewController: ViewController, UITextFieldDelegate {
         if #available(iOS 13.0, *),
            let previous = previousTraitCollection,
            previous.userInterfaceStyle != self.traitCollection.userInterfaceStyle {
-            let style = self.traitCollection.userInterfaceStyle
-            if style == .dark || style == .light {
-                self.applyResolvedAppearanceIfNeeded(isDark: style == .dark)
-            }
+            self.applyResolvedAppearanceIfNeeded(isDark: self.currentResolvedIsDark(explicitStyle: self.traitCollection.userInterfaceStyle))
         }
     }
 
@@ -495,7 +482,7 @@ public final class FdbAuthViewController: ViewController, UITextFieldDelegate {
 
         var constraints: [NSLayoutConstraint] = [
             self.backButton.topAnchor.constraint(equalTo: self.displayNode.view.safeAreaLayoutGuide.topAnchor, constant: 8.0),
-            self.backButton.leadingAnchor.constraint(equalTo: self.displayNode.view.leadingAnchor, constant: 14.0),
+            self.backButton.leadingAnchor.constraint(equalTo: self.displayNode.view.safeAreaLayoutGuide.leadingAnchor, constant: 14.0),
             self.backButton.heightAnchor.constraint(equalToConstant: 36.0),
         ]
 
@@ -508,7 +495,7 @@ public final class FdbAuthViewController: ViewController, UITextFieldDelegate {
             self.displayNode.view.addSubview(self.cancelButton)
             constraints.append(contentsOf: [
                 self.cancelButton.topAnchor.constraint(equalTo: self.displayNode.view.safeAreaLayoutGuide.topAnchor, constant: 8.0),
-                self.cancelButton.leadingAnchor.constraint(equalTo: self.displayNode.view.leadingAnchor, constant: 18.0),
+                self.cancelButton.leadingAnchor.constraint(equalTo: self.displayNode.view.safeAreaLayoutGuide.leadingAnchor, constant: 18.0),
                 self.cancelButton.heightAnchor.constraint(equalToConstant: 36.0),
             ])
         }
@@ -666,6 +653,9 @@ public final class FdbAuthViewController: ViewController, UITextFieldDelegate {
         stack.translatesAutoresizingMaskIntoConstraints = false
         scrollView.addSubview(stack)
 
+        let preferredWidth = stack.widthAnchor.constraint(equalTo: scrollView.frameLayoutGuide.widthAnchor, constant: -56.0)
+        preferredWidth.priority = .defaultHigh
+
         NSLayoutConstraint.activate([
             scrollView.topAnchor.constraint(equalTo: self.stageClipView.topAnchor),
             scrollView.bottomAnchor.constraint(equalTo: self.stageClipView.bottomAnchor),
@@ -673,8 +663,11 @@ public final class FdbAuthViewController: ViewController, UITextFieldDelegate {
             scrollView.trailingAnchor.constraint(equalTo: self.stageClipView.trailingAnchor),
 
             stack.topAnchor.constraint(equalTo: scrollView.contentLayoutGuide.topAnchor, constant: topPadding),
-            stack.leadingAnchor.constraint(equalTo: scrollView.frameLayoutGuide.leadingAnchor, constant: 28.0),
-            stack.trailingAnchor.constraint(equalTo: scrollView.frameLayoutGuide.trailingAnchor, constant: -28.0),
+            stack.centerXAnchor.constraint(equalTo: scrollView.frameLayoutGuide.centerXAnchor),
+            stack.leadingAnchor.constraint(greaterThanOrEqualTo: scrollView.frameLayoutGuide.leadingAnchor, constant: 28.0),
+            stack.trailingAnchor.constraint(lessThanOrEqualTo: scrollView.frameLayoutGuide.trailingAnchor, constant: -28.0),
+            preferredWidth,
+            stack.widthAnchor.constraint(lessThanOrEqualToConstant: 420.0),
             stack.bottomAnchor.constraint(equalTo: scrollView.contentLayoutGuide.bottomAnchor, constant: -24.0),
         ])
     }
@@ -804,49 +797,12 @@ public final class FdbAuthViewController: ViewController, UITextFieldDelegate {
         self.phoneStepStack.addArrangedSubview(self.versionFooterLabel)
     }
 
-    private func makeOtpAnimationHeader(size: CGFloat) -> UIView {
-        let wrapper = UIView()
-        wrapper.translatesAutoresizingMaskIntoConstraints = false
-        wrapper.backgroundColor = .clear
-
-        let animNode = DefaultAnimatedStickerNodeImpl()
-        animNode.isUserInteractionEnabled = false
-        animNode.overrideVisibility = true
-        animNode.frame = CGRect(origin: .zero, size: CGSize(width: size, height: size))
-        animNode.updateLayout(size: CGSize(width: size, height: size))
-        animNode.setup(
-            source: AnimatedStickerNodeLocalFileSource(name: "PlaneLogo"),
-            width: 256,
-            height: 256,
-            playbackMode: .loop,
-            mode: .direct(cachePathPrefix: nil)
-        )
-        animNode.visibility = false
-        self.otpAnimationNode = animNode
-
-        let animView = animNode.view
-        animView.translatesAutoresizingMaskIntoConstraints = false
-        animView.isUserInteractionEnabled = false
-        animView.backgroundColor = .clear
-        wrapper.addSubview(animView)
-
-        NSLayoutConstraint.activate([
-            wrapper.heightAnchor.constraint(equalToConstant: size + 8.0),
-            animView.centerXAnchor.constraint(equalTo: wrapper.centerXAnchor),
-            animView.centerYAnchor.constraint(equalTo: wrapper.centerYAnchor),
-            animView.widthAnchor.constraint(equalToConstant: size),
-            animView.heightAnchor.constraint(equalToConstant: size),
-        ])
-
-        return wrapper
-    }
-
     private func setupOtpStepView() {
         self.configureStageScrollView(self.otpStepScrollView, stack: self.otpStepStack, topPadding: 44.0)
 
-        let otpAnimationHeader = self.makeOtpAnimationHeader(size: 88.0)
-        self.otpStepStack.addArrangedSubview(otpAnimationHeader)
-        self.otpStepStack.setCustomSpacing(12.0, after: otpAnimationHeader)
+        let otpLogoHeader = self.makeBrandLogoHeader(step: .otpStep2, size: 80.0)
+        self.otpStepStack.addArrangedSubview(otpLogoHeader)
+        self.otpStepStack.setCustomSpacing(14.0, after: otpLogoHeader)
 
         self.otpTitleLabel.text = "输入验证码"
         self.otpTitleLabel.font = UIFont.systemFont(ofSize: 27.0, weight: .bold)

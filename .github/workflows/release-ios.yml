@@ -4,13 +4,13 @@ on:
   workflow_dispatch:
     inputs:
       version:
-        description: "Release version (e.g. 4.0.21)"
+        description: "Release version (e.g. 4.0.22)"
         required: false
-        default: "4.0.21"
+        default: "4.0.22"
       build_number:
-        description: "Numeric build number (e.g. 4000021)"
+        description: "Numeric build number (e.g. 4000022)"
         required: false
-        default: "4000021"
+        default: "4000022"
       publish_release:
         description: "Publish GitHub Release with unsigned arm64 IPA and SHA256SUMS"
         type: boolean
@@ -70,8 +70,8 @@ jobs:
           FDB_MTPROTO_PORT: ${{ secrets.FDB_MTPROTO_PORT }}
           FDB_PUBLIC_BASE_URL: ${{ secrets.FDB_PUBLIC_BASE_URL }}
           FDB_RSA_PUBKEY_PEM: ${{ secrets.FDB_RSA_PUBKEY_PEM }}
-          FDB_APP_VERSION: ${{ inputs.version || '4.0.21' }}
-          FDB_VERSION_CODE: ${{ inputs.build_number || '4000021' }}
+          FDB_APP_VERSION: ${{ inputs.version || '4.0.22' }}
+          FDB_VERSION_CODE: ${{ inputs.build_number || '4000022' }}
         run: |
           set -e
           cd /Users/Shared/fadianbao-ios
@@ -593,10 +593,9 @@ jobs:
             "- **应用标识**：\`com.fadianbao.im\`（发电报 · 仅注册 \`fdb://\` 协议，与官方 Telegram 零冲突共存）" \
             "- **架构**：原生 Swift/ObjC \`arm64\`（\`${FDB_IPA_SUFFIX}\` 纯净单主包 IPA，已彻底清除主程序与 6 个 Framework 的 Mach-O \`LC_CODE_SIGNATURE\`、\`_CodeSignature\` 与占位 \`embedded.mobileprovision\`，并通过 CI \`com.resign.gate.test\` 7/7 递归重签名严格验签门禁）" \
             "- **核心升级特性 (${TAG})**：" \
-            "  - **相册/拍摄转码视频 100% 命中 OSS 4×4 MiB 并发直传加速 (Round 22 P0)**：修复 \`MultipartUpload\` 在 \`LocalFileVideoMediaResource\` 流式转码发出首段 \`complete == false\` 时即误锁死回退 MTProto 的问题；改为对视频/大文件直传候选资源延迟路由决策，待转码产出最终完整文件后再统一评估命中 OSS 并发直传与 SHA-256 秒传，同时内置 30s 停滞 / 180s 上限超时回退与取消清理，确保小文件与实时语音不受影响" \
-            "  - **777000 验证码中英文防窥打码 & 防截屏作废全面修复**：新增共享 \`FdbLoginCodeMatcher\`（改用 \`(?<![0-9])([0-9]{5,8})(?![0-9])\` 数值边界并优先锚定中英文关键词），彻底修复中文验证码因英文冒号/句点与 ICU \`\\b\` 失效导致明文泄露的问题；会话列表与通知横幅自动打码（进 777000 窗口明文直读），防止重复叠加 Spoiler，修正 \`ChatMessageNotificationItem\` 覆盖丢失已有实体的上游笔误，并同步加固 777000 防截屏作废检测" \
-            "  - **直传内存/安全与 TLS Pinning Fail-Closed 加固**：\`FdbDirectUpload\` 流式 SHA-256 与文件分片读取循环体包入 \`autoreleasepool\` 消除 256MB 瞬时内存峰值，新增服务端 \`partSize <= 16 MiB\` 上限校验，\`sendBestEffortAbort\` 改用独立同源 HTTPS \`URLSessionDelegate\` 禁止跨站重定向泄露上传令牌；\`WebAppController\` 证书指纹 Pinning 失配严格调用 \`.cancelAuthenticationChallenge\` 强制 Fail-Closed，\`FdbConfig.miniappTlsPolicy\` 完整纳管 \`fallbackUrl\` / \`proxyUrl\` 域名且 \`mergedRouteUrl\` 完整保留原始深路径与查询参数" \
-            "  - **小程序非全屏/缩小 5 处边界闭环**：iPad / \`.split\` 分栏动态隐藏顶栏缩小按钮并在切入 \`.split\` 时安全清理悬浮窗；全屏态缩小回调统一经 \`minimizePressed()\` 补齐 \`convertToStandalone()\`；缩小时在 \`ChatControllerOpenAttachmentMenu\` 正确恢复 \`canReadHistory\`；\`MinimizedContainerImpl\` 清空容器时重置 \`isExpanded = false\` 杜绝全屏触控锁死；\`WebAppController.beforeMaximize\` 在 \`chatPeer == nil\` 时仍 guaranteed 回调 \`completion()\` 防止悬浮窗无法恢复" \
+            "  - **发动态相册权限、\`.limited\` 适配与变更监听彻底闭环 (Round 23 P1-IOS-9)**：\`MediaAssetsContext\` 在 iOS 14+ 切换为 \`PHPhotoLibrary.authorizationStatus(for: .readWrite)\` 与 \`requestAuthorization(for: .readWrite)\`，对 \`.authorized\`/\`.limited\` 幂等注册 \`PHPhotoLibraryChangeObserver\` 并首次获批立即刷新相册快照；\`CameraScreen\` 相机左下角缩略图同步兼容 \`.limited\`，上滑手势拉起相册统一经过 \`requestMediaAccess\` 授权判定再展开相册" \
+            "  - **小程序容灾、TLS、悬浮窗、附件菜单与深链全链路加固**：\`WebAppWebView\` 受控容灾切备线支持 \`updateTrustedOrigin(from:allowRebind: true)\` 重建桥接脚本且去重 \`WKUserScript\`；\`FdbConfig\` 主域叶子证书指纹仅绑定主域避免误杀 HTTPS 备路；\`MinimizedContainer\` 与 \`NavigationController\` 新增 \`dismissGeneration\` 代次校验根治已销毁小程序复活并修复暗黑毛玻璃刷新与展开闪断；禁用发图/发视频时附件面板安全回落 \`availableButtons.first\`；全屏胶囊新增 \`showsMinimizeButton\`（iPad/\`.split\` 缩为 2 段）与中文无障碍标签；\`UrlHandling\`/\`OpenUrl\` 补齐官方路径白名单、限定子域转用户名仅限旧 \`t.me\` 并完整透传 \`fdb://\` 查询参数；CDN Range Fetch 修复 403 \`exp\` 判定与 >2 MiB 远距离 Seek 重发；WebApp 文件下载严格校验 HTTP 2xx 并修复无 \`Content-Length\` 进度条卡 0%；\`FdbDirectUpload\` 支持预签名瞬断重试并放宽切后台传输窗口" \
+            "  - **全量像素级 UI 打磨与中文化收口**：登录 OTP 第 2 步替换为与首屏一致的发电报黑曜石品牌 Logo 动效并优化 iPad 居中/SafeArea/暗黑防闪跳；\`777000\` 官方服务号隐藏可编辑输入框改为只读静音底栏；外观主题服务端为空时补齐 4 套内置主题卡片；语言列表「简体中文 (发电报)」升为主标题；诊断日志启用 \`.withoutEscapingSlashes\`、脱敏 B 类网段/内部端口并支持一键复制与分享；客户端硬屏蔽残留 Premium/Gift/TON/Boost 入口；补齐 \`zh-Hans\` 292 处漏译与术语修正；CI 截屏脚本消除 \`Open in \"发电报\"?\` 系统弹窗遮挡" \
             "  - **商业红线全绿坚守**：保持单主包 \`0 .appex\`、\`0 Info.plist / entitlements / PrivacyInfo\` 改动、\`NSAllowsArbitraryLoads=false\`、Swift 6 严格并发与 \`-warnings-as-errors\` 零告警与 7/7 重签名门禁" \
             "- **安装包体积**：${SIZE}" \
             "- **SHA-256**：\`${SHA}\`" \
@@ -662,8 +661,8 @@ jobs:
           FDB_MTPROTO_PORT: ${{ secrets.FDB_MTPROTO_PORT }}
           FDB_PUBLIC_BASE_URL: ${{ secrets.FDB_PUBLIC_BASE_URL }}
           FDB_RSA_PUBKEY_PEM: ${{ secrets.FDB_RSA_PUBKEY_PEM }}
-          FDB_APP_VERSION: ${{ inputs.version || '4.0.21' }}
-          FDB_VERSION_CODE: ${{ inputs.build_number || '4000021' }}
+          FDB_APP_VERSION: ${{ inputs.version || '4.0.22' }}
+          FDB_VERSION_CODE: ${{ inputs.build_number || '4000022' }}
         run: |
           set -e
           cd /Users/Shared/fadianbao-ios-sim
@@ -910,6 +909,22 @@ jobs:
                 fi
               done
             fi
+          }
+
+          dismiss_springboard_alerts() {
+            # Clear any lingering SpringBoard system modal (e.g. 'Open in "发电报"?' after simctl openurl)
+            # so subsequent G6/G8/G9 screenshots are never occluded.
+            if ! run_with_timeout 20 xcrun simctl spawn "$SIM_UDID" launchctl kickstart -k system/com.apple.SpringBoard 2>/dev/null; then
+              run_with_timeout 15 xcrun simctl spawn "$SIM_UDID" killall -9 SpringBoard 2>/dev/null || true
+            fi
+            sleep 2.0
+            run_with_timeout 60 xcrun simctl bootstatus "$SIM_UDID" -b 2>/dev/null || true
+            xcrun simctl status_bar "$SIM_UDID" override \
+              --time "09:41" \
+              --batteryState charged \
+              --batteryLevel 100 \
+              --wifiBars 3 \
+              --cellularBars 4 2>/dev/null || true
           }
 
           reinstall_clean() {
@@ -1228,8 +1243,6 @@ jobs:
             sleep 0.8
             capture_screen "41_r16_stories_ribbon.png" "stories_ribbon" 14 "" "" "" ""
             capture_screen "42_r16_stories_my_grid.png" "stories_my_grid" 12 "" "" "" ""
-            run_with_timeout 15 xcrun simctl openurl "$SIM_UDID" "fdb://resolve?domain=test02" || true
-            sleep 1.5
 
             dump_fdbsim_logs "Phase 2 Member: 3-Tab / Settings Mini Apps / 777000 / Diagnostics / QrStudio / Stories"
 
@@ -1265,6 +1278,14 @@ jobs:
             echo "WARN: FDB_CI_ADMIN_USER/FDB_CI_ADMIN_PASS not set; skipping admin screenshots."
           fi
 
+          # =====================================================================
+          # Phase 5 (Post-Screenshot DeepLink Smoke): run fdb:// openurl AFTER all
+          # UI screenshots finish and auto-dismiss any SpringBoard 'Open in "发电报"?' modal.
+          # =====================================================================
+          run_with_timeout 15 xcrun simctl openurl "$SIM_UDID" "fdb://resolve?domain=test02" || true
+          sleep 1.5
+          dismiss_springboard_alerts
+
           SHOT_COUNT=$(ls -1 "${SHOTS_DIR}"/*.png 2>/dev/null | wc -l | tr -d ' ')
           echo "Total captured PNG screenshots: ${SHOT_COUNT}"
           ls -lh "$SHOTS_DIR"
@@ -1281,7 +1302,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: ios-v${{ env.APP_VERSION || inputs.version || '4.0.21' }}-screenshots
+          name: ios-v${{ env.APP_VERSION || inputs.version || '4.0.22' }}-screenshots
           path: /Users/Shared/fdb-ios-screenshots/*.png
           retention-days: 30
           if-no-files-found: warn

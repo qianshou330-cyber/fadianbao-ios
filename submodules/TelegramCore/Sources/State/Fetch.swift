@@ -713,7 +713,7 @@ private final class FdbCdnFullFetchSession: FdbCdnTaskConsumer, @unchecked Senda
                     self.cancelTimersLocked()
                     self.startAttemptLocked()
                 } else if status == 403 {
-                    let shouldFailover = fdbShouldFailoverOnCdn403(url: httpResponse.url ?? self.activeTask?.originalRequest?.url)
+                    let shouldFailover = fdbShouldFailoverOnCdn403(url: self.activeTask?.originalRequest?.url ?? httpResponse.url)
                     self.handleAttemptFailureLocked(tripCircuitBreaker: shouldFailover, advanceHost: shouldFailover)
                 } else if status == 404 {
                     self.handleAttemptFailureLocked(tripCircuitBreaker: false, advanceHost: false)
@@ -1021,12 +1021,14 @@ private final class FdbCdnRangeFetchSession: FdbCdnTaskConsumer, @unchecked Send
             return
         }
         if self.activeTask != nil {
-            // Keep current in-flight range if it is already serving the target start offset;
-            // preempt immediately on user seek to a different offset.
+            // Keep current in-flight range only when target start is within 2 MiB ahead of
+            // the current download cursor; immediately reissue Range on backward or >2 MiB seeks.
             if !allowPreemptActive {
                 return
             }
-            if target.lowerBound >= self.activeRangeStart && target.lowerBound < self.activeRangeExpectedEnd {
+            let currentCursor = self.activeResponseStart + self.activeRangeBytesReceived
+            let maxContinueAheadBytes: Int64 = 2 * 1024 * 1024
+            if target.lowerBound >= currentCursor && target.lowerBound < self.activeRangeExpectedEnd && (target.lowerBound - currentCursor) <= maxContinueAheadBytes {
                 return
             }
             self.cancelActiveTaskLocked()
@@ -1209,7 +1211,7 @@ private final class FdbCdnRangeFetchSession: FdbCdnTaskConsumer, @unchecked Send
                 }
             } else if status == 403 {
                 completionHandler(.cancel)
-                let shouldFailover = fdbShouldFailoverOnCdn403(url: httpResponse.url ?? self.activeTask?.originalRequest?.url)
+                let shouldFailover = fdbShouldFailoverOnCdn403(url: self.activeTask?.originalRequest?.url ?? httpResponse.url)
                 self.handleRangeFailureLocked(tripCircuitBreaker: shouldFailover, advanceHost: shouldFailover)
                 return
             } else if status == 404 {

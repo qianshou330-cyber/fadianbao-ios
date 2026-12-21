@@ -916,8 +916,19 @@ public class AttachmentController: ViewController, MinimizableController {
             self.dim.view.addGestureRecognizer(UITapGestureRecognizer(target: self, action: #selector(self.dimTapGesture(_:))))
 
             if let controller = self.controller {
-                let _ = self.switchToController(controller.initialButton)
-                if case let .app(bot) = controller.initialButton {
+                let resolvedInitialButton: AttachmentButtonType
+                if controller.initialButton == .standalone {
+                    resolvedInitialButton = .standalone
+                } else if case .app = controller.initialButton {
+                    resolvedInitialButton = controller.initialButton
+                } else if controller.buttons.contains(controller.initialButton) {
+                    resolvedInitialButton = controller.initialButton
+                } else {
+                    resolvedInitialButton = controller.buttons.first ?? controller.initialButton
+                }
+
+                let _ = self.switchToController(resolvedInitialButton)
+                if case let .app(bot) = resolvedInitialButton {
                     if let index = controller.buttons.firstIndex(where: {
                         if case let .app(otherBot) = $0, otherBot.peer.id == bot.peer.id {
                             return true
@@ -927,9 +938,9 @@ public class AttachmentController: ViewController, MinimizableController {
                     }) {
                         self.panel.updateSelectedIndex(index)
                     }
-                } else if controller.initialButton != .standalone {
+                } else if resolvedInitialButton != .standalone {
                     if let index = controller.buttons.firstIndex(where: {
-                        if $0 == controller.initialButton {
+                        if $0 == resolvedInitialButton {
                             return true
                         } else {
                             return false

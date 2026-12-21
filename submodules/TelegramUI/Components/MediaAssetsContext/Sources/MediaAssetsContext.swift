@@ -7,24 +7,46 @@ import AVFoundation
 public final class MediaAssetsContext: NSObject, PHPhotoLibraryChangeObserver {
     private let assetType: PHAssetMediaType?
     
-    private var registeredChangeObserver = false
+    private let registeredChangeObserver = Atomic<Bool>(value: false)
     private let changeSink = ValuePipe<PHChange>()
     private let mediaAccessSink = ValuePipe<PHAuthorizationStatus>()
     private let cameraAccessSink = ValuePipe<AVAuthorizationStatus?>()
+    
+    private static func currentAuthorizationStatus() -> PHAuthorizationStatus {
+        if #available(iOS 14.0, *) {
+            return PHPhotoLibrary.authorizationStatus(for: .readWrite)
+        } else {
+            return PHPhotoLibrary.authorizationStatus()
+        }
+    }
+    
+    private static func isAuthorizedStatus(_ status: PHAuthorizationStatus) -> Bool {
+        if #available(iOS 14.0, *) {
+            return status == .authorized || status == .limited
+        } else {
+            return status == .authorized
+        }
+    }
+    
+    private func registerChangeObserverIfAuthorized(_ status: PHAuthorizationStatus) {
+        guard Self.isAuthorizedStatus(status) else {
+            return
+        }
+        if !self.registeredChangeObserver.swap(true) {
+            PHPhotoLibrary.shared().register(self)
+        }
+    }
     
     public init(assetType: PHAssetMediaType? = nil) {
         self.assetType = assetType
         
         super.init()
         
-        if PHPhotoLibrary.authorizationStatus() == .authorized {
-            PHPhotoLibrary.shared().register(self)
-            self.registeredChangeObserver = true
-        }
+        self.registerChangeObserverIfAuthorized(Self.currentAuthorizationStatus())
     }
     
     deinit {
-        if self.registeredChangeObserver {
+        if self.registeredChangeObserver.swap(false) {
             PHPhotoLibrary.shared().unregisterChangeObserver(self)
         }
     }
@@ -83,12 +105,8 @@ public final class MediaAssetsContext: NSObject, PHPhotoLibraryChangeObserver {
     }
         
     public func mediaAccess() -> Signal<PHAuthorizationStatus, NoError> {
-        let initialStatus: PHAuthorizationStatus
-        if #available(iOS 14.0, *) {
-            initialStatus = PHPhotoLibrary.authorizationStatus(for: .readWrite)
-        } else {
-            initialStatus = PHPhotoLibrary.authorizationStatus()
-        }
+        let initialStatus = Self.currentAuthorizationStatus()
+        self.registerChangeObserverIfAuthorized(initialStatus)
         return .single(initialStatus)
         |> then(
             self.mediaAccessSink.signal()
@@ -96,11 +114,19 @@ public final class MediaAssetsContext: NSObject, PHPhotoLibraryChangeObserver {
     }
     
     public func requestMediaAccess(completion: @escaping () -> Void = {}) -> Void {
-        PHPhotoLibrary.requestAuthorization { [weak self] status in
+        let handleStatus: (PHAuthorizationStatus) -> Void = { [weak self] status in
+            if let self {
+                self.registerChangeObserverIfAuthorized(status)
+                self.mediaAccessSink.putNext(status)
+            }
             Queue.mainQueue().async {
                 completion()
             }
-            self?.mediaAccessSink.putNext(status)
+        }
+        if #available(iOS 14.0, *) {
+            PHPhotoLibrary.requestAuthorization(for: .readWrite, handler: handleStatus)
+        } else {
+            PHPhotoLibrary.requestAuthorization(handleStatus)
         }
     }
     

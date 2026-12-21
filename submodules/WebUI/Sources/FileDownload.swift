@@ -77,6 +77,20 @@ final class FileDownload: NSObject, URLSessionDownloadDelegate {
     }
     
     func urlSession(_ session: URLSession, downloadTask: URLSessionDownloadTask, didFinishDownloadingTo location: URL) {
+        if let httpResponse = downloadTask.response as? HTTPURLResponse,
+           !(200 ... 299).contains(httpResponse.statusCode) {
+            self.finish(
+                location: nil,
+                error: NSError(
+                    domain: NSURLErrorDomain,
+                    code: NSURLErrorBadServerResponse,
+                    userInfo: [NSLocalizedDescriptionKey: "HTTP \(httpResponse.statusCode)"]
+                )
+            )
+            return
+        }
+        self.progressHandler?(1.0)
+        self.progressPromise.set(1.0)
         self.finish(location: location, error: nil)
     }
     

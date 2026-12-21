@@ -1180,6 +1180,13 @@ public func themeSettingsController(context: AccountContext, focusOnItemTag: The
         var chatThemes = cloudThemes.filter { $0.emoticon != nil }
         if !bubbleMode {
             chatThemes = bubblelessCarouselThemes(chatThemes: chatThemes)
+        } else if chatThemes.isEmpty {
+            chatThemes = [
+                .builtin(.dayClassic),
+                .builtin(.day),
+                .builtin(.nightAccent),
+                .builtin(.night)
+            ]
         } else {
             chatThemes.insert(.builtin(.dayClassic), at: 0)
         }

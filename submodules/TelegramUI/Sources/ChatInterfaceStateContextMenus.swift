@@ -182,7 +182,7 @@ func canReplyInChat(_ chatPresentationInterfaceState: ChatPresentationInterfaceS
         return false
     }
 
-    guard !peer.id.isRepliesOrVerificationCodes else {
+    guard !peer.id.isRepliesOrVerificationCodes && !peer.id.isTelegramNotifications else {
         return false
     }
     switch chatPresentationInterfaceState.mode {
@@ -780,7 +780,7 @@ func contextMenuForChatPresentationInterfaceState(chatPresentationInterfaceState
         }
     }
     
-    if Namespaces.Message.allNonRegular.contains(message.id.namespace) || isNonReplyableEphemeralMessage || message.id.peerId.isRepliesOrVerificationCodes {
+    if Namespaces.Message.allNonRegular.contains(message.id.namespace) || isNonReplyableEphemeralMessage || message.id.peerId.isRepliesOrVerificationCodes || message.id.peerId.isTelegramNotifications {
         canReply = false
         canPin = false
     } else if messages[0].flags.intersection([.Failed, .Unsent]).isEmpty {

@@ -62,6 +62,8 @@ final class FullscreenControlsComponent: Component {
     var hasBack: Bool
     /// False beside a side strip (iPhone Duo), where the owner draws the back/close button in the strip.
     let showsBackButton: Bool
+    /// False on iPad or master-detail `.split` layouts where floating minimization is unsupported.
+    let showsMinimizeButton: Bool
     let backPressed: () -> Void
     let minimizePressed: () -> Void
     let morePressed: (ASDisplayNode, ContextGesture?) -> Void
@@ -77,6 +79,7 @@ final class FullscreenControlsComponent: Component {
         statusBarStyle: StatusBarStyle,
         hasBack: Bool,
         showsBackButton: Bool = true,
+        showsMinimizeButton: Bool = true,
         backPressed: @escaping () -> Void,
         minimizePressed: @escaping () -> Void,
         morePressed: @escaping (ASDisplayNode, ContextGesture?) -> Void,
@@ -91,6 +94,7 @@ final class FullscreenControlsComponent: Component {
         self.statusBarStyle = statusBarStyle
         self.hasBack = hasBack
         self.showsBackButton = showsBackButton
+        self.showsMinimizeButton = showsMinimizeButton
         self.backPressed = backPressed
         self.minimizePressed = minimizePressed
         self.morePressed = morePressed
@@ -120,6 +124,9 @@ final class FullscreenControlsComponent: Component {
             return false
         }
         if lhs.showsBackButton != rhs.showsBackButton {
+            return false
+        }
+        if lhs.showsMinimizeButton != rhs.showsMinimizeButton {
             return false
         }
         return true
@@ -157,12 +164,16 @@ final class FullscreenControlsComponent: Component {
             self.backIconView.contentMode = .center
             self.backIconView.isUserInteractionEnabled = false
             self.addSubview(self.backIconView)
+            self.leftButton.accessibilityLabel = "返回"
             self.addSubview(self.leftButton)
 
             self.rightBackgroundView.clipsToBounds = true
             self.rightBackgroundView.layer.borderWidth = 0.5
             self.addSubview(self.rightBackgroundView)
 
+            self.moreNode.isAccessibilityElement = true
+            self.moreNode.accessibilityLabel = "更多选项"
+            self.moreNode.accessibilityTraits = [.button]
             self.addSubview(self.moreNode.view)
 
             self.leftDividerView.isUserInteractionEnabled = false
@@ -171,6 +182,7 @@ final class FullscreenControlsComponent: Component {
             self.minimizeIconView.contentMode = .center
             self.minimizeIconView.isUserInteractionEnabled = false
             self.addSubview(self.minimizeIconView)
+            self.minimizeButton.accessibilityLabel = "缩小为悬浮窗"
             self.addSubview(self.minimizeButton)
 
             self.rightDividerView.isUserInteractionEnabled = false
@@ -179,6 +191,7 @@ final class FullscreenControlsComponent: Component {
             self.closeIconView.contentMode = .center
             self.closeIconView.isUserInteractionEnabled = false
             self.addSubview(self.closeIconView)
+            self.closeButton.accessibilityLabel = "关闭小程序"
             self.addSubview(self.closeButton)
 
             self.moreNode.updateColor(.white, transition: .immediate)
@@ -236,7 +249,10 @@ final class FullscreenControlsComponent: Component {
             let leftButtonSize = CGSize(width: controlHeight, height: controlHeight)
             let segmentWidth: CGFloat = 35.0
             let dividerWidth: CGFloat = 0.5
-            let rightCapsuleSize = CGSize(width: segmentWidth * 3.0 + dividerWidth * 2.0, height: controlHeight)
+            let showMinimize = component.showsMinimizeButton
+            let segmentCount: CGFloat = showMinimize ? 3.0 : 2.0
+            let dividerCount: CGFloat = showMinimize ? 2.0 : 1.0
+            let rightCapsuleSize = CGSize(width: segmentWidth * segmentCount + dividerWidth * dividerCount, height: controlHeight)
 
             let isLightContentBackground = component.statusBarStyle == .Black
             let capsuleFillColor: UIColor = isLightContentBackground
@@ -276,7 +292,7 @@ final class FullscreenControlsComponent: Component {
             self.backIconView.isHidden = !showLeftBack
             self.leftButton.isHidden = !showLeftBack
 
-            // Top-right WeChat/Douyin capsule: [ ··· More | — Minimize | × Close ]
+            // Top-right capsule: [ ··· More | — Minimize | × Close ] (or 2-segment [ ··· More | × Close ] when minimize unsupported)
             let rightCapsuleFrame = CGRect(
                 origin: CGPoint(x: availableSize.width - component.insets.right - sideInset - rightCapsuleSize.width, y: 0.0),
                 size: rightCapsuleSize
@@ -305,14 +321,23 @@ final class FullscreenControlsComponent: Component {
             let leftDividerX = rightCapsuleFrame.minX + segmentWidth
             transition.setFrame(view: self.leftDividerView, frame: CGRect(x: leftDividerX, y: dividerY, width: dividerWidth, height: dividerHeight))
 
-            let minimizeFrame = CGRect(x: leftDividerX + dividerWidth, y: 0.0, width: segmentWidth, height: controlHeight)
-            transition.setFrame(view: self.minimizeIconView, frame: minimizeFrame)
-            self.minimizeButton.frame = minimizeFrame
+            self.minimizeIconView.isHidden = !showMinimize
+            self.minimizeButton.isHidden = !showMinimize
+            self.rightDividerView.isHidden = !showMinimize
 
-            let rightDividerX = minimizeFrame.maxX
-            transition.setFrame(view: self.rightDividerView, frame: CGRect(x: rightDividerX, y: dividerY, width: dividerWidth, height: dividerHeight))
+            let closeFrame: CGRect
+            if showMinimize {
+                let minimizeFrame = CGRect(x: leftDividerX + dividerWidth, y: 0.0, width: segmentWidth, height: controlHeight)
+                transition.setFrame(view: self.minimizeIconView, frame: minimizeFrame)
+                self.minimizeButton.frame = minimizeFrame
 
-            let closeFrame = CGRect(x: rightDividerX + dividerWidth, y: 0.0, width: segmentWidth, height: controlHeight)
+                let rightDividerX = minimizeFrame.maxX
+                transition.setFrame(view: self.rightDividerView, frame: CGRect(x: rightDividerX, y: dividerY, width: dividerWidth, height: dividerHeight))
+
+                closeFrame = CGRect(x: rightDividerX + dividerWidth, y: 0.0, width: segmentWidth, height: controlHeight)
+            } else {
+                closeFrame = CGRect(x: leftDividerX + dividerWidth, y: 0.0, width: segmentWidth, height: controlHeight)
+            }
             transition.setFrame(view: self.closeIconView, frame: closeFrame)
             self.closeButton.frame = closeFrame
 

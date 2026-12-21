@@ -279,10 +279,7 @@ private func chatListFilterPresetListControllerEntries(presentationData: Present
     
     entries.append(.addItem(text: presentationData.strings.ChatListFilterList_CreateFolder, isEditing: state.isEditing))
     
-    var effectiveDisplayTags: Bool?
-    if isPremium {
-        effectiveDisplayTags = displayTags
-    }
+    let effectiveDisplayTags: Bool? = displayTags
     
     if !filters.isEmpty || suggestedFilters.isEmpty {
         var folderCount = 0
@@ -364,8 +361,7 @@ public func chatListFilterPresetListController(context: AccountContext, mode: Ch
             ),
             filtersWithCounts.get() |> take(1)
         ).start(next: { result, filters in
-            let (accountPeer, limits, premiumLimits) = result
-            let isPremium = accountPeer?.isPremium ?? false
+            let (_, limits, _) = result
             
             let filters = filters.filter { filter in
                 if case .allChats = filter.0 {
@@ -375,24 +371,9 @@ public func chatListFilterPresetListController(context: AccountContext, mode: Ch
             }
             
             let limit = limits.maxFoldersCount
-            let premiumLimit = premiumLimits.maxFoldersCount
-            if filters.count >= premiumLimit {
-                let controller = PremiumLimitScreen(context: context, subject: .folders, count: Int32(filters.count), action: {
-                    return true
-                })
-                pushControllerImpl?(controller)
-                return
-            } else if filters.count >= limit && !isPremium {
-                var replaceImpl: ((ViewController) -> Void)?
-                let controller = PremiumLimitScreen(context: context, subject: .folders, count: Int32(filters.count), action: {
-                    let controller = PremiumIntroScreen(context: context, source: .folders)
-                    replaceImpl?(controller)
-                    return true
-                })
-                replaceImpl = { [weak controller] c in
-                    controller?.replace(with: c)
-                }
-                pushControllerImpl?(controller)
+            if filters.count >= limit {
+                let presentationData = context.sharedContext.currentPresentationData.with { $0 }
+                presentControllerImpl?(textAlertController(context: context, title: nil, text: "文件夹数量已达到上限。", actions: [TextAlertAction(type: .defaultAction, title: presentationData.strings.Common_OK, action: {})]))
                 return
             }
             let _ = (context.engine.peers.updateChatListFiltersInteractively { filters in
@@ -416,8 +397,7 @@ public func chatListFilterPresetListController(context: AccountContext, mode: Ch
             ),
             filtersWithCounts.get() |> take(1)
         ).start(next: { result, filters in
-            let (accountPeer, limits, premiumLimits) = result
-            let isPremium = accountPeer?.isPremium ?? false
+            let (_, limits, _) = result
             
             let filters = filters.filter { filter in
                 if case .allChats = filter.0 {
@@ -427,24 +407,9 @@ public func chatListFilterPresetListController(context: AccountContext, mode: Ch
             }
             
             let limit = limits.maxFoldersCount
-            let premiumLimit = premiumLimits.maxFoldersCount
-            if filters.count >= premiumLimit {
-                let controller = PremiumLimitScreen(context: context, subject: .folders, count: Int32(filters.count), action: {
-                    return true
-                })
-                pushControllerImpl?(controller)
-                return
-            } else if filters.count >= limit && !isPremium {
-                var replaceImpl: ((ViewController) -> Void)?
-                let controller = PremiumLimitScreen(context: context, subject: .folders, count: Int32(filters.count), action: {
-                    let controller = PremiumIntroScreen(context: context, source: .folders)
-                    replaceImpl?(controller)
-                    return true
-                })
-                replaceImpl = { [weak controller] c in
-                    controller?.replace(with: c)
-                }
-                pushControllerImpl?(controller)
+            if filters.count >= limit {
+                let presentationData = context.sharedContext.currentPresentationData.with { $0 }
+                presentControllerImpl?(textAlertController(context: context, title: nil, text: "文件夹数量已达到上限。", actions: [TextAlertAction(type: .defaultAction, title: presentationData.strings.Common_OK, action: {})]))
                 return
             }
             pushControllerImpl?(chatListFilterPresetController(context: context, currentPreset: nil, updated: { _ in }))
@@ -559,15 +524,7 @@ public func chatListFilterPresetListController(context: AccountContext, mode: Ch
     }, updateDisplayTags: { value in
         context.engine.peers.updateChatListFiltersDisplayTags(isEnabled: value)
     }, updateDisplayTagsLocked: {
-        var replaceImpl: ((ViewController) -> Void)?
-        let controller = context.sharedContext.makePremiumDemoController(context: context, subject: .folderTags, forceDark: false, action: {
-            let controller = context.sharedContext.makePremiumIntroController(context: context, source: .folderTags, forceDark: false, dismissed: nil)
-            replaceImpl?(controller)
-        }, dismissed: nil)
-        replaceImpl = { [weak controller] c in
-            controller?.replace(with: c)
-        }
-        pushControllerImpl?(controller)
+        context.engine.peers.updateChatListFiltersDisplayTags(isEnabled: true)
     })
         
     let featuredFilters = context.engine.data.subscribe(TelegramEngine.EngineData.Item.Configuration.ApplicationSpecificPreference(key: PreferencesKeys.chatListFiltersFeaturedState))

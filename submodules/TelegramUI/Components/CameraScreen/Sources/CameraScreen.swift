@@ -273,6 +273,7 @@ private final class CameraScreenComponent: CombinedComponent {
     let animateShutter: () -> Void
     let toggleCameraPositionAction: ActionSlot<Void>
     let dismissCollageSelection: ActionSlot<Void>
+    let requestGalleryAction: ActionSlot<Void>
     let getController: () -> CameraScreenImpl?
     let present: (ViewController) -> Void
     let push: (ViewController) -> Void
@@ -295,6 +296,7 @@ private final class CameraScreenComponent: CombinedComponent {
         animateShutter: @escaping () -> Void,
         toggleCameraPositionAction: ActionSlot<Void>,
         dismissCollageSelection: ActionSlot<Void>,
+        requestGalleryAction: ActionSlot<Void>,
         getController: @escaping () -> CameraScreenImpl?,
         present: @escaping (ViewController) -> Void,
         push: @escaping (ViewController) -> Void,
@@ -316,6 +318,7 @@ private final class CameraScreenComponent: CombinedComponent {
         self.animateShutter = animateShutter
         self.toggleCameraPositionAction = toggleCameraPositionAction
         self.dismissCollageSelection = dismissCollageSelection
+        self.requestGalleryAction = requestGalleryAction
         self.getController = getController
         self.present = present
         self.push = push
@@ -461,6 +464,7 @@ private final class CameraScreenComponent: CombinedComponent {
             animateFlipAction: ActionSlot<Void>,
             toggleCameraPositionAction: ActionSlot<Void>,
             dismissCollageSelection: ActionSlot<Void>,
+            requestGalleryAction: ActionSlot<Void>,
             getController: @escaping () -> CameraScreenImpl?
         ) {
             self.context = context
@@ -482,6 +486,15 @@ private final class CameraScreenComponent: CombinedComponent {
             dismissCollageSelection.connect({ [weak self] in
                 if let self {
                     self.dismissCollageSelection()
+                }
+            })
+            
+            requestGalleryAction.connect({ [weak self] in
+                guard let self else {
+                    return
+                }
+                self.requestMediaAccess { [weak self] in
+                    self?.getController()?.presentGallery(fromGesture: true)
                 }
             })
             
@@ -542,7 +555,13 @@ private final class CameraScreenComponent: CombinedComponent {
             self.lastGalleryAssetsDisposable = (
                 mediaAssetsContext.mediaAccess()
                 |> mapToSignal { [weak mediaAssetsContext] status in
-                    if case .authorized = status, let mediaAssetsContext {
+                    let isAuthorized: Bool
+                    if #available(iOS 14.0, *) {
+                        isAuthorized = status == .authorized || status == .limited
+                    } else {
+                        isAuthorized = status == .authorized
+                    }
+                    if isAuthorized, let mediaAssetsContext {
                         return mediaAssetsContext.recentAssets()
                     } else {
                         return .complete()
@@ -561,10 +580,15 @@ private final class CameraScreenComponent: CombinedComponent {
         }
         
         func requestMediaAccess(completion: @escaping () -> Void) {
-            guard let mediaAssetsContext = self.mediaAssetsContext else {
-                return
+            if let mediaAssetsContext = self.mediaAssetsContext {
+                mediaAssetsContext.requestMediaAccess(completion: completion)
+            } else {
+                let fallbackContext = MediaAssetsContext()
+                fallbackContext.requestMediaAccess {
+                    _ = fallbackContext
+                    completion()
+                }
             }
-            mediaAssetsContext.requestMediaAccess(completion: completion)
         }
         
         func setupVolumeButtonsHandler() {
@@ -1526,6 +1550,7 @@ private final class CameraScreenComponent: CombinedComponent {
             animateFlipAction: self.animateFlipAction,
             toggleCameraPositionAction: self.toggleCameraPositionAction,
             dismissCollageSelection: self.dismissCollageSelection,
+            requestGalleryAction: self.requestGalleryAction,
             getController: self.getController
         )
     }
@@ -2773,6 +2798,7 @@ public class CameraScreenImpl: ViewController, CameraScreen {
         private let updateState: ActionSlot<CameraState>
         private let toggleCameraPositionAction: ActionSlot<Void>
         fileprivate let dismissCollageSelection: ActionSlot<Void>
+        private let requestGalleryAction: ActionSlot<Void>
         
         fileprivate let backgroundView: UIView
         fileprivate let containerView: UIView
@@ -3046,6 +3072,7 @@ public class CameraScreenImpl: ViewController, CameraScreen {
             self.updateState = ActionSlot<CameraState>()
             self.toggleCameraPositionAction = ActionSlot<Void>()
             self.dismissCollageSelection = ActionSlot<Void>()
+            self.requestGalleryAction = ActionSlot<Void>()
             
             self.presentationData = self.context.sharedContext.currentPresentationData.with { $0 }
             
@@ -4125,7 +4152,7 @@ public class CameraScreenImpl: ViewController, CameraScreen {
                                 let transitionFraction = 1.0 - max(0.0, translation.x * -1.0) / self.frame.width
                                 controller.updateTransitionProgress(transitionFraction, transition: .immediate)
                             } else if translation.y < -10.0 && abs(translation.y) > abs(translation.x) && self.cameraState.collageProgress < 1.0 {
-                                controller.presentGallery(fromGesture: true)
+                                self.requestGalleryAction.invoke(Void())
                                 gestureRecognizer.isEnabled = false
                                 gestureRecognizer.isEnabled = true
                             }
@@ -5038,6 +5065,7 @@ public class CameraScreenImpl: ViewController, CameraScreen {
                         },
                         toggleCameraPositionAction: self.toggleCameraPositionAction,
                         dismissCollageSelection: self.dismissCollageSelection,
+                        requestGalleryAction: self.requestGalleryAction,
                         getController: { [weak self] in
                             return self?.controller
                         },

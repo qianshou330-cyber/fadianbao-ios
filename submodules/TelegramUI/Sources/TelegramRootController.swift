@@ -299,11 +299,11 @@ public final class TelegramRootController: NavigationController, TelegramRootCon
         return top
     }
 
-    private func fdbSimPresentAlert(_ alert: UIAlertController) {
+    private func fdbSimPresentAlert(_ controller: UIViewController) {
         if let presenter = self.fdbSimTopViewController() {
-            presenter.present(alert, animated: true, completion: nil)
+            presenter.present(controller, animated: true, completion: nil)
         } else {
-            self.present(alert, animated: true)
+            self.present(controller, animated: true)
         }
     }
 
@@ -915,7 +915,28 @@ public final class TelegramRootController: NavigationController, TelegramRootCon
                         message: json,
                         preferredStyle: .alert
                     )
-                    alert.addAction(UIAlertAction(title: "确定", style: .default, handler: nil))
+                    alert.addAction(UIAlertAction(title: "复制日志", style: .default, handler: { _ in
+                        UIPasteboard.general.string = json
+                    }))
+                    alert.addAction(UIAlertAction(title: "分享文件", style: .default, handler: { [weak self] _ in
+                        guard let self else { return }
+                        let version = FdbUpdater.normalizeVersion(FdbBuildConfig.appVersion)
+                        let fileUrl = FileManager.default.temporaryDirectory.appendingPathComponent("FaDianBao-iOS-Diagnostics-v\(version).json")
+                        let items: [Any]
+                        if (try? json.write(to: fileUrl, atomically: true, encoding: .utf8)) != nil {
+                            items = [fileUrl]
+                        } else {
+                            items = [json]
+                        }
+                        let activity = UIActivityViewController(activityItems: items, applicationActivities: nil)
+                        if let popover = activity.popoverPresentationController {
+                            popover.sourceView = self.view
+                            popover.sourceRect = CGRect(x: self.view.bounds.midX, y: self.view.bounds.midY, width: 1.0, height: 1.0)
+                            popover.permittedArrowDirections = []
+                        }
+                        self.fdbSimPresentAlert(activity)
+                    }))
+                    alert.addAction(UIAlertAction(title: "确定", style: .cancel, handler: nil))
                     self.fdbSimPresentAlert(alert)
                     self.fdbSimSignalReady(screen: screen, settle: 0.9)
                 }
