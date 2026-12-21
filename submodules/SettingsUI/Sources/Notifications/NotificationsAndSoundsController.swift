@@ -878,8 +878,14 @@ public func notificationsAndSoundsController(context: AccountContext, exceptions
     }
     |> distinctUntilChanged
     
+    let notificationAuthorizationStatus: Signal<AccessType, NoError> = .single(.notDetermined)
+    |> then(
+        DeviceAccess.authorizationStatus(applicationInForeground: context.sharedContext.applicationBindings.applicationInForeground, subject: .notifications)
+    )
+    |> distinctUntilChanged
+    
     let authorizationAndPushStatus = combineLatest(
-        DeviceAccess.authorizationStatus(applicationInForeground: context.sharedContext.applicationBindings.applicationInForeground, subject: .notifications),
+        notificationAuthorizationStatus,
         pushRegistrationState
     )
     

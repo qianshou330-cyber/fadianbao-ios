@@ -195,9 +195,11 @@ final class WebAppWebView: WKWebView {
             return point.x > 30.0
         }
         self.allowsBackForwardNavigationGestures = false
+        #if DEBUG
         if #available(iOS 16.4, *) {
             self.isInspectable = true
-        } 
+        }
+        #endif
         
         handleScriptMessageImpl = { [weak self] message in
             if let strongSelf = self {

@@ -138,7 +138,7 @@ func newsDebugAd(source: EngineMessage) -> NewsFeedAd? {
     let attribute = AdMessageAttribute(
         opaqueId: NewsFeedAd.debugFixtureOpaqueId,
         messageType: .sponsored,
-        url: "https://telegram.org/ads",
+        url: "https://\(FdbServerConfig.enterpriseLinkDomain)/",
         buttonText: "Order",
         sponsorInfo: "Durger King Ltd.",
         additionalInfo: "Ad delivered on behalf of Durger King Ltd.",

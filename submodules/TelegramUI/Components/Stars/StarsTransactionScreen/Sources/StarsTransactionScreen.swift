@@ -1111,12 +1111,20 @@ private final class StarsTransactionSheetContent: CombinedComponent {
                 if case let .transaction(_, parentPeer) = component.subject {
                     if parentPeer.id == component.context.account.peerId {
                         if let toPeer {
-                            peerName = toPeer.addressName ?? "c/\(toPeer.id.id._internalGetInt64Value())"
+                            if let addressName = toPeer.addressName {
+                                peerName = "u/\(addressName)"
+                            } else {
+                                peerName = "c/\(toPeer.id.id._internalGetInt64Value())"
+                            }
                         } else {
                             peerName = ""
                         }
                     } else {
-                        peerName = parentPeer.addressName ?? "c/\(parentPeer.id.id._internalGetInt64Value())"
+                        if let addressName = parentPeer.addressName {
+                            peerName = "u/\(addressName)"
+                        } else {
+                            peerName = "c/\(parentPeer.id.id._internalGetInt64Value())"
+                        }
                     }
                 } else {
                     peerName = ""
@@ -1127,7 +1135,7 @@ private final class StarsTransactionSheetContent: CombinedComponent {
                     component: AnyComponent(
                         Button(
                             content: AnyComponent(
-                                MultilineTextComponent(text: .plain(NSAttributedString(string: "t.me/\(peerName)/\(messageId.id)", font: tableFont, textColor: tableLinkColor)))
+                                MultilineTextComponent(text: .plain(NSAttributedString(string: "\(FdbServerConfig.enterpriseLinkDomain)/\(peerName)/\(messageId.id)", font: tableFont, textColor: tableLinkColor)))
                             ),
                             action: {
                                 component.openMessage(messageId)

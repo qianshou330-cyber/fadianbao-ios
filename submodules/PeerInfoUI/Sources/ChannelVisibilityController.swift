@@ -1072,6 +1072,8 @@ private func channelVisibilityControllerEntries(presentationData: PresentationDa
                                         } else {
                                             text = presentationData.strings.Channel_Username_InvalidTooShort
                                         }
+                                    case .tooLong:
+                                        text = presentationData.strings.baseLanguageCode.lowercased().hasPrefix("zh") ? "公开链接长度不能超过 32 个字符。" : "A public link can have at most 32 characters."
                                     case .invalidCharacters:
                                         text = presentationData.strings.Channel_Username_InvalidCharacters
                                 }
@@ -1282,6 +1284,8 @@ private func channelVisibilityControllerEntries(presentationData: PresentationDa
                                             text = presentationData.strings.Channel_Username_InvalidEndsWithUnderscore
                                         case .tooShort:
                                             text = presentationData.strings.Group_Username_InvalidTooShort
+                                        case .tooLong:
+                                            text = presentationData.strings.baseLanguageCode.lowercased().hasPrefix("zh") ? "公开链接长度不能超过 32 个字符。" : "A public link can have at most 32 characters."
                                         case .invalidCharacters:
                                             text = presentationData.strings.Channel_Username_InvalidCharacters
                                         }

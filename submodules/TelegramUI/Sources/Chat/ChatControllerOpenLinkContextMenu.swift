@@ -78,7 +78,11 @@ private func chatLinkContextMenuOpenMode(context: AccountContext, url: String) -
     if host.isEmpty {
         return .single(nil)
     }
-    if host == "t.me" || host == "telegram.me" || host == "telegram.dog" {
+    let enterpriseDomain = FdbServerConfig.enterpriseLinkDomain.lowercased()
+    if host == "t.me" || host == "telegram.me" || host == "telegram.dog"
+        || host == "aiwl2027.com" || host == "www.aiwl2027.com"
+        || host == "fdb.im" || host == "www.fdb.im" || host == "fadianbao.im"
+        || (!enterpriseDomain.isEmpty && (host == enterpriseDomain || host == "www.\(enterpriseDomain)")) {
         return .single(nil)
     }
     if host.hasSuffix(".ton") || scheme.hasPrefix("tonsite") {

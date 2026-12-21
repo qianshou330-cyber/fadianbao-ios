@@ -3179,6 +3179,26 @@ public enum FdbDiagnostics {
         }
         return json
     }
+
+    public static func buildConciseSummary(accountId: AccountRecordId?) -> String {
+        let snapshot = FdbFeatureFlags.shared.snapshot(for: accountId)
+        let manifest = FdbRouteFailoverManager.shared.activeManifest
+        let version = FdbUpdater.normalizeVersion(FdbBuildConfig.appVersion)
+        let build = Int(FdbBuildConfig.versionCode)
+        let serverVersion = snapshot.serverVersion.isEmpty ? "—" : snapshot.serverVersion
+        let cdnCount = snapshot.effectiveMediaCdnUrls.count
+        let directUpload = snapshot.directUpload.enabled ? "已开启" : "未开启"
+        let lines = [
+            "版本：v\(version) (\(build))",
+            "服务端：\(serverVersion)",
+            "企业域：\(FdbServerConfig.enterpriseLinkDomain)",
+            "路由版本：r\(manifest?.revision ?? 0)（节点 \(manifest?.endpoints.count ?? 0)）",
+            "媒体加速：\(cdnCount) 路 · 直传\(directUpload)",
+            "",
+            "已隐藏账号、IP、端口与凭证信息，点击下方可复制或分享完整 JSON。"
+        ]
+        return lines.joined(separator: "\n")
+    }
 }
 
 /// Lightweight runtime APNs environment & non-sensitive registration status tracker (R19-M2).

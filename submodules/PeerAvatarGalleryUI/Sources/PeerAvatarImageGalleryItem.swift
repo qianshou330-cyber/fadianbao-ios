@@ -409,13 +409,13 @@ final class PeerAvatarImageGalleryItemNode: ZoomableContentGalleryItemNode {
         guard let videoNode = self.videoNode, self.isCentral else {
             return
         }
-        if let videoStartTimestamp = self.videoStartTimestamp {
+        if let videoStartTimestamp = self.videoStartTimestamp, videoStartTimestamp > 0.0 {
             videoNode.isHidden = true
             self.playbackStatusDisposable.set((videoNode.status
             |> castError(Bool.self)
             |> mapToSignal { status -> Signal<Bool, Bool> in
                 if let status = status, case .playing = status.status {
-                    if videoStartTimestamp > 0.0 && videoStartTimestamp > status.duration - 1.0 {
+                    if status.duration > 0.0 && videoStartTimestamp > status.duration - 1.0 {
                         return .fail(true)
                     }
                     return .single(true)
@@ -429,7 +429,7 @@ final class PeerAvatarImageGalleryItemNode: ZoomableContentGalleryItemNode {
             |> take(1)
             |> deliverOnMainQueue).start(error: { [weak self] _ in
                 if let strongSelf = self {
-                    if let _ = strongSelf.videoNode {
+                    if let videoNode = strongSelf.videoNode {
                         videoNode.seek(0.0)
                         Queue.mainQueue().after(0.1) {
                             strongSelf.videoNode?.layer.allowsGroupOpacity = true
@@ -455,12 +455,10 @@ final class PeerAvatarImageGalleryItemNode: ZoomableContentGalleryItemNode {
     
         let hadAttachedContent = videoNode.hasAttachedContext
         videoNode.canAttachContent = true
-        if videoNode.hasAttachedContext {
-            if let startTimestamp = self.videoStartTimestamp, !hadAttachedContent {
-                videoNode.seek(startTimestamp)
-            }
-            videoNode.play()
+        if let startTimestamp = self.videoStartTimestamp, startTimestamp > 0.0, !hadAttachedContent {
+            videoNode.seek(startTimestamp)
         }
+        videoNode.play()
     }
     
     var isCentral = false
@@ -474,7 +472,7 @@ final class PeerAvatarImageGalleryItemNode: ZoomableContentGalleryItemNode {
                 self.playVideoIfCentral()
             } else if let videoNode = self.videoNode {
                 videoNode.pause()
-                if let startTimestamp = self.videoStartTimestamp {
+                if let startTimestamp = self.videoStartTimestamp, startTimestamp > 0.0 {
                     videoNode.seek(startTimestamp)
                 } else {
                     videoNode.seek(0.0)

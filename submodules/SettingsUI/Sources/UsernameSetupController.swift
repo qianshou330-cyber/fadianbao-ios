@@ -325,6 +325,8 @@ private func usernameSetupControllerEntries(presentationData: PresentationData, 
                             statusText = presentationData.strings.Username_InvalidCharacters
                         case .tooShort:
                             statusText = presentationData.strings.Username_InvalidTooShort
+                        case .tooLong:
+                            statusText = presentationData.strings.baseLanguageCode.lowercased().hasPrefix("zh") ? "用户名长度不能超过 32 个字符。" : "A username can have at most 32 characters."
                     }
                 case let .availability(availability):
                     switch availability {

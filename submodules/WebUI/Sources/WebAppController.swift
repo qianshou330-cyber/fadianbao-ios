@@ -523,6 +523,10 @@ public final class WebAppController: ViewController, AttachmentContainable {
             if self.motionManager.isGyroActive {
                 self.motionManager.stopGyroUpdates()
             }
+            if let (path, _) = self.downloadArguments {
+                let _ = try? FileManager.default.removeItem(atPath: path)
+                self.downloadArguments = nil
+            }
         }
         
         override func didLoad() {
@@ -859,6 +863,10 @@ public final class WebAppController: ViewController, AttachmentContainable {
         
         @available(iOS 14.5, *)
         func download(_ download: WKDownload, decideDestinationUsing response: URLResponse, suggestedFilename: String, completionHandler: @escaping (URL?) -> Void) {
+            if let (previousPath, _) = self.downloadArguments {
+                let _ = try? FileManager.default.removeItem(atPath: previousPath)
+                self.downloadArguments = nil
+            }
             let path = NSTemporaryDirectory() + NSUUID().uuidString
             self.downloadArguments = (path, suggestedFilename)
             completionHandler(URL(fileURLWithPath: path))
@@ -867,10 +875,15 @@ public final class WebAppController: ViewController, AttachmentContainable {
         @available(iOS 14.5, *)
         func downloadDidFinish(_ download: WKDownload) {
             if let (path, fileName) = self.downloadArguments {
+                self.downloadArguments = nil
                 let tempFile = EngineTempBox.shared.file(path: path, fileName: fileName)
                 let url = URL(fileURLWithPath: tempFile.path)
+                defer {
+                    EngineTempBox.shared.dispose(tempFile)
+                    let _ = try? FileManager.default.removeItem(atPath: path)
+                }
                 
-                if fileName.hasSuffix(".pkpass") {
+                if fileName.lowercased().hasSuffix(".pkpass") {
                     if let data = try? Data(contentsOf: url), let pass = try? PKPass(data: data) {
                         let passLibrary = PKPassLibrary()
                         if passLibrary.containsPass(pass) {
@@ -888,12 +901,14 @@ public final class WebAppController: ViewController, AttachmentContainable {
                         }
                     }
                 }
-                self.downloadArguments = nil
             }
         }
         
         @available(iOS 14.5, *)
         func download(_ download: WKDownload, didFailWithError error: Error, resumeData: Data?) {
+            if let (path, _) = self.downloadArguments {
+                let _ = try? FileManager.default.removeItem(atPath: path)
+            }
             self.downloadArguments = nil
         }
         
@@ -1909,11 +1924,16 @@ public final class WebAppController: ViewController, AttachmentContainable {
                     })
                 }
             case "web_app_open_link":
-                if let json = json, let url = json["url"] as? String {
+                if let json = json, let rawUrl = json["url"] as? String {
+                    let trimmed = rawUrl.trimmingCharacters(in: .whitespacesAndNewlines)
+                    let parsed = URL(string: trimmed) ?? trimmed.addingPercentEncoding(withAllowedCharacters: .urlFragmentAllowed).flatMap { URL(string: $0) }
                     let webAppConfiguration = WebAppConfiguration.with(appConfiguration: self.context.currentAppConfiguration.with { $0 })
-                    if let escapedUrl = url.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed), let url = URL(string: escapedUrl), let scheme = url.scheme?.lowercased(), !["http", "https"].contains(scheme) && !webAppConfiguration.allowedProtocols.contains(scheme) {
+                    guard let parsed,
+                          let scheme = parsed.scheme?.lowercased(),
+                          ["http", "https"].contains(scheme) || webAppConfiguration.allowedProtocols.contains(where: { $0.lowercased() == scheme }) else {
                         return
                     }
+                    let sanitizedUrl = parsed.absoluteString
                     
                     let tryInstantView = json["try_instant_view"] as? Bool ?? false
                     let tryBrowser = json["try_browser"] as? String
@@ -1921,7 +1941,7 @@ public final class WebAppController: ViewController, AttachmentContainable {
                     if let lastTouchTimestamp = self.webView?.lastTouchTimestamp, currentTimestamp < lastTouchTimestamp + 10.0 {
                         self.webView?.lastTouchTimestamp = nil
                         if tryInstantView {
-                            let _ = (resolveInstantViewUrl(account: self.context.account, url: url)
+                            let _ = (resolveInstantViewUrl(account: self.context.account, url: sanitizedUrl)
                             |> mapToSignal { result -> Signal<ResolvedUrl, NoError> in
                                 guard case let .result(result) = result else {
                                     return .complete()
@@ -1937,11 +1957,11 @@ public final class WebAppController: ViewController, AttachmentContainable {
                                     let controller = strongSelf.context.sharedContext.makeInstantPageController(context: strongSelf.context, webPage: webPage, anchor: anchor, sourceLocation: InstantPageSourceLocation(userLocation: .other, peerType: .otherPrivate))
                                     strongSelf.controller?.getNavigationController()?.pushViewController(controller)
                                 default:
-                                    strongSelf.context.sharedContext.openExternalUrl(context: strongSelf.context, urlContext: .generic, url: url, forceExternal: true, presentationData: strongSelf.context.sharedContext.currentPresentationData.with { $0 }, navigationController: nil, dismissInput: {})
+                                    strongSelf.context.sharedContext.openExternalUrl(context: strongSelf.context, urlContext: .generic, url: sanitizedUrl, forceExternal: true, presentationData: strongSelf.context.sharedContext.currentPresentationData.with { $0 }, navigationController: nil, dismissInput: {})
                                 }
                             })
                         } else {
-                            var url = url
+                            var url = sanitizedUrl
                             if let tryBrowser {
                                 let openInOptions = availableOpenInOptions(context: self.context, item: .url(url: url))
                                 var matchingOption: OpenInOption?
@@ -3539,7 +3559,7 @@ public final class WebAppController: ViewController, AttachmentContainable {
             
             var isMedia = false
             var title: String?
-            let photoExtensions = [".jpg", ".png", ".gif", ".tiff"]
+            let photoExtensions = [".jpg", ".jpeg", ".png", ".gif", ".tiff"]
             let videoExtensions = [".mp4", ".mov"]
             let lowercasedFilename = fileName.lowercased()
             for ext in photoExtensions {
@@ -3553,6 +3573,7 @@ public final class WebAppController: ViewController, AttachmentContainable {
                 for ext in videoExtensions {
                     if lowercasedFilename.hasSuffix(ext) {
                         title = self.presentationData.strings.WebApp_Download_Video
+                        isMedia = true
                         break
                     }
                 }
@@ -3583,7 +3604,7 @@ public final class WebAppController: ViewController, AttachmentContainable {
                     return
                 }
                 var fileSizeString = ""
-                if let fileSize {
+                if let fileSize, fileSize > 0 {
                     fileSizeString = " (\(dataSizeString(fileSize, formatting: DataSizeStringFormatting(presentationData: self.presentationData))))"
                 }
                 
@@ -3646,11 +3667,12 @@ public final class WebAppController: ViewController, AttachmentContainable {
                         return
                     }
                     let text: String
-                    if let fileSize {
+                    if let fileSize, fileSize > 0 {
                         let downloadedSize = Int64(Double(fileSize) * progress)
                         text = "\(dataSizeString(downloadedSize, formatting: DataSizeStringFormatting(presentationData: self.presentationData))) / \(dataSizeString(fileSize, formatting: DataSizeStringFormatting(presentationData: self.presentationData)))"
                     } else {
-                        text = "\(Int32(progress))%"
+                        let percent = Int32(max(0.0, min(100.0, round(progress * 100.0))))
+                        text = "\(percent)%"
                     }
                     
                     self.fileDownloadTooltip?.content = .progress(
@@ -3674,32 +3696,88 @@ public final class WebAppController: ViewController, AttachmentContainable {
                     }
                     
                     let tooltipContent: UndoOverlayContent = .actionSucceeded(title: fileName, text: isMedia ? self.presentationData.strings.WebApp_Download_SavedToPhotos : self.presentationData.strings.WebApp_Download_SavedToFiles, cancel: nil, destructive: false)
+                    let failureContent: UndoOverlayContent = .banned(text: self.presentationData.strings.Login_UnknownError)
                     if isMedia {
-                        let saveToPhotos: (URL, Bool) -> Void = { url, isVideo in
-                            var fileExtension = (resultUrl.absoluteString as NSString).pathExtension
-                            if fileExtension.isEmpty {
-                                fileExtension = "mp4"
-                            }
-                            PHPhotoLibrary.shared().performChanges({
-                                if isVideo {
-                                    PHAssetChangeRequest.creationRequestForAssetFromVideo(atFileURL: url)
-                                } else {
-                                    if let fileData = try? Data(contentsOf: url) {
-                                        PHAssetCreationRequest.forAsset().addResource(with: .photo, data: fileData, options: nil)
-                                    }
-                                }
-                            }, completionHandler: { _, error in
-                            })
-                        }
                         let isVideo = fileName.lowercased().hasSuffix(".mp4") || fileName.lowercased().hasSuffix(".mov")
-                        saveToPhotos(resultUrl, isVideo)
-                                           
+                        let rawExt = (fileName as NSString).pathExtension
+                        let safeExt = rawExt.isEmpty ? (isVideo ? "mp4" : "jpg") : rawExt
+                        let rawBase = ((fileName as NSString).deletingPathExtension as NSString).lastPathComponent
+                        let safeFileName = (rawBase.isEmpty ? "media" : rawBase) + "." + safeExt
+                        let tempFile = EngineTempBox.shared.tempFile(fileName: safeFileName)
+                        let persistentUrl = URL(fileURLWithPath: tempFile.path)
+                        do {
+                            if FileManager.default.fileExists(atPath: persistentUrl.path) {
+                                try FileManager.default.removeItem(at: persistentUrl)
+                            }
+                            try FileManager.default.copyItem(at: resultUrl, to: persistentUrl)
+                        } catch {
+                            EngineTempBox.shared.dispose(tempFile)
+                            if let tooltip = self.fileDownloadTooltip {
+                                tooltip.content = failureContent
+                            } else {
+                                let tooltipController = UndoOverlayController(
+                                    presentationData: self.presentationData,
+                                    content: failureContent,
+                                    elevatedLayout: false,
+                                    position: .top,
+                                    action: { _ in
+                                        return true
+                                    }
+                                )
+                                controller.present(tooltipController, in: .current)
+                            }
+                            return
+                        }
+                        
+                        PHPhotoLibrary.shared().performChanges({
+                            if isVideo {
+                                PHAssetChangeRequest.creationRequestForAssetFromVideo(atFileURL: persistentUrl)
+                            } else {
+                                if let fileData = try? Data(contentsOf: persistentUrl) {
+                                    PHAssetCreationRequest.forAsset().addResource(with: .photo, data: fileData, options: nil)
+                                }
+                            }
+                        }, completionHandler: { [weak self, weak controller] success, error in
+                            EngineTempBox.shared.dispose(tempFile)
+                            Queue.mainQueue().async {
+                                guard let self, let controller else {
+                                    return
+                                }
+                                let resultContent = (success && error == nil) ? tooltipContent : failureContent
+                                if let tooltip = self.fileDownloadTooltip {
+                                    tooltip.content = resultContent
+                                } else {
+                                    let tooltipController = UndoOverlayController(
+                                        presentationData: self.presentationData,
+                                        content: resultContent,
+                                        elevatedLayout: false,
+                                        position: .top,
+                                        action: { _ in
+                                            return true
+                                        }
+                                    )
+                                    controller.present(tooltipController, in: .current)
+                                }
+                            }
+                        })
+                    } else {
                         if let tooltip = self.fileDownloadTooltip {
-                            tooltip.content = tooltipContent
-                        } else {
+                            tooltip.dismissWithCommitAction()
+                        }
+                        
+                        let safeFileName = fileName.isEmpty ? "download" : fileName
+                        let tempFile = EngineTempBox.shared.tempFile(fileName: safeFileName)
+                        let url = URL(fileURLWithPath: tempFile.path)
+                        do {
+                            if FileManager.default.fileExists(atPath: url.path) {
+                                try FileManager.default.removeItem(at: url)
+                            }
+                            try FileManager.default.copyItem(at: resultUrl, to: url)
+                        } catch {
+                            EngineTempBox.shared.dispose(tempFile)
                             let tooltipController = UndoOverlayController(
                                 presentationData: self.presentationData,
-                                content: tooltipContent,
+                                content: failureContent,
                                 elevatedLayout: false,
                                 position: .top,
                                 action: { _ in
@@ -3707,17 +3785,13 @@ public final class WebAppController: ViewController, AttachmentContainable {
                                 }
                             )
                             controller.present(tooltipController, in: .current)
-                        }
-                    } else {
-                        if let tooltip = self.fileDownloadTooltip {
-                            tooltip.dismissWithCommitAction()
+                            return
                         }
                         
-                        let tempFile = EngineTempBox.shared.file(path: resultUrl.absoluteString, fileName: fileName)
-                        let url = URL(fileURLWithPath: tempFile.path)
-                        try? FileManager.default.copyItem(at: resultUrl, to: url)
-                        
-                        let pickerController = legacyICloudFilePicker(theme: self.presentationData.theme, mode: .export, url: url, documentTypes: [], forceDarkTheme: false, dismissed: {}, completion: { [weak self, weak controller] urls in
+                        let pickerController = legacyICloudFilePicker(theme: self.presentationData.theme, mode: .export, url: url, documentTypes: [], forceDarkTheme: false, dismissed: {
+                            EngineTempBox.shared.dispose(tempFile)
+                        }, completion: { [weak self, weak controller] urls in
+                            EngineTempBox.shared.dispose(tempFile)
                             guard let self, let controller, !urls.isEmpty else {
                                 return
                             }
@@ -3745,7 +3819,7 @@ public final class WebAppController: ViewController, AttachmentContainable {
             }
             
             let text: String
-            if let fileSize {
+            if let fileSize, fileSize > 0 {
                 text = "0 KB / \(dataSizeString(fileSize, formatting: DataSizeStringFormatting(presentationData: self.presentationData)))"
             } else {
                 text = "0%"

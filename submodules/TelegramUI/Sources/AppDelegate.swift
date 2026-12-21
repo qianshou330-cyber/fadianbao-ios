@@ -971,22 +971,27 @@ private func extractAccountManagerState(records: AccountRecordsView<TelegramAcco
             |> distinctUntilChanged
         )
         
+        let appSpecificScheme = buildConfig.appSpecificUrlScheme.lowercased()
         let applicationBindings = TelegramApplicationBindings(isMainApp: true, appBundleId: baseAppBundleId, appBuildType: buildConfig.isAppStoreBuild ? .public : .internal, containerPath: appGroupUrl.path, appSpecificScheme: buildConfig.appSpecificUrlScheme, openUrl: { url in
-            var parsedUrl = URL(string: url)
-            if let parsed = parsedUrl {
-                if parsed.scheme == nil || parsed.scheme!.isEmpty {
-                    parsedUrl = URL(string: "https://\(url)")
-                }
-                if parsed.scheme == "tg" {
-                    return
-                }
+            let trimmed = url.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !trimmed.isEmpty else {
+                return
             }
-            
-            if let parsedUrl = parsedUrl {
-                UIApplication.shared.open(parsedUrl, options: [:], completionHandler: nil)
-            } else if let escapedUrl = url.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed), let parsedUrl = URL(string: escapedUrl) {
-                UIApplication.shared.open(parsedUrl, options: [:], completionHandler: nil)
+            var parsedUrl = URL(string: trimmed)
+            if parsedUrl == nil, let escapedUrl = trimmed.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) {
+                parsedUrl = URL(string: escapedUrl)
             }
+            if let parsed = parsedUrl, parsed.scheme == nil || parsed.scheme!.isEmpty {
+                parsedUrl = URL(string: "https://\(parsed.absoluteString)")
+            }
+            guard let finalUrl = parsedUrl else {
+                return
+            }
+            if let scheme = finalUrl.scheme?.lowercased(),
+               scheme == "tg" || scheme == "fdb" || (!appSpecificScheme.isEmpty && scheme == appSpecificScheme) {
+                return
+            }
+            UIApplication.shared.open(finalUrl, options: [:], completionHandler: nil)
         }, openUniversalUrl: { url, completion in
             if #available(iOS 10.0, *) {
                 var parsedUrl = URL(string: url)
@@ -1380,7 +1385,7 @@ private func extractAccountManagerState(records: AccountRecordsView<TelegramAcco
                 }
             }
             
-            let notificationManager = SharedNotificationManager(episodeId: self.episodeId, application: application, clearNotificationsManager: clearNotificationsManager, inForeground: applicationBindings.applicationInForeground, accounts: sharedContext.activeAccountContexts |> map { primary, accounts, _ in accounts.map({ ($0.1.account, $0.1.account.id == primary?.account.id) }) }, pollLiveLocationOnce: { accountId in
+            let notificationManager = SharedNotificationManager(episodeId: self.episodeId, application: application, accountManager: sharedContext.accountManager, clearNotificationsManager: clearNotificationsManager, inForeground: applicationBindings.applicationInForeground, accounts: sharedContext.activeAccountContexts |> map { primary, accounts, _ in accounts.map({ ($0.1.account, $0.1.account.id == primary?.account.id) }) }, pollLiveLocationOnce: { accountId in
                 let _ = (self.context.get()
                 |> filter {
                     return $0 != nil

@@ -316,6 +316,8 @@ private func CreateChannelEntries(presentationData: PresentationData, state: Cre
                         statusText = presentationData.strings.Username_InvalidCharacters
                     case .tooShort:
                         statusText = presentationData.strings.Username_InvalidTooShort
+                    case .tooLong:
+                        statusText = presentationData.strings.baseLanguageCode.lowercased().hasPrefix("zh") ? "公开链接长度不能超过 32 个字符。" : "A username can have at most 32 characters."
                     }
                 case let .availability(availability):
                     switch availability {

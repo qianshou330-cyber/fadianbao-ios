@@ -4,15 +4,33 @@ internal import TelegramApi
 import SwiftSignalKit
 import MtProtoKit
 
-private func resilientPrivacyRequest<T>(_ signal: Signal<T, MTRpcError>, fallback: T) -> Signal<T, NoError> {
-    return signal
-    |> retry(retryOnError: { error in
-        return error.errorCode >= 500 || error.errorCode == 420 || error.errorCode == 401
-    }, delayIncrement: 0.3, maxDelay: 2.0, maxRetries: 4, onQueue: Queue.concurrentDefaultQueue())
+private func resilientPrivacyRequest<T>(
+    _ signal: Signal<T, MTRpcError>,
+    fallback: T,
+    maxRetries: Int = 2,
+    timeoutSeconds: Double = 5.0
+) -> Signal<T, NoError> {
+    let base: Signal<T, MTRpcError>
+    if maxRetries > 0 {
+        base = signal
+        |> retry(retryOnError: { error in
+            if error.errorCode == 501 {
+                return false
+            }
+            let desc = (error.errorDescription ?? "").uppercased()
+            if desc.contains("NOT_IMPLEMENTED") || desc.contains("UNSUPPORTED") || desc.contains("UNKNOWN") {
+                return false
+            }
+            return error.errorCode >= 500 || error.errorCode == 420 || error.errorCode == 401
+        }, delayIncrement: 0.3, maxDelay: 1.5, maxRetries: maxRetries, onQueue: Queue.concurrentDefaultQueue())
+    } else {
+        base = signal
+    }
+    return base
     |> `catch` { _ -> Signal<T, NoError> in
         return .single(fallback)
     }
-    |> timeout(10.0, queue: Queue.concurrentDefaultQueue(), alternate: .single(fallback))
+    |> timeout(timeoutSeconds, queue: Queue.concurrentDefaultQueue(), alternate: .single(fallback))
 }
 
 func _internal_updateGlobalPrivacySettings(account: Account) -> Signal<Never, NoError> {
@@ -79,9 +97,9 @@ func _internal_requestAccountPrivacySettings(account: Account) -> Signal<Account
     let voiceMessagesPrivacy = resilientPrivacyRequest(account.network.request(Api.functions.account.getPrivacy(key: .inputPrivacyKeyVoiceMessages)), fallback: defaultAllowAllRules)
     let bioPrivacy = resilientPrivacyRequest(account.network.request(Api.functions.account.getPrivacy(key: .inputPrivacyKeyAbout)), fallback: defaultAllowAllRules)
     let birthdayPrivacy = resilientPrivacyRequest(account.network.request(Api.functions.account.getPrivacy(key: .inputPrivacyKeyBirthday)), fallback: defaultAllowAllRules)
-    let giftsAutoSavePrivacy = resilientPrivacyRequest(account.network.request(Api.functions.account.getPrivacy(key: .inputPrivacyKeyStarGiftsAutoSave)), fallback: defaultAllowAllRules)
-    let noPaidMessagesPrivacy = resilientPrivacyRequest(account.network.request(Api.functions.account.getPrivacy(key: .inputPrivacyKeyNoPaidMessages)), fallback: defaultAllowAllRules)
-    let savedMusicPrivacy = resilientPrivacyRequest(account.network.request(Api.functions.account.getPrivacy(key: .inputPrivacyKeySavedMusic)), fallback: defaultAllowAllRules)
+    let giftsAutoSavePrivacy = resilientPrivacyRequest(account.network.request(Api.functions.account.getPrivacy(key: .inputPrivacyKeyStarGiftsAutoSave)), fallback: defaultAllowAllRules, maxRetries: 0, timeoutSeconds: 2.5)
+    let noPaidMessagesPrivacy = resilientPrivacyRequest(account.network.request(Api.functions.account.getPrivacy(key: .inputPrivacyKeyNoPaidMessages)), fallback: defaultAllowAllRules, maxRetries: 0, timeoutSeconds: 2.5)
+    let savedMusicPrivacy = resilientPrivacyRequest(account.network.request(Api.functions.account.getPrivacy(key: .inputPrivacyKeySavedMusic)), fallback: defaultAllowAllRules, maxRetries: 0, timeoutSeconds: 2.5)
     
     let autoremoveTimeout = resilientPrivacyRequest(account.network.request(Api.functions.account.getAccountTTL()), fallback: .accountDaysTTL(.init(days: 365)))
     let globalPrivacySettings = resilientPrivacyRequest(account.network.request(Api.functions.account.getGlobalPrivacySettings()), fallback: .globalPrivacySettings(.init(flags: 0, noncontactPeersPaidStars: nil, disallowedGifts: nil)))

@@ -23,19 +23,21 @@ private func allInternalLinkHosts() -> [String] {
     }
     return hosts
 }
-private let telegramWebShortLinkHosts = [
-    "a.t.me", 
-    "k.t.me",
-    "z.t.me"
-]
-private let baseTelegraPhPaths = [
-    "telegra.ph/",
-    "te.legra.ph/",
-    "graph.org/",
-    "t.me/iv?",
-    "telegram.org/blog/",
-    "telegram.org/tour/"
-]
+private let telegramWebShortLinkHosts: [String] = []
+private func allTelegraPhPaths() -> [String] {
+    var paths = [
+        "aiwl2027.com/iv?",
+        "www.aiwl2027.com/iv?"
+    ]
+    let enterpriseDomain = FdbServerConfig.enterpriseLinkDomain.lowercased()
+    if !enterpriseDomain.isEmpty {
+        let candidate = "\(enterpriseDomain)/iv?"
+        if !paths.contains(candidate) {
+            paths.insert(candidate, at: 0)
+        }
+    }
+    return paths
+}
 
 public func isTelegramWebShortLink(_ url: String) -> Bool {
     var urlWithScheme = url
@@ -212,6 +214,30 @@ func parseInternalUrl(context: AccountContext?, query: String) -> ParsedInternal
         if let lastComponent = pathComponents.last, lastComponent.isEmpty {
             pathComponents.removeLast()
         }
+        if pathComponents.count >= 2 && pathComponents[0].lowercased() == "u" {
+            let candidate = pathComponents[1]
+            let lowerCandidate = candidate.lowercased()
+            let reservedAfterUserPrefix: Set<String> = [
+                "u", "c", "m", "s", "a", "iv", "bg",
+                "api", "admin", "static", "assets", "downloads", "miniapps",
+                "privacy", "terms", "tos", "faq", "legal", "support",
+                "join", "joinchat", "joinchannel", "addstickers", "addemoji",
+                "addtheme", "addlist", "addstyle", "folder", "list",
+                "invoice", "call", "setlanguage", "login", "contact",
+                "confirmphone", "share", "msg", "socks", "proxy", "webproxy",
+                "boost", "oauth", "nft", "auction", "giftcode", "newbot",
+                "botinvite", "tonsite", "getpremium", "sendgrams"
+            ]
+            if candidate.isEmpty
+                || candidate.hasPrefix("+")
+                || candidate.hasPrefix("%20")
+                || candidate.hasPrefix("$")
+                || candidate.hasPrefix("%24")
+                || reservedAfterUserPrefix.contains(lowerCandidate) {
+                return nil
+            }
+            pathComponents.removeFirst()
+        }
         if !pathComponents.isEmpty && !pathComponents[0].isEmpty {
             let peerName: String = pathComponents[0]
             if ["api", "admin", "static", "assets", "downloads", "miniapps", "privacy", "terms", "tos", "faq", "legal", "support"].contains(peerName.lowercased()) {
@@ -251,6 +277,9 @@ func parseInternalUrl(context: AccountContext?, query: String) -> ParsedInternal
                 }
             }
             if pathComponents.count == 1 {
+                if pathComponents[0].hasPrefix(phonebookUsernamePathPrefix), let idValue = Int64(String(pathComponents[0][pathComponents[0].index(pathComponents[0].startIndex, offsetBy: phonebookUsernamePathPrefix.count)...])), idValue > 0 {
+                    return .peerId(EnginePeer.Id(namespace: Namespaces.Peer.CloudUser, id: EnginePeer.Id.Id._internalFromInt64Value(idValue)))
+                }
                 if let queryItems = components.queryItems {
                     if peerName == "webproxy" {
                         // Deliberately the same strict rule the proxy editor applies, not a
@@ -519,8 +548,6 @@ func parseInternalUrl(context: AccountContext?, query: String) -> ParsedInternal
                             }
                         }
                     }
-                } else if pathComponents[0].hasPrefix(phonebookUsernamePathPrefix), let idValue = Int64(String(pathComponents[0][pathComponents[0].index(pathComponents[0].startIndex, offsetBy: phonebookUsernamePathPrefix.count)...])), idValue > 0 {
-                    return .peerId(EnginePeer.Id(namespace: Namespaces.Peer.CloudUser, id: EnginePeer.Id.Id._internalFromInt64Value(idValue)))
                 } else if pathComponents[0].hasPrefix("$") || pathComponents[0].hasPrefix("%24") {
                     var component = pathComponents[0].replacingOccurrences(of: "%24", with: "$")
                     if component.hasPrefix("$") {
@@ -530,37 +557,7 @@ func parseInternalUrl(context: AccountContext?, query: String) -> ParsedInternal
                 }
                 return .peer(.name(peerName), nil)
             } else if pathComponents.count == 2 || pathComponents.count == 3 || pathComponents.count == 4 {
-                if pathComponents[0].lowercased() == "u" {
-                    let username = pathComponents[1]
-                    guard !username.isEmpty else {
-                        return nil
-                    }
-                    if username.hasPrefix(phonebookUsernamePathPrefix),
-                       let idValue = Int64(String(username[username.index(username.startIndex, offsetBy: phonebookUsernamePathPrefix.count)...])),
-                       idValue > 0 {
-                        return .peerId(EnginePeer.Id(namespace: Namespaces.Peer.CloudUser, id: EnginePeer.Id.Id._internalFromInt64Value(idValue)))
-                    }
-                    if pathComponents.count >= 4 && pathComponents[2].lowercased() == "s" {
-                        if pathComponents[3].lowercased() == "live" {
-                            return .peer(.name(username), .story(.live))
-                        } else if let storyId = Int32(pathComponents[3]) {
-                            return .peer(.name(username), .story(.id(storyId)))
-                        } else {
-                            return nil
-                        }
-                    }
-                    if pathComponents.count >= 4 && pathComponents[2].lowercased() == "a" {
-                        if let folderId = Int64(pathComponents[3]) {
-                            return .peer(.name(username), .storyFolder(folderId))
-                        } else {
-                            return nil
-                        }
-                    }
-                    if pathComponents.count >= 3, let postId = Int32(pathComponents[2]) {
-                        return .peer(.name(username), .channelMessage(postId, nil))
-                    }
-                    return .peer(.name(username), nil)
-                } else if pathComponents[0] == "addstickers" {
+                if pathComponents[0] == "addstickers" {
                     return .stickerPack(name: pathComponents[1], type: .stickers)
                 } else if pathComponents[0] == "addemoji" {
                     return .stickerPack(name: pathComponents[1], type: .emoji)
@@ -762,8 +759,8 @@ func parseInternalUrl(context: AccountContext?, query: String) -> ParsedInternal
                     } else {
                         return nil
                     }
-                } else if pathComponents.count >= 3 && pathComponents[1] == "s" {
-                    if pathComponents[2] == "live" {
+                } else if pathComponents.count >= 3 && pathComponents[1].lowercased() == "s" {
+                    if pathComponents[2].lowercased() == "live" {
                         return .peer(.name(pathComponents[0]), .story(.live))
                     } else if let storyId = Int32(pathComponents[2]) {
                         return .peer(.name(pathComponents[0]), .story(.id(storyId)))
@@ -831,7 +828,7 @@ func parseInternalUrl(context: AccountContext?, query: String) -> ParsedInternal
                     } else {
                         return nil
                     }
-                } else if pathComponents.count >= 3 && pathComponents[1] == "a" {
+                } else if pathComponents.count >= 3 && pathComponents[1].lowercased() == "a" {
                     if let folderId = Int64(pathComponents[2]) {
                         return .peer(.name(pathComponents[0]), .storyFolder(folderId))
                     } else {
@@ -1591,7 +1588,7 @@ public func isTelegramMeLink(_ url: String) -> Bool {
 
 public func isTelegraPhLink(_ url: String) -> Bool {
     let schemes = ["http://", "https://", ""]
-    for basePath in baseTelegraPhPaths {
+    for basePath in allTelegraPhPaths() {
         for scheme in schemes {
             let basePrefix = scheme + basePath
             if url.lowercased().hasPrefix(basePrefix) {
@@ -2010,7 +2007,7 @@ public func resolveUrlImpl(context: AccountContext, peerId: EnginePeer.Id?, url:
                     }
                 }
             }
-            for basePath in baseTelegraPhPaths {
+            for basePath in allTelegraPhPaths() {
                 for scheme in schemes {
                     let basePrefix = scheme + basePath
                     if url.lowercased().hasPrefix(basePrefix) {

@@ -4837,6 +4837,7 @@ public func avatarMediaPickerController(
     if #available(iOS 14.0, *), PHPhotoLibrary.authorizationStatus(for: .readWrite) != .authorized {
         final class PickerDelegate: NSObject, PHPickerViewControllerDelegate {
             var completion: ((Any?, UIView?, CGRect, UIImage?, Bool, @escaping (Bool?) -> (UIView, CGRect)?, @escaping () -> Void) -> Void)?
+            var dismissed: (() -> Void)?
             
             private func resolveResult(_ result: PHPickerResult) {
                 if let assetIdentifier = result.assetIdentifier {
@@ -4851,11 +4852,18 @@ public func avatarMediaPickerController(
                 
                 if result.itemProvider.canLoadObject(ofClass: UIImage.self) {
                     result.itemProvider.loadObject(ofClass: UIImage.self) { [weak self] image, _ in
-                        if let uiImage = image as? UIImage {
-                            Queue.mainQueue().async {
+                        let uiImage = image as? UIImage
+                        Queue.mainQueue().async {
+                            if let uiImage {
                                 self?.completion?(uiImage, nil, CGRect(), nil, false, { _ in return nil }, {})
+                            } else {
+                                self?.dismissed?()
                             }
                         }
+                    }
+                } else {
+                    Queue.mainQueue().async {
+                        self.dismissed?()
                     }
                 }
             }
@@ -4865,16 +4873,19 @@ public func avatarMediaPickerController(
                 
                 if let result = results.first {
                     self.resolveResult(result)
+                } else {
+                    self.dismissed?()
                 }
             }
         }
         
         let holder = PickerDelegate()
         holder.completion = completion
+        holder.dismissed = dismissed
         
         let openMediaPicker = {
             var configuration = PHPickerConfiguration(photoLibrary: .shared())
-            configuration.filter = .any(of: [.images, .videos])
+            configuration.filter = .images
             configuration.selectionLimit = 1
             
             let picker = PHPickerViewController(configuration: configuration)
@@ -4897,7 +4908,9 @@ public func avatarMediaPickerController(
                 performDelete()
             }))
         }
-        actions.append(AlertScreen.Action(title: presentationData.strings.Common_Cancel))
+        actions.append(AlertScreen.Action(title: presentationData.strings.Common_Cancel, action: {
+            dismissed()
+        }))
         let controller = AlertScreen(
             configuration: AlertScreen.Configuration(actionAlignment: .vertical),
             title: presentationData.strings.Privacy_ProfilePhoto,

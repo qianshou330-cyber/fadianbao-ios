@@ -288,6 +288,7 @@ private func fdbPresentSettingsAlert(title: String, message: String, delay: Time
 private func fdbExportDiagnostics(accountId: AccountRecordId) {
     DispatchQueue.global(qos: .userInitiated).async {
         let json = FdbDiagnostics.buildRedactedJson(accountId: accountId)
+        let summary = FdbDiagnostics.buildConciseSummary(accountId: accountId)
         let version = FdbUpdater.normalizeVersion(FdbBuildConfig.appVersion)
         let fileName = "FaDianBao-iOS-Diagnostics-v\(version).json"
         let fileUrl = FileManager.default.temporaryDirectory.appendingPathComponent(fileName)
@@ -313,7 +314,7 @@ private func fdbExportDiagnostics(accountId: AccountRecordId) {
             } else {
                 let alert = UIAlertController(
                     title: "诊断日志（已脱敏）",
-                    message: json,
+                    message: summary,
                     preferredStyle: .alert
                 )
                 alert.addAction(UIAlertAction(title: "复制 JSON", style: .default, handler: { _ in

@@ -39,7 +39,7 @@ public final class SharedNotificationManager {
     private var inForeground: Bool = false
     private var inForegroundDisposable: Disposable?
     
-    private var accountManager: AccountManager<TelegramAccountManagerTypes>?
+    private let accountManager: AccountManager<TelegramAccountManagerTypes>
     private var accountsAndKeys: [(Account, Bool, MasterNotificationKey)]?
     private var accountsAndKeysDisposable: Disposable?
     
@@ -47,11 +47,12 @@ public final class SharedNotificationManager {
     
     private var pollStateContexts: [AccountRecordId: PollStateContext] = [:]
     
-    init(episodeId: UInt32, application: UIApplication, clearNotificationsManager: ClearNotificationsManager?, inForeground: Signal<Bool, NoError>, accounts: Signal<[(Account, Bool)], NoError>, pollLiveLocationOnce: @escaping (AccountRecordId) -> Void) {
+    init(episodeId: UInt32, application: UIApplication, accountManager: AccountManager<TelegramAccountManagerTypes>, clearNotificationsManager: ClearNotificationsManager?, inForeground: Signal<Bool, NoError>, accounts: Signal<[(Account, Bool)], NoError>, pollLiveLocationOnce: @escaping (AccountRecordId) -> Void) {
         assert(Queue.mainQueue().isCurrent())
         
         self.episodeId = episodeId
         self.application = application
+        self.accountManager = accountManager
         self.clearNotificationsManager = clearNotificationsManager
         self.pollLiveLocationOnce = pollLiveLocationOnce
         
@@ -373,9 +374,7 @@ public final class SharedNotificationManager {
             if isForcedLogOut {
                 self.clearNotificationsManager?.clearAll()
                 
-                if let accountManager = self.accountManager {
-                    let _ = logoutFromAccount(id: account.id, accountManager: accountManager, alreadyLoggedOutRemotely: true).startStandalone()
-                }
+                let _ = logoutFromAccount(id: account.id, accountManager: self.accountManager, alreadyLoggedOutRemotely: true).startStandalone()
                 return
             }
             
