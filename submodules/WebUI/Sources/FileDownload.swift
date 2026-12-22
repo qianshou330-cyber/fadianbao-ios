@@ -1,6 +1,23 @@
 import Foundation
 import SwiftSignalKit
 
+private final class FileDownloadRedirectDelegate: NSObject, URLSessionTaskDelegate, @unchecked Sendable {
+    func urlSession(
+        _ session: URLSession,
+        task: URLSessionTask,
+        willPerformHTTPRedirection response: HTTPURLResponse,
+        newRequest request: URLRequest,
+        completionHandler: @escaping (URLRequest?) -> Void
+    ) {
+        if let redirectUrl = request.url?.absoluteString, isAllowedBotMediaUrl(redirectUrl) {
+            completionHandler(request)
+        } else {
+            completionHandler(nil)
+            task.cancel()
+        }
+    }
+}
+
 final class FileDownload: NSObject, URLSessionDownloadDelegate {
     let fileName: String
     let fileSize: Int64?
@@ -25,6 +42,20 @@ final class FileDownload: NSObject, URLSessionDownloadDelegate {
         self.progressHandler = progressHandler
         
         super.init()
+        
+        guard isAllowedBotMediaUrl(url.absoluteString) else {
+            Queue.mainQueue().async { [weak self] in
+                self?.finish(
+                    location: nil,
+                    error: NSError(
+                        domain: NSURLErrorDomain,
+                        code: NSURLErrorUnsupportedURL,
+                        userInfo: [NSLocalizedDescriptionKey: "Disallowed download URL"]
+                    )
+                )
+            }
+            return
+        }
         
         let configuration = URLSessionConfiguration.default
         let session = URLSession(configuration: configuration, delegate: self, delegateQueue: OperationQueue.main)
@@ -61,6 +92,29 @@ final class FileDownload: NSObject, URLSessionDownloadDelegate {
         self.task?.cancel()
         self.urlSession?.invalidateAndCancel()
         self.finish(location: nil, error: NSError(domain: NSURLErrorDomain, code: NSURLErrorCancelled, userInfo: nil))
+    }
+    
+    func urlSession(
+        _ session: URLSession,
+        task: URLSessionTask,
+        willPerformHTTPRedirection response: HTTPURLResponse,
+        newRequest request: URLRequest,
+        completionHandler: @escaping (URLRequest?) -> Void
+    ) {
+        guard let redirectUrl = request.url?.absoluteString, isAllowedBotMediaUrl(redirectUrl) else {
+            completionHandler(nil)
+            task.cancel()
+            self.finish(
+                location: nil,
+                error: NSError(
+                    domain: NSURLErrorDomain,
+                    code: NSURLErrorUnsupportedURL,
+                    userInfo: [NSLocalizedDescriptionKey: "Disallowed redirect URL"]
+                )
+            )
+            return
+        }
+        completionHandler(request)
     }
     
     func urlSession(_ session: URLSession, downloadTask: URLSessionDownloadTask, didWriteData bytesWritten: Int64, totalBytesWritten: Int64, totalBytesExpectedToWrite: Int64) {
@@ -108,24 +162,29 @@ final class FileDownload: NSObject, URLSessionDownloadDelegate {
     
     static func getFileSize(url: String) -> Signal<Int64?, NoError> {
         if #available(iOS 13.0, *) {
-            guard let parsedUrl = URL(string: url),
-                  let scheme = parsedUrl.scheme?.lowercased(),
-                  (scheme == "http" || scheme == "https"),
-                  parsedUrl.host != nil else {
+            guard isAllowedBotMediaUrl(url), let parsedUrl = URL(string: url) else {
                 return .single(nil)
             }
             var request = URLRequest(url: parsedUrl)
             request.httpMethod = "HEAD"
             
             return Signal { subscriber in
-                let task = URLSession.shared.dataTask(with: request) { _, response, error in
+                let configuration = URLSessionConfiguration.ephemeral
+                configuration.timeoutIntervalForRequest = 10.0
+                let delegate = FileDownloadRedirectDelegate()
+                let session = URLSession(configuration: configuration, delegate: delegate, delegateQueue: nil)
+                let task = session.dataTask(with: request) { _, response, error in
+                    session.finishTasksAndInvalidate()
                     if let _ = error {
                         subscriber.putNext(nil)
                         subscriber.putCompletion()
                         return
                     }
                     var fileSize: Int64?
-                    if let httpResponse = response as? HTTPURLResponse, let contentLength = httpResponse.value(forHTTPHeaderField: "Content-Length"), let size = Int64(contentLength) {
+                    if let httpResponse = response as? HTTPURLResponse,
+                       (200 ... 299).contains(httpResponse.statusCode),
+                       let contentLength = httpResponse.value(forHTTPHeaderField: "Content-Length"),
+                       let size = Int64(contentLength) {
                         fileSize = size
                     }
                     subscriber.putNext(fileSize)
@@ -134,6 +193,7 @@ final class FileDownload: NSObject, URLSessionDownloadDelegate {
                 task.resume()
                 return ActionDisposable {
                     task.cancel()
+                    session.invalidateAndCancel()
                 }
             }
         } else {

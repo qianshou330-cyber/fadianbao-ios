@@ -14,6 +14,9 @@ import UndoUI
 extension SettingsScreen {
     /// Today's `editingOpenNameColorSetup` for the account: the frozen check, then the appearance screen.
     func openUserAppearance() {
+        guard !PremiumConfiguration.with(appConfiguration: self.context.currentAppConfiguration.with { $0 }).isPremiumDisabled else {
+            return
+        }
         guard !self.presentAccountFrozenInfoIfNeeded() else {
             return
         }

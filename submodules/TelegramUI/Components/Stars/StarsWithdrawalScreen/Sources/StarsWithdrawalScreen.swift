@@ -1119,6 +1119,9 @@ private final class SheetContent: CombinedComponent {
                                             }
                                         case .ton:
                                             if let balance = state.tonBalance, amount > balance {
+                                                guard !PremiumConfiguration.with(appConfiguration: state.context.currentAppConfiguration.with { $0 }).areStarsDisabled else {
+                                                    return
+                                                }
                                                 let needed = amount - balance
                                                 var fragmentUrl = "https://fragment.com/ads/topup"
                                                 if let data = state.context.currentAppConfiguration.with({ $0 }).data, let value = data["ton_topup_url"] as? String {

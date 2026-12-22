@@ -425,6 +425,7 @@ private func themeSettingsControllerEntries(
     availableAppIcons: [PresentationAppIcon],
     currentAppIconName: String?,
     isPremium: Bool,
+    isPremiumDisabled: Bool,
     chatThemes: [PresentationThemeReference],
     animatedEmojiStickers: [String: [StickerPackItem]],
     accountPeer: EnginePeer?,
@@ -461,15 +462,17 @@ private func themeSettingsControllerEntries(
         entries.append(.wallpaper(presentationData.theme, strings.Settings_ChatBackground))
     }
     
-    let colors: PeerNameColors.Colors
-    switch nameColor {
-    case let .preset(nameColor):
-        colors = nameColors.get(nameColor, dark: presentationData.theme.overallDarkAppearance)
-    case let .collectible(collectibleColor):
-        colors = collectibleColor.peerNameColors(dark: presentationData.theme.overallDarkAppearance)
+    if !isPremiumDisabled {
+        let colors: PeerNameColors.Colors
+        switch nameColor {
+        case let .preset(nameColor):
+            colors = nameColors.get(nameColor, dark: presentationData.theme.overallDarkAppearance)
+        case let .collectible(collectibleColor):
+            colors = collectibleColor.peerNameColors(dark: presentationData.theme.overallDarkAppearance)
+        }
+        let profileColors = profileColor.flatMap { nameColors.getProfile($0, dark: presentationData.theme.overallDarkAppearance, subject: .palette) }
+        entries.append(.nameColor(presentationData.theme, presentationData.strings.Settings_YourColor, accountPeer?.compactDisplayTitle ?? "", colors, profileColors))
     }
-    let profileColors = profileColor.flatMap { nameColors.getProfile($0, dark: presentationData.theme.overallDarkAppearance, subject: .palette) }
-    entries.append(.nameColor(presentationData.theme, presentationData.strings.Settings_YourColor, accountPeer?.compactDisplayTitle ?? "", colors, profileColors))
     
     if showsBubbleModeSwitch {
         entries.append(.bubbleMode(presentationData.theme, strings.Appearance_BubbleMode, bubbleMode))
@@ -1206,8 +1209,9 @@ public func themeSettingsController(context: AccountContext, focusOnItemTag: The
         let bubbleModeChanged = previousBubbleMode.swap(bubbleMode).flatMap { $0 != bubbleMode } ?? false
         let showsBubbleModeSwitch = showsBubbleFreeModeSetting(isBubbleFreeModeAvailable: isBubbleFreeModeAvailable(appConfiguration: context.currentAppConfiguration.with { $0 }), isInUse: !bubbleMode)
         
+        let currentPremiumConfiguration = PremiumConfiguration.with(appConfiguration: context.currentAppConfiguration.with { $0 })
         let controllerState = ItemListControllerState(presentationData: ItemListPresentationData(presentationData), title: .text(presentationData.strings.Appearance_Title), leftNavigationButton: nil, rightNavigationButton: nil, backNavigationButton: ItemListBackButton(title: presentationData.strings.Common_Back))
-        let listState = ItemListNodeState(presentationData: ItemListPresentationData(presentationData), entries: themeSettingsControllerEntries(presentationData: presentationData, presentationThemeSettings: settings, chatSettings: chatSettings, mediaSettings: mediaSettings, themeReference: themeReference, availableThemes: availableThemes, availableAppIcons: availableAppIcons, currentAppIconName: currentAppIconName, isPremium: isPremium, chatThemes: chatThemes, animatedEmojiStickers: animatedEmojiStickers, accountPeer: accountPeer, nameColors: context.peerNameColors, showsBubbleModeSwitch: showsBubbleModeSwitch), style: .blocks, ensureVisibleItemTag: focusOnItemTag, animateChanges: bubbleModeChanged)
+        let listState = ItemListNodeState(presentationData: ItemListPresentationData(presentationData), entries: themeSettingsControllerEntries(presentationData: presentationData, presentationThemeSettings: settings, chatSettings: chatSettings, mediaSettings: mediaSettings, themeReference: themeReference, availableThemes: availableThemes, availableAppIcons: availableAppIcons, currentAppIconName: currentAppIconName, isPremium: isPremium, isPremiumDisabled: currentPremiumConfiguration.isPremiumDisabled, chatThemes: chatThemes, animatedEmojiStickers: animatedEmojiStickers, accountPeer: accountPeer, nameColors: context.peerNameColors, showsBubbleModeSwitch: showsBubbleModeSwitch), style: .blocks, ensureVisibleItemTag: focusOnItemTag, animateChanges: bubbleModeChanged)
         
         return (controllerState, (listState, arguments))
     }

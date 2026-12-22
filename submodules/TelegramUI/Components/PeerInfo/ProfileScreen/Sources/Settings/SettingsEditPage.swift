@@ -271,7 +271,7 @@ extension SettingsScreenComponent.View {
                     if case .editUsername = rowAction, !fdbFlags.allowChangeUsername {
                         continue
                     }
-                    if case .openUserAppearance = rowAction, !fdbFlags.allowChangeProfile {
+                    if case .openUserAppearance = rowAction, !fdbFlags.allowChangeProfile || PremiumConfiguration.with(appConfiguration: context.currentAppConfiguration.with { $0 }).isPremiumDisabled {
                         continue
                     }
                 }

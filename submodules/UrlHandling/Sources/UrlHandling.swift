@@ -9,6 +9,11 @@ import TelegramNotices
 import AccountContext
 import WalletContext
 
+private let nonDeepLinkWebFirstSegments: Set<String> = [
+    "api", "admin", "static", "assets", "downloads", "miniapps",
+    "privacy", "terms", "tos", "faq", "legal", "support"
+]
+
 private func allInternalLinkHosts() -> [String] {
     var hosts = [
         "aiwl2027.com",
@@ -18,8 +23,16 @@ private func allInternalLinkHosts() -> [String] {
         "fadianbao.im"
     ]
     let enterpriseDomain = FdbServerConfig.enterpriseLinkDomain.lowercased()
-    if !enterpriseDomain.isEmpty && !hosts.contains(enterpriseDomain) {
-        hosts.insert(enterpriseDomain, at: 0)
+    if !enterpriseDomain.isEmpty {
+        if !enterpriseDomain.hasPrefix("www.") {
+            let wwwDomain = "www.\(enterpriseDomain)"
+            if !hosts.contains(wwwDomain) {
+                hosts.insert(wwwDomain, at: 0)
+            }
+        }
+        if !hosts.contains(enterpriseDomain) {
+            hosts.insert(enterpriseDomain, at: 0)
+        }
     }
     return hosts
 }
@@ -31,6 +44,12 @@ private func allTelegraPhPaths() -> [String] {
     ]
     let enterpriseDomain = FdbServerConfig.enterpriseLinkDomain.lowercased()
     if !enterpriseDomain.isEmpty {
+        if !enterpriseDomain.hasPrefix("www.") {
+            let wwwCandidate = "www.\(enterpriseDomain)/iv?"
+            if !paths.contains(wwwCandidate) {
+                paths.insert(wwwCandidate, at: 0)
+            }
+        }
         let candidate = "\(enterpriseDomain)/iv?"
         if !paths.contains(candidate) {
             paths.insert(candidate, at: 0)
@@ -240,7 +259,7 @@ func parseInternalUrl(context: AccountContext?, query: String) -> ParsedInternal
         }
         if !pathComponents.isEmpty && !pathComponents[0].isEmpty {
             let peerName: String = pathComponents[0]
-            if ["api", "admin", "static", "assets", "downloads", "miniapps", "privacy", "terms", "tos", "faq", "legal", "support"].contains(peerName.lowercased()) {
+            if nonDeepLinkWebFirstSegments.contains(peerName.lowercased()) {
                 return nil
             }
             
@@ -1574,12 +1593,18 @@ private func resolveInternalUrl(context: AccountContext, url: ParsedInternalUrl)
 }
 
 public func isTelegramMeLink(_ url: String) -> Bool {
+    let lowerUrl = url.lowercased()
     let schemes = ["http://", "https://", ""]
     for basePath in allInternalLinkHosts() {
         for scheme in schemes {
             let basePrefix = scheme + basePath + "/"
-            if url.lowercased().hasPrefix(basePrefix) {
-                return true
+            if lowerUrl.hasPrefix(basePrefix) {
+                let remainder = lowerUrl.dropFirst(basePrefix.count)
+                if remainder.isEmpty || remainder.hasPrefix("/") || remainder.hasPrefix("?") || remainder.hasPrefix("#") {
+                    return false
+                }
+                let firstSegment = remainder.prefix(while: { $0 != "/" && $0 != "?" && $0 != "#" })
+                return !firstSegment.isEmpty && !nonDeepLinkWebFirstSegments.contains(String(firstSegment))
             }
         }
     }

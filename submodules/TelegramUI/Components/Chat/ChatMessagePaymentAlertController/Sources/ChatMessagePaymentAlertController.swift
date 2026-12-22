@@ -193,11 +193,13 @@ public class ChatMessagePaymentAlertController: AlertScreen {
                                     navigationController.pushViewController(controller)
                                 })
                             case .ton:
-                                var fragmentUrl = "https://fragment.com/ads/topup"
-                                if let data = context.currentAppConfiguration.with({ $0 }).data, let value = data["ton_topup_url"] as? String {
-                                    fragmentUrl = value
+                                if !PremiumConfiguration.with(appConfiguration: context.currentAppConfiguration.with { $0 }).areStarsDisabled {
+                                    var fragmentUrl = "https://fragment.com/ads/topup"
+                                    if let data = context.currentAppConfiguration.with({ $0 }).data, let value = data["ton_topup_url"] as? String {
+                                        fragmentUrl = value
+                                    }
+                                    context.sharedContext.applicationBindings.openUrl(fragmentUrl)
                                 }
-                                context.sharedContext.applicationBindings.openUrl(fragmentUrl)
                             }
                             self.dismiss(completion: nil)
                         }

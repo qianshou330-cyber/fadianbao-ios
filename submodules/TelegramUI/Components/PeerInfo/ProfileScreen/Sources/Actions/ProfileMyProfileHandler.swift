@@ -48,6 +48,9 @@ final class ProfileMyProfileHandler: ProfileActionHandler {
         case .removeBusinessLocation:
             let _ = self.environment.context.engine.accountData.updateAccountBusinessLocation(businessLocation: nil).startStandalone()
         case .openUserAppearance:
+            guard !PremiumConfiguration.with(appConfiguration: self.environment.context.currentAppConfiguration.with { $0 }).isPremiumDisabled else {
+                return true
+            }
             // Today's `editingOpenNameColorSetup` for the account: the frozen check, then the appearance screen.
             guard !self.environment.presentAccountFrozenInfoIfNeeded() else {
                 return true

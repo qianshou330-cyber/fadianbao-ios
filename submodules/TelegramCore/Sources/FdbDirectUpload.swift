@@ -426,6 +426,7 @@ private final class FdbDirectUploadSession: @unchecked Sendable {
     private var sha256Hex: String = ""
     private var currentInfo: FdbDirectUploadSessionInfo?
     private var presignedUrls: [Int: String] = [:]
+    private var refreshedParts: Set<Int> = []
     private var isPresigning: Bool = false
     private var pendingParts: [Int] = []
     private var inFlightParts: Set<Int> = []
@@ -786,6 +787,7 @@ private final class FdbDirectUploadSession: @unchecked Sendable {
         self.completedPartBytes.removeAll()
         self.inFlightPartBytes.removeAll()
         self.presignedUrls.removeAll()
+        self.refreshedParts.removeAll()
         self.isPresigning = false
         self.isCompleting = false
         self.currentInfo = nil
@@ -981,6 +983,7 @@ private final class FdbDirectUploadSession: @unchecked Sendable {
             }
             self.currentInfo = info
             self.presignedUrls = initialPresigned
+            self.refreshedParts.removeAll()
             self.pendingParts = Array(1 ... totalParts)
             self.inFlightParts.removeAll()
             self.completedEtags.removeAll()
@@ -1410,6 +1413,21 @@ private final class FdbDirectUploadSession: @unchecked Sendable {
             return
         }
         self.inFlightPartBytes.removeValue(forKey: partNumber)
+        if info.mode == .ossPresigned,
+           statusCode == 403,
+           !info.presignEndpoint.isEmpty,
+           !self.refreshedParts.contains(partNumber) {
+            self.refreshedParts.insert(partNumber)
+            self.inFlightParts.remove(partNumber)
+            self.presignedUrls.removeValue(forKey: partNumber)
+            if !self.pendingParts.contains(partNumber) {
+                self.pendingParts.insert(partNumber, at: 0)
+            }
+            self.lock.unlock()
+            Logger.shared.log("FdbDirectUpload", "OSS part=\(partNumber) HTTP 403; refreshing presigned URL before fallback")
+            self.scheduleNextParts(expectedGeneration: expectedGeneration)
+            return
+        }
         let hasCompletedAnyPart = !self.completedEtags.isEmpty
         let alreadyFallback = self.didFallbackToCdnChunked
         self.lock.unlock()

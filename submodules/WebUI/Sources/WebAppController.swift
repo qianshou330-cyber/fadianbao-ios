@@ -280,6 +280,8 @@ public final class WebAppController: ViewController, AttachmentContainable {
         
         private var didTransitionIn = false
         private var dismissed = false
+        fileprivate var isAppLocked: Bool = false
+        private let appLockDisposable = MetaDisposable()
         
         private var validLayout: (ContainerViewLayout, CGFloat)?
         
@@ -504,10 +506,62 @@ public final class WebAppController: ViewController, AttachmentContainable {
             |> deliverOnMainQueue).start(next: { [weak self] state, _ in
                 self?.updateMediaAccessStatuses(currentWebAppMediaAccessStatuses(state: state), notify: true)
             })
+
+            self.appLockDisposable.set((context.sharedContext.appLockContext.isPasscodeLocked
+            |> distinctUntilChanged
+            |> deliverOnMainQueue).start(next: { [weak self] isLocked in
+                self?.updateAppLockState(isLocked: isLocked)
+            }))
+        }
+
+        private func updateAppLockState(isLocked: Bool) {
+            guard self.isAppLocked != isLocked else {
+                return
+            }
+            self.isAppLocked = isLocked
+            if isLocked {
+                let data: JSON = [
+                    "is_visible": false
+                ]
+                self.webView?.sendEvent(name: "visibility_changed", data: data.string)
+                if #available(iOS 15.0, *) {
+                    self.webView?.pauseAllMediaPlayback(completionHandler: nil)
+                    self.webView?.setAllMediaPlaybackSuspended(true, completionHandler: nil)
+                }
+                if self.isAccelerometerActive {
+                    self.setIsAccelerometerActive(false)
+                } else if self.motionManager.isAccelerometerActive {
+                    self.motionManager.stopAccelerometerUpdates()
+                }
+                if self.isGyroscopeActive {
+                    self.setIsGyroscopeActive(false)
+                } else if self.motionManager.isGyroActive {
+                    self.motionManager.stopGyroUpdates()
+                }
+                if self.isDeviceOrientationActive {
+                    self.setIsDeviceOrientationActive(false)
+                } else if self.motionManager.isDeviceMotionActive {
+                    self.motionManager.stopDeviceMotionUpdates()
+                }
+                if let qrScanner = self.currentQrCodeScannerScreen {
+                    self.currentQrCodeScannerScreen = nil
+                    qrScanner.dismissAnimated()
+                }
+            } else {
+                if #available(iOS 15.0, *) {
+                    self.webView?.setAllMediaPlaybackSuspended(false, completionHandler: nil)
+                }
+                let isVisible = !(self.controller?.isMinimized ?? false)
+                let data: JSON = [
+                    "is_visible": isVisible
+                ]
+                self.webView?.sendEvent(name: "visibility_changed", data: data.string)
+            }
         }
 
         deinit {
             self.routeFallbackTimer?.invalidate()
+            self.appLockDisposable.dispose()
             self.mediaAccessDisposable?.dispose()
             self.iconDisposable?.dispose()
             self.botVerificationIconDisposable?.dispose()
@@ -522,6 +576,9 @@ public final class WebAppController: ViewController, AttachmentContainable {
             }
             if self.motionManager.isGyroActive {
                 self.motionManager.stopGyroUpdates()
+            }
+            if self.motionManager.isDeviceMotionActive {
+                self.motionManager.stopDeviceMotionUpdates()
             }
             if let (path, _) = self.downloadArguments {
                 let _ = try? FileManager.default.removeItem(atPath: path)
@@ -916,9 +973,12 @@ public final class WebAppController: ViewController, AttachmentContainable {
             if let requestUrl = navigationAction.request.url {
                 let url = requestUrl.absoluteString
                 let scheme = requestUrl.scheme?.lowercased() ?? ""
-                if isTelegramMeLink(url) || isTelegraPhLink(url) || scheme == "tg" || scheme == "fdb" {
+                let isMainFrameOrNewWindow = navigationAction.targetFrame == nil || navigationAction.targetFrame?.isMainFrame == true
+                if isMainFrameOrNewWindow && (isTelegramMeLink(url) || isTelegraPhLink(url) || scheme == "tg" || scheme == "fdb") {
                     decisionHandler(.cancel)
-                    self.controller?.openUrl(url, true, false, {})
+                    if !self.isAppLocked {
+                        self.controller?.openUrl(url, true, false, {})
+                    }
                 } else if scheme == "https" || scheme == "http" || scheme == "about" || scheme == "blob" {
                     decisionHandler(.allow)
                 } else {
@@ -931,6 +991,9 @@ public final class WebAppController: ViewController, AttachmentContainable {
         }
         
         func webView(_ webView: WKWebView, createWebViewWith configuration: WKWebViewConfiguration, for navigationAction: WKNavigationAction, windowFeatures: WKWindowFeatures) -> WKWebView? {
+            guard !self.isAppLocked else {
+                return nil
+            }
             if navigationAction.targetFrame == nil, let requestUrl = navigationAction.request.url {
                 let url = requestUrl.absoluteString
                 let scheme = requestUrl.scheme?.lowercased() ?? ""
@@ -1726,6 +1789,31 @@ public final class WebAppController: ViewController, AttachmentContainable {
             let eventData = (body["eventData"] as? String)?.data(using: .utf8)
             let json = try? JSONSerialization.jsonObject(with: eventData ?? Data(), options: []) as? [String: Any]
             
+            if self.isAppLocked {
+                switch eventName {
+                case "web_app_stop_accelerometer",
+                     "web_app_stop_device_orientation",
+                     "web_app_stop_gyroscope",
+                     "web_app_close_scan_qr_popup",
+                     "web_app_hide_keyboard":
+                    break
+                case "web_app_biometry_request_auth":
+                    self.sendBiometryAuthResult(isAuthorized: false, tokenData: nil)
+                    return
+                case "web_app_request_file_download":
+                    let data: JSON = [
+                        "status": "cancelled"
+                    ]
+                    self.webView?.sendEvent(name: "file_download_requested", data: data.string)
+                    return
+                case "web_app_open_popup":
+                    self.sendAlertButtonEvent(id: nil)
+                    return
+                default:
+                    return
+                }
+            }
+            
             switch eventName {
             case "web_app_ready":
                 self.animateTransitionIn()
@@ -1867,6 +1955,7 @@ public final class WebAppController: ViewController, AttachmentContainable {
                 }
             case "web_app_open_invoice":
                 if let json = json, let slug = json["slug"] as? String {
+                    self.paymentDisposable?.dispose()
                     self.paymentDisposable = (self.context.engine.payments.fetchBotPaymentInvoice(source: .slug(slug))
                     |> map(Optional.init)
                     |> `catch` { _ -> Signal<TelegramMediaInvoice?, NoError> in
@@ -3097,7 +3186,7 @@ public final class WebAppController: ViewController, AttachmentContainable {
                 TelegramEngine.EngineData.Item.Peer.BotBiometricsState(id: controller.botId)
             )
             |> deliverOnMainQueue).start(next: { [weak self] botPeer, currentState in
-                guard let self, let botPeer, let controller = self.controller else {
+                guard let self, !self.isAppLocked, let botPeer, let controller = self.controller else {
                     return
                 }
                 
@@ -3157,6 +3246,10 @@ public final class WebAppController: ViewController, AttachmentContainable {
         }
         
         fileprivate func requestBiometryAuth() {
+            guard !self.isAppLocked else {
+                self.sendBiometryAuthResult(isAuthorized: false, tokenData: nil)
+                return
+            }
             guard let controller = self.controller else {
                 return
             }
@@ -3166,6 +3259,10 @@ public final class WebAppController: ViewController, AttachmentContainable {
             )
             |> deliverOnMainQueue).start(next: { [weak self] botPeer, state in
                 guard let self else {
+                    return
+                }
+                guard !self.isAppLocked else {
+                    self.sendBiometryAuthResult(isAuthorized: false, tokenData: nil)
                     return
                 }
                 guard let state else {
@@ -3546,10 +3643,8 @@ public final class WebAppController: ViewController, AttachmentContainable {
                   fileName != "..",
                   fileName.lengthOfBytes(using: .utf8) < 256,
                   url.lengthOfBytes(using: .utf8) < 32768,
-                  let parsedDownloadUrl = URL(string: url),
-                  let downloadScheme = parsedDownloadUrl.scheme?.lowercased(),
-                  (downloadScheme == "http" || downloadScheme == "https"),
-                  parsedDownloadUrl.host != nil else {
+                  isAllowedBotMediaUrl(url),
+                  URL(string: url) != nil else {
                 let data: JSON = [
                     "status": "cancelled"
                 ]
@@ -3596,7 +3691,7 @@ public final class WebAppController: ViewController, AttachmentContainable {
                 guard let self, let controller else {
                     return
                 }
-                guard canDownload else {
+                guard canDownload, !self.isAppLocked else {
                     let data: JSON = [
                         "status": "cancelled"
                     ]
@@ -3627,10 +3722,12 @@ public final class WebAppController: ViewController, AttachmentContainable {
                     ]
                 )
                 alertController.dismissed = { [weak self] byOutsideTap in
-                    let data: JSON = [
-                        "status": "cancelled"
-                    ]
-                    self?.webView?.sendEvent(name: "file_download_requested", data: data.string)
+                    if byOutsideTap {
+                        let data: JSON = [
+                            "status": "cancelled"
+                        ]
+                        self?.webView?.sendEvent(name: "file_download_requested", data: data.string)
+                    }
                 }
                 controller.present(alertController, in: .window(.root))
             })
@@ -3641,10 +3738,9 @@ public final class WebAppController: ViewController, AttachmentContainable {
             guard let controller = self.controller else {
                 return
             }
-            guard let downloadUrl = URL(string: url),
-                  let downloadScheme = downloadUrl.scheme?.lowercased(),
-                  (downloadScheme == "http" || downloadScheme == "https"),
-                  downloadUrl.host != nil else {
+            guard !self.isAppLocked,
+                  isAllowedBotMediaUrl(url),
+                  let downloadUrl = URL(string: url) else {
                 let data: JSON = [
                     "status": "cancelled"
                 ]
@@ -5181,7 +5277,7 @@ public final class WebAppController: ViewController, AttachmentContainable {
                 }
                 
                 let data: JSON = [
-                    "is_visible": !self.isMinimized,
+                    "is_visible": !self.isMinimized && !self.controllerNode.isAppLocked,
                 ]
                 self.controllerNode.webView?.sendEvent(name: "visibility_changed", data: data.string)
             }

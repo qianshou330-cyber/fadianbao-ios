@@ -542,25 +542,28 @@ func settingsEditingItems(data: PeerInfoScreenData?, state: PeerInfoState, conte
     }
     
     if fdbFlags.allowChangeProfile, case let .user(peer) = data.peer {
-        var colors: [PeerNameColors.Colors] = []
-        if let nameColor = peer.nameColor {
-            let nameColors: PeerNameColors.Colors
-            switch nameColor {
-            case let .preset(nameColor):
-                nameColors = context.peerNameColors.get(nameColor, dark: presentationData.theme.overallDarkAppearance)
-            case let .collectible(collectibleColor):
-                nameColors = collectibleColor.peerNameColors(dark: presentationData.theme.overallDarkAppearance)
+        let isPremiumDisabled = PremiumConfiguration.with(appConfiguration: context.currentAppConfiguration.with { $0 }).isPremiumDisabled
+        if !isPremiumDisabled {
+            var colors: [PeerNameColors.Colors] = []
+            if let nameColor = peer.nameColor {
+                let nameColors: PeerNameColors.Colors
+                switch nameColor {
+                case let .preset(nameColor):
+                    nameColors = context.peerNameColors.get(nameColor, dark: presentationData.theme.overallDarkAppearance)
+                case let .collectible(collectibleColor):
+                    nameColors = collectibleColor.peerNameColors(dark: presentationData.theme.overallDarkAppearance)
+                }
+                colors.append(nameColors)
             }
-            colors.append(nameColors)
+            if let profileColor = peer.effectiveProfileColor.flatMap({ context.peerNameColors.getProfile($0, dark: presentationData.theme.overallDarkAppearance, subject: .palette) }) {
+                colors.append(profileColor)
+            }
+            let colorImage = generateSettingsMenuPeerColorsLabelIcon(colors: colors)
+            
+            items[.info]!.append(PeerInfoScreenDisclosureItem(id: ItemPeerColor, label: .image(colorImage, colorImage.size), text: presentationData.strings.Settings_YourColor, icon: PresentationResourcesSettings.yourColor, action: {
+                interaction.editingOpenNameColorSetup()
+            }))
         }
-        if let profileColor = peer.effectiveProfileColor.flatMap({ context.peerNameColors.getProfile($0, dark: presentationData.theme.overallDarkAppearance, subject: .palette) }) {
-            colors.append(profileColor)
-        }
-        let colorImage = generateSettingsMenuPeerColorsLabelIcon(colors: colors)
-        
-        items[.info]!.append(PeerInfoScreenDisclosureItem(id: ItemPeerColor, label: .image(colorImage, colorImage.size), text: presentationData.strings.Settings_YourColor, icon: PresentationResourcesSettings.yourColor, action: {
-            interaction.editingOpenNameColorSetup()
-        }))
         
         var displayPersonalChannel = false
         if data.personalChannel != nil {

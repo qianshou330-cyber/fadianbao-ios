@@ -642,7 +642,7 @@
 "Notification.SecretChatScreenshot" = "已截图！";
 "BroadcastListInfo.AddRecipient" = "添加接收者";
 "Settings.LogoutConfirmationTitle" = "您确定要登出吗？";
-"Settings.LogoutConfirmationText" = "此操作将取消您的所有私密聊天。\n\n您可以同时在所有设备上使用发电报，并在同一个应用中使用多个帐号。";
+"Settings.LogoutConfirmationText" = "此操作将退出当前账号。您的云端消息仍会安全保留。\n\n您可以同时在多台设备上使用发电报。";
 "Settings.LogoutConfirmationTextWithWallets" = "此操作将退出当前账号。您可以在多台设备上同时登录发电报。";
 "Login.PadPhoneHelp" = "您可以使用主要手机号码在所有设备上登录到发电报。\n请不要使用您 iPad SIM 卡的号码 — 我们需要给您发送短信。\n\n此号码是否正确？\n{number}";
 "Login.PadPhoneHelpTitle" = "您的手机号码";
@@ -974,7 +974,7 @@
 "PasscodeSettings.TurnPasscodeOn" = "开启密码锁";
 "PasscodeSettings.TurnPasscodeOff" = "关闭锁定码";
 "PasscodeSettings.ChangePasscode" = "修改锁定码";
-"PasscodeSettings.Help" = "当您设置好锁定码后，聊天页面会出现一个锁形图标。点击它来锁定发电报应用。\n\n注意：如果您忘记了锁定码，您将需要重新安装应用。所有的私密聊天将会丢失。";
+"PasscodeSettings.Help" = "当您设置好锁定码后，聊天页面会出现一个锁形图标。点击它来锁定发电报应用。\n\n注意：如果您忘记了锁定码，将需要删除并重新安装应用后重新登录。";
 "PasscodeSettings.UnlockWithTouchId" = "使用 Touch ID 解锁";
 "PasscodeSettings.SimplePasscode" = "简易锁定码";
 "PasscodeSettings.SimplePasscodeHelp" = "简易锁定码由四位数字组成。";
@@ -2439,7 +2439,7 @@
 "PrivacySettings.PasscodeAndFaceId" = "锁定码 & Face ID";
 "TwoStepAuth.AdditionalPassword" = "两步验证密码";
 "PasscodeSettings.HelpTop" = "设置锁定码后，一个“锁”的图标将会出现在聊天列表顶部，点击该图标以锁定发电报应用。";
-"PasscodeSettings.HelpBottom" = "注意：如果您忘记了锁定码，您将只能卸载然后重新安装发电报。而此操作将导致您丢失所有的私密对话记录。";
+"PasscodeSettings.HelpBottom" = "注意：如果您忘记了锁定码，将需要卸载并重新安装发电报后重新登录。您的云端聊天记录仍会保留。";
 "Channel.TypeSetup.Title" = "频道类型";
 "Group.Setup.TypePrivate" = "私密";
 "Group.Setup.TypePublic" = "公开";
@@ -3344,7 +3344,7 @@
 "LogoutOptions.ContactSupportTitle" = "联系客服";
 "LogoutOptions.ContactSupportText" = "如遇问题，请告诉我们；登出通常无法解决此问题。";
 "LogoutOptions.LogOut" = "登出";
-"LogoutOptions.LogOutInfo" = "登出后，所有私密聊天将会失效。";
+"LogoutOptions.LogOutInfo" = "登出后，本设备将清除本地缓存，您的云端消息不会丢失。";
 "GroupPermission.PermissionGloballyDisabled" = "该权限已在此群组中停用。";
 "ChannelInfo.Stats" = "统计";
 "Conversation.PressVolumeButtonForSound" = "按音量键将视频静音";

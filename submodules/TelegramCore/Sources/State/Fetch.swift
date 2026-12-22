@@ -882,6 +882,7 @@ private final class FdbCdnRangeFetchSession: FdbCdnTaskConsumer, @unchecked Send
     private var activeResponseStart: Int64 = 0
     private var activeResponseExpectedLength: Int64 = 0
     private var activeRangeBytesReceived: Int64 = 0
+    private var activeRangeBuffer = Data()
     private var didReceiveValidResponse: Bool = false
     private var connectTimer: DispatchWorkItem?
     private var stallTimer: DispatchWorkItem?
@@ -1055,6 +1056,7 @@ private final class FdbCdnRangeFetchSession: FdbCdnTaskConsumer, @unchecked Send
         self.activeResponseStart = target.lowerBound
         self.activeResponseExpectedLength = target.upperBound - target.lowerBound
         self.activeRangeBytesReceived = 0
+        self.activeRangeBuffer.removeAll(keepingCapacity: false)
         self.didReceiveValidResponse = false
 
         let task = FdbCdnSharedSession.shared.startTask(request: request, consumer: self)
@@ -1073,6 +1075,7 @@ private final class FdbCdnRangeFetchSession: FdbCdnTaskConsumer, @unchecked Send
     }
 
     private func cancelActiveTaskLocked() {
+        self.activeRangeBuffer.removeAll(keepingCapacity: false)
         if let task = self.activeTask {
             let taskId = task.taskIdentifier
             self.activeTask = nil
@@ -1101,7 +1104,7 @@ private final class FdbCdnRangeFetchSession: FdbCdnTaskConsumer, @unchecked Send
         self.queue.asyncAfter(deadline: .now() + fdbCdnStallTimeoutSeconds, execute: work)
     }
 
-    private func handleRangeFailureLocked(tripCircuitBreaker: Bool, advanceHost: Bool) {
+    private func handleRangeFailureLocked(tripCircuitBreaker: Bool, advanceHost: Bool, resetCache: Bool = false) {
         guard !self.isFinished else {
             return
         }
@@ -1109,6 +1112,11 @@ private final class FdbCdnRangeFetchSession: FdbCdnTaskConsumer, @unchecked Send
         self.cancelTimersLocked()
         guard !self.isCancelledByCaller else {
             return
+        }
+        if resetCache && (!self.completedRanges.isEmpty || self.didEmitResourceSize) {
+            self.completedRanges.removeAll()
+            self.didEmitResourceSize = false
+            self.subscriber.putNext(.reset)
         }
         if tripCircuitBreaker, let base = self.currentBaseLocked() {
             FdbCdnCircuitBreaker.shared.recordFailure(baseUrl: base)
@@ -1166,6 +1174,7 @@ private final class FdbCdnRangeFetchSession: FdbCdnTaskConsumer, @unchecked Send
                 guard let contentRange = fdbParseContentRange(httpResponse.value(forHTTPHeaderField: "Content-Range")),
                       contentRange.start == self.activeRangeStart,
                       contentRange.length > 0,
+                      contentRange.length <= fdbCdnRangeChunkBytes,
                       contentRange.end < self.candidate.expectedSize else {
                     completionHandler(.cancel)
                     self.handleRangeFailureLocked(tripCircuitBreaker: true, advanceHost: true)
@@ -1176,7 +1185,7 @@ private final class FdbCdnRangeFetchSession: FdbCdnTaskConsumer, @unchecked Send
                     self.handleRangeFailureLocked(tripCircuitBreaker: false, advanceHost: true)
                     return
                 }
-                if response.expectedContentLength == 0 {
+                if response.expectedContentLength == 0 || (response.expectedContentLength > 0 && response.expectedContentLength != contentRange.length) {
                     completionHandler(.cancel)
                     self.handleRangeFailureLocked(tripCircuitBreaker: true, advanceHost: true)
                     return
@@ -1184,14 +1193,16 @@ private final class FdbCdnRangeFetchSession: FdbCdnTaskConsumer, @unchecked Send
                 self.activeResponseStart = contentRange.start
                 self.activeResponseExpectedLength = contentRange.length
                 self.activeRangeExpectedEnd = contentRange.end + 1
+                self.activeRangeBuffer = Data()
+                self.activeRangeBuffer.reserveCapacity(Int(contentRange.length))
                 if !self.didEmitResourceSize, contentRange.total == self.candidate.expectedSize {
                     // Emit resource size immediately on first verified 206 so resumed partial downloads
                     // (whose first session range has lowerBound > 0) finalize cleanly in MediaBox instead of hanging at 99%.
                     self.didEmitResourceSize = true
                     self.subscriber.putNext(.resourceSizeUpdated(self.candidate.expectedSize))
                 }
-            } else if status == 200 && self.activeRangeStart == 0 {
-                // Only accept 200 OK if requesting from offset 0 AND total matches expectedSize exactly.
+            } else if status == 200 && self.activeRangeStart == 0 && self.candidate.expectedSize <= fdbCdnRangeChunkBytes {
+                // Only accept 200 OK if requesting from offset 0, bounded to chunk size, AND total matches expectedSize exactly.
                 if response.expectedContentLength == 0 {
                     completionHandler(.cancel)
                     self.handleRangeFailureLocked(tripCircuitBreaker: true, advanceHost: true)
@@ -1205,6 +1216,8 @@ private final class FdbCdnRangeFetchSession: FdbCdnTaskConsumer, @unchecked Send
                 self.activeResponseStart = 0
                 self.activeResponseExpectedLength = self.candidate.expectedSize
                 self.activeRangeExpectedEnd = self.candidate.expectedSize
+                self.activeRangeBuffer = Data()
+                self.activeRangeBuffer.reserveCapacity(Int(self.candidate.expectedSize))
                 if !self.didEmitResourceSize {
                     self.didEmitResourceSize = true
                     self.subscriber.putNext(.resourceSizeUpdated(self.candidate.expectedSize))
@@ -1242,6 +1255,7 @@ private final class FdbCdnRangeFetchSession: FdbCdnTaskConsumer, @unchecked Send
                 return
             }
             if self.activeRangeBytesReceived == 0 && fdbLooksLikeHtmlPayloadPrefix(data, expectedFileExtension: self.candidate.expectedFileExtension) {
+                self.activeRangeBuffer.removeAll(keepingCapacity: false)
                 self.handleRangeFailureLocked(tripCircuitBreaker: true, advanceHost: true)
                 return
             }
@@ -1249,18 +1263,13 @@ private final class FdbCdnRangeFetchSession: FdbCdnTaskConsumer, @unchecked Send
             let chunkOffset = self.activeResponseStart + self.activeRangeBytesReceived
             let nextRangeBytes = self.activeRangeBytesReceived + Int64(data.count)
             if nextRangeBytes > self.activeResponseExpectedLength || (chunkOffset + Int64(data.count)) > self.candidate.expectedSize {
-                self.handleRangeFailureLocked(tripCircuitBreaker: true, advanceHost: true)
+                self.activeRangeBuffer.removeAll(keepingCapacity: false)
+                self.handleRangeFailureLocked(tripCircuitBreaker: true, advanceHost: true, resetCache: true)
                 return
             }
 
+            self.activeRangeBuffer.append(data)
             self.activeRangeBytesReceived = nextRangeBytes
-            let chunkEnd = chunkOffset + Int64(data.count)
-            self.markCompletedRangeLocked(chunkOffset ..< chunkEnd)
-            if !self.didEmitResourceSize && chunkEnd == self.candidate.expectedSize {
-                self.didEmitResourceSize = true
-                self.subscriber.putNext(.resourceSizeUpdated(self.candidate.expectedSize))
-            }
-            self.subscriber.putNext(.dataPart(resourceOffset: chunkOffset, data: data, range: 0 ..< Int64(data.count), complete: false))
         }
     }
 
@@ -1276,12 +1285,25 @@ private final class FdbCdnRangeFetchSession: FdbCdnTaskConsumer, @unchecked Send
                !self.isCancelledByCaller,
                self.didReceiveValidResponse,
                self.activeRangeBytesReceived > 0,
-               self.activeRangeBytesReceived == self.activeResponseExpectedLength {
+               self.activeRangeBytesReceived == self.activeResponseExpectedLength,
+               Int64(self.activeRangeBuffer.count) == self.activeResponseExpectedLength {
+                let verifiedSlice = self.activeRangeBuffer
+                self.activeRangeBuffer = Data()
+                let sliceStart = self.activeResponseStart
+                let sliceLength = Int64(verifiedSlice.count)
+                let sliceEnd = sliceStart + sliceLength
+                self.markCompletedRangeLocked(sliceStart ..< sliceEnd)
+                if !self.didEmitResourceSize && sliceEnd == self.candidate.expectedSize {
+                    self.didEmitResourceSize = true
+                    self.subscriber.putNext(.resourceSizeUpdated(self.candidate.expectedSize))
+                }
+                self.subscriber.putNext(.dataPart(resourceOffset: sliceStart, data: verifiedSlice, range: 0 ..< sliceLength, complete: false))
                 if let base = self.currentBaseLocked() {
                     FdbCdnCircuitBreaker.shared.recordSuccess(baseUrl: base)
                 }
                 self.scheduleNextRangeLocked(allowPreemptActive: false)
             } else {
+                self.activeRangeBuffer.removeAll(keepingCapacity: false)
                 self.handleRangeFailureLocked(tripCircuitBreaker: true, advanceHost: true)
             }
         }

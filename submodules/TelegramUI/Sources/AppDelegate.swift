@@ -1849,10 +1849,16 @@ private func extractAccountManagerState(records: AccountRecordsView<TelegramAcco
         })
         
         if let url = launchOptions?[.url] {
-            if let url = url as? URL, url.scheme == "tg" || url.scheme == "ton" || url.scheme == buildConfig.appSpecificUrlScheme || WalletContext.isTonConnectUrl(url.absoluteString) {
-                self.openUrlWhenReady(url: url, external: true)
-            } else if let urlString = url as? String, urlString.lowercased().hasPrefix("tg:") || urlString.lowercased().hasPrefix("ton:") || urlString.lowercased().hasPrefix("\(buildConfig.appSpecificUrlScheme):") || WalletContext.isTonConnectUrl(urlString), let url = URL(string: urlString) {
-                self.openUrlWhenReady(url: url, external: true)
+            let appSpecificScheme = buildConfig.appSpecificUrlScheme.lowercased()
+            if let url = url as? URL {
+                let scheme = url.scheme?.lowercased() ?? ""
+                if scheme == "tg" || scheme == "fdb" || scheme == "ton" || scheme == appSpecificScheme || WalletContext.isTonConnectUrl(url.absoluteString) {
+                    self.openUrlWhenReady(url: url, external: true)
+                }
+            } else if let urlString = url as? String,
+                      let parsed = URL(string: urlString),
+                      urlString.lowercased().hasPrefix("tg:") || urlString.lowercased().hasPrefix("fdb:") || urlString.lowercased().hasPrefix("ton:") || urlString.lowercased().hasPrefix("\(appSpecificScheme):") || WalletContext.isTonConnectUrl(urlString) {
+                self.openUrlWhenReady(url: parsed, external: true)
             }
         }
         
@@ -2154,7 +2160,8 @@ private func extractAccountManagerState(records: AccountRecordsView<TelegramAcco
 
     func application(_ application: UIApplication, open url: URL, options: [UIApplication.OpenURLOptionsKey: Any] = [:]) -> Bool {
         if !self.usesSceneLifecycle {
-            if let buildConfig = self.buildConfig, url.scheme == "tg" || url.scheme == "fdb" || url.scheme == "ton" || url.scheme == buildConfig.appSpecificUrlScheme || WalletContext.isTonConnectUrl(url.absoluteString) {
+            let scheme = url.scheme?.lowercased() ?? ""
+            if let buildConfig = self.buildConfig, scheme == "tg" || scheme == "fdb" || scheme == "ton" || scheme == buildConfig.appSpecificUrlScheme.lowercased() || WalletContext.isTonConnectUrl(url.absoluteString) {
                 self.openUrlWhenReady(url: url, external: true)
             } else {
                 self.handleOpenURL(url)
@@ -2232,7 +2239,8 @@ private func extractAccountManagerState(records: AccountRecordsView<TelegramAcco
         if let connectionOptions = connectionOptions {
             for context in connectionOptions.urlContexts {
                 let url = context.url
-                if let buildConfig = self.buildConfig, url.scheme == "tg" || url.scheme == "fdb" || url.scheme == "ton" || url.scheme == buildConfig.appSpecificUrlScheme || WalletContext.isTonConnectUrl(url.absoluteString) {
+                let scheme = url.scheme?.lowercased() ?? ""
+                if let buildConfig = self.buildConfig, scheme == "tg" || scheme == "fdb" || scheme == "ton" || scheme == buildConfig.appSpecificUrlScheme.lowercased() || WalletContext.isTonConnectUrl(url.absoluteString) {
                     self.openUrlWhenReady(url: url, external: true)
                 } else {
                     self.handleOpenURL(url)

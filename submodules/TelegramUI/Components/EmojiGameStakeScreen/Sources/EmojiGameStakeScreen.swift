@@ -588,6 +588,9 @@ public final class EmojiGameStakeScreen: ViewControllerComponentContainer {
     
     func complete(amount: StarsAmount) {
         if let tonState = self.context.tonContext?.currentState, tonState.balance < amount {
+            guard !PremiumConfiguration.with(appConfiguration: self.context.currentAppConfiguration.with { $0 }).areStarsDisabled else {
+                return
+            }
             let needed = amount - tonState.balance
             var fragmentUrl = "https://fragment.com/ads/topup"
             if let data = self.context.currentAppConfiguration.with({ $0 }).data, let value = data["ton_topup_url"] as? String {
@@ -635,11 +638,13 @@ public final class EmojiGameStakeScreen: ViewControllerComponentContainer {
                             guard let self else {
                                 return
                             }
-                            var fragmentUrl = "https://fragment.com/ads/topup"
-                            if let data = context.currentAppConfiguration.with({ $0 }).data, let value = data["ton_topup_url"] as? String {
-                                fragmentUrl = value
+                            if !PremiumConfiguration.with(appConfiguration: context.currentAppConfiguration.with { $0 }).areStarsDisabled {
+                                var fragmentUrl = "https://fragment.com/ads/topup"
+                                if let data = context.currentAppConfiguration.with({ $0 }).data, let value = data["ton_topup_url"] as? String {
+                                    fragmentUrl = value
+                                }
+                                context.sharedContext.applicationBindings.openUrl(fragmentUrl)
                             }
-                            context.sharedContext.applicationBindings.openUrl(fragmentUrl)
                             
                             self.dismissAnimated()
                         }

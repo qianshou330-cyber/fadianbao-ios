@@ -240,7 +240,7 @@ private func isInternalEnterpriseLinkUrl(_ parsedUrl: URL) -> Bool {
         || host == "fdb.im"
         || host == "www.fdb.im"
         || host == "fadianbao.im"
-        || (!enterprise.isEmpty && host == enterprise)
+        || (!enterprise.isEmpty && (host == enterprise || (!enterprise.hasPrefix("www.") && host == "www.\(enterprise)")))
     guard isEnterpriseHost else {
         return false
     }

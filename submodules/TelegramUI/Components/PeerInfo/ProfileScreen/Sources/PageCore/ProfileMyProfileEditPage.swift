@@ -116,6 +116,9 @@ enum ProfileMyProfileEditPage {
         case let .myProfileUsername(username):
             return ProfileScreenComponent.disclosureRow(id: id, icon: PresentationResourcesSettings.email, title: strings.Settings_Username, value: .text(username), rowsContext: c, contents: &contents)
         case .myProfileColor:
+            if PremiumConfiguration.with(appConfiguration: context.currentAppConfiguration.with { $0 }).isPremiumDisabled {
+                return nil
+            }
             // Today's swatch: the name colour (a collectible's too) and the profile colour (SI:493-512).
             var colors: [PeerNameColors.Colors] = []
             if case let .user(user) = data?.peer {

@@ -541,10 +541,19 @@ private func fdbSniffMediaSignature(from payload: FdbDirectUploadPayload) -> (mi
     }
     let bytes = [UInt8](header)
     if bytes.count >= 12 && bytes[4] == 0x66 && bytes[5] == 0x74 && bytes[6] == 0x79 && bytes[7] == 0x70 {
-        if bytes[8] == 0x71 && bytes[9] == 0x74 && bytes[10] == 0x20 && bytes[11] == 0x20 {
+        let majorBrand = String(bytes: bytes[8 ..< 12], encoding: .ascii)?.lowercased() ?? ""
+        switch majorBrand {
+        case "heic", "heix", "hevc", "hevx", "mif1", "msf1", "heif":
+            return ("image/heic", "heic", "image")
+        case "avif", "avis":
+            return ("image/avif", "avif", "image")
+        case "qt  ":
             return ("video/quicktime", "mov", "video")
+        case "isom", "iso2", "iso3", "iso4", "iso5", "iso6", "mp41", "mp42", "mp4 ", "avc1", "m4v ", "f4v ", "dash", "3gp4", "3gp5", "3gp6", "3g2a":
+            return ("video/mp4", "mp4", "video")
+        default:
+            return nil
         }
-        return ("video/mp4", "mp4", "video")
     }
     if bytes.count >= 3 && bytes[0] == 0xff && bytes[1] == 0xd8 && bytes[2] == 0xff {
         return ("image/jpeg", "jpg", "image")

@@ -1810,84 +1810,87 @@ private func privacySearchableItems(context: AccountContext, privacySettings: Ac
         )
     )
     
-    items.append(
-        SettingsSearchableItem(
-            id: "privacy/calls",
-            title: strings.Privacy_Calls,
-            alternate: synonyms(strings.SettingsSearch_Synonyms_Privacy_Calls),
-            icon: icon,
-            breadcrumbs: [strings.Settings_PrivacySettings],
-            present: { context, _, present in
-                presentSelectivePrivacySettings(context, .voiceCalls, nil, present)
-            }
+    let fdbFlags = FdbFeatureFlags.shared.snapshot(for: context.account.id)
+    if fdbFlags.allowVoiceCall || fdbFlags.allowVideoCall {
+        items.append(
+            SettingsSearchableItem(
+                id: "privacy/calls",
+                title: strings.Privacy_Calls,
+                alternate: synonyms(strings.SettingsSearch_Synonyms_Privacy_Calls),
+                icon: icon,
+                breadcrumbs: [strings.Settings_PrivacySettings],
+                present: { context, _, present in
+                    presentSelectivePrivacySettings(context, .voiceCalls, nil, present)
+                }
+            )
         )
-    )
-    items.append(
-        SettingsSearchableItem(
-            id: "privacy/calls/never",
-            icon: icon,
-            breadcrumbs: [strings.Settings_PrivacySettings, strings.Privacy_Calls],
-            isVisible: false,
-            present: { context, _, present in
-                presentSelectivePrivacySettings(context, .voiceCalls, .neverAllow, present)
-            }
+        items.append(
+            SettingsSearchableItem(
+                id: "privacy/calls/never",
+                icon: icon,
+                breadcrumbs: [strings.Settings_PrivacySettings, strings.Privacy_Calls],
+                isVisible: false,
+                present: { context, _, present in
+                    presentSelectivePrivacySettings(context, .voiceCalls, .neverAllow, present)
+                }
+            )
         )
-    )
-    items.append(
-        SettingsSearchableItem(
-            id: "privacy/calls/always",
-            icon: icon,
-            breadcrumbs: [strings.Settings_PrivacySettings, strings.Privacy_Calls],
-            isVisible: false,
-            present: { context, _, present in
-                presentSelectivePrivacySettings(context, .voiceCalls, .alwaysAllow, present)
-            }
+        items.append(
+            SettingsSearchableItem(
+                id: "privacy/calls/always",
+                icon: icon,
+                breadcrumbs: [strings.Settings_PrivacySettings, strings.Privacy_Calls],
+                isVisible: false,
+                present: { context, _, present in
+                    presentSelectivePrivacySettings(context, .voiceCalls, .alwaysAllow, present)
+                }
+            )
         )
-    )
-    items.append(
-        SettingsSearchableItem(
-            id: "privacy/calls/p2p",
-            icon: icon,
-            breadcrumbs: [strings.Settings_PrivacySettings, strings.Privacy_Calls],
-            isVisible: false,
-            present: { context, _, present in
-                presentSelectivePrivacySettings(context, .voiceCalls, .callsP2P, present)
-            }
+        items.append(
+            SettingsSearchableItem(
+                id: "privacy/calls/p2p",
+                icon: icon,
+                breadcrumbs: [strings.Settings_PrivacySettings, strings.Privacy_Calls],
+                isVisible: false,
+                present: { context, _, present in
+                    presentSelectivePrivacySettings(context, .voiceCalls, .callsP2P, present)
+                }
+            )
         )
-    )
-    items.append(
-        SettingsSearchableItem(
-            id: "privacy/calls/p2p/never",
-            icon: icon,
-            breadcrumbs: [strings.Settings_PrivacySettings, strings.Privacy_Calls],
-            isVisible: false,
-            present: { context, _, present in
-                presentSelectivePrivacySettings(context, .voiceCalls, .callsP2PNeverAllow, present)
-            }
+        items.append(
+            SettingsSearchableItem(
+                id: "privacy/calls/p2p/never",
+                icon: icon,
+                breadcrumbs: [strings.Settings_PrivacySettings, strings.Privacy_Calls],
+                isVisible: false,
+                present: { context, _, present in
+                    presentSelectivePrivacySettings(context, .voiceCalls, .callsP2PNeverAllow, present)
+                }
+            )
         )
-    )
-    items.append(
-        SettingsSearchableItem(
-            id: "privacy/calls/p2p/always",
-            icon: icon,
-            breadcrumbs: [strings.Settings_PrivacySettings, strings.Privacy_Calls],
-            isVisible: false,
-            present: { context, _, present in
-                presentSelectivePrivacySettings(context, .voiceCalls, .callsP2PAlwaysAllow, present)
-            }
+        items.append(
+            SettingsSearchableItem(
+                id: "privacy/calls/p2p/always",
+                icon: icon,
+                breadcrumbs: [strings.Settings_PrivacySettings, strings.Privacy_Calls],
+                isVisible: false,
+                present: { context, _, present in
+                    presentSelectivePrivacySettings(context, .voiceCalls, .callsP2PAlwaysAllow, present)
+                }
+            )
         )
-    )
-    items.append(
-        SettingsSearchableItem(
-            id: "privacy/calls/ios-integration",
-            icon: icon,
-            breadcrumbs: [strings.Settings_PrivacySettings, strings.Privacy_Calls],
-            isVisible: false,
-            present: { context, _, present in
-                presentSelectivePrivacySettings(context, .voiceCalls, .callsIntegration, present)
-            }
+        items.append(
+            SettingsSearchableItem(
+                id: "privacy/calls/ios-integration",
+                icon: icon,
+                breadcrumbs: [strings.Settings_PrivacySettings, strings.Privacy_Calls],
+                isVisible: false,
+                present: { context, _, present in
+                    presentSelectivePrivacySettings(context, .voiceCalls, .callsIntegration, present)
+                }
+            )
         )
-    )
+    }
     
     items.append(
         SettingsSearchableItem(
@@ -2127,43 +2130,7 @@ private func privacySearchableItems(context: AccountContext, privacySettings: Ac
         )
     )
     
-    items.append(
-        SettingsSearchableItem(
-            id: "privacy/login-email",
-            title: strings.PrivacySettings_LoginEmail,
-            alternate: [],
-            icon: icon,
-            breadcrumbs: [strings.Settings_PrivacySettings],
-            present: { context, navigationController, present in
-                let settingsPromise = context.twoStepAuthData
-                
-                let _ = (settingsPromise.get()
-                |> take(1)
-                |> deliverOnMainQueue).start(next: { twoStepAuthData in
-                    let emailPattern = twoStepAuthData?.loginEmailPattern
-                    let setupEmailImpl: (String?) -> Void = { emailPattern in
-                        let controller = loginEmailSetupController(context: context, blocking: false, emailPattern: nil, navigationController: navigationController, completion: {}, dismiss: {})
-                        present(.push, controller)
-                    }
-                    if let emailPattern, !emailPattern.contains(" ") {
-                        let presentationData = context.sharedContext.currentPresentationData.with { $0 }
-                        let controller = textAlertController(
-                            context: context, title: emailPattern, text: presentationData.strings.PrivacySettings_LoginEmailAlertText, actions: [
-                                TextAlertAction(type: .defaultAction, title: presentationData.strings.PrivacySettings_LoginEmailAlertChange, action: {
-                                    setupEmailImpl(emailPattern)
-                                }),
-                                TextAlertAction(type: .genericAction, title: presentationData.strings.Common_Cancel, action: {
-                                })
-                            ], actionLayout: .vertical
-                        )
-                        present(.immediate, controller)
-                    } else {
-                        setupEmailImpl(nil)
-                    }
-                })
-            }
-        )
-    )
+    // FaDianBao: Login Email is unsupported; omit privacy/login-email from Settings search.
     
     if let webSessionsContext {
         items.append(
@@ -3398,8 +3365,8 @@ func settingsSearchableItems(
         archivedStickerPacks,
         proxyServers,
         privacySettings,
-        hasTwoStepAuth,
-        twoStepAuthData,
+        _,
+        _,
         activeSessionsContext,
         activeWebSessionsContext in
         let strings = context.sharedContext.currentPresentationData.with { $0 }.strings
@@ -3425,8 +3392,11 @@ func settingsSearchableItems(
         let devicesItems = devicesSearchableItems(context: context, activeSessionsContext: activeSessionsContext, webSessionsContext: activeWebSessionsContext)
         allItems.append(contentsOf: devicesItems)
         
-        let callItems = callSearchableItems(context: context)
-        allItems.append(contentsOf: callItems)
+        let fdbFlags = FdbFeatureFlags.shared.snapshot(for: context.account.id)
+        if fdbFlags.allowVoiceCall || fdbFlags.allowVideoCall {
+            let callItems = callSearchableItems(context: context)
+            allItems.append(contentsOf: callItems)
+        }
         
         let chatFolders = chatFoldersSearchableItems(context: context)
         allItems.append(contentsOf: chatFolders)
@@ -3455,24 +3425,9 @@ func settingsSearchableItems(
         let languageItems = languageSearchableItems(context: context, localizations: localizations)
         allItems.append(contentsOf: languageItems)
         
-        // FaDianBao: omit Premium, Passport, and official Telegram Help/FAQ search entries.
+        // FaDianBao: omit Premium, Passport, Delete Account, and official Telegram Help/FAQ search entries.
         let storiesItems = myProfileSearchableItems(context: context)
         allItems.append(contentsOf: storiesItems)
-                
-        let deleteAccount = SettingsSearchableItem(
-            id: "delete-account",
-            title: strings.DeleteAccount_DeleteMyAccount,
-            alternate: synonyms(strings.SettingsSearch_DeleteAccount_DeleteMyAccount),
-            icon: .deleteAccount,
-            breadcrumbs: [],
-            present: { context, navigationController, present in
-                if let navigationController = navigationController {
-                    let controller = deleteAccountOptionsController(context: context, navigationController: navigationController, hasTwoStepAuth: hasTwoStepAuth ?? false, twoStepAuthData: twoStepAuthData)
-                    present(.push, controller)
-                }
-            }
-        )
-        allItems.append(deleteAccount)
     
         return allItems
     }

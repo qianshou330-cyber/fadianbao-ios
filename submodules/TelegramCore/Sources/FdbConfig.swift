@@ -2140,10 +2140,7 @@ public struct FdbVerifiedRouteManifest: Equatable, Codable, Sendable {
     }
 
     public func isValid(at nowUnixSeconds: Int64 = Int64(Date().timeIntervalSince1970)) -> Bool {
-        guard self.revision >= 1, !self.endpoints.isEmpty else {
-            return false
-        }
-        if self.expiresAt > 0 && nowUnixSeconds > self.expiresAt {
+        guard self.revision >= 1, self.expiresAt > 0, nowUnixSeconds <= self.expiresAt, !self.endpoints.isEmpty else {
             return false
         }
         return true
@@ -2229,26 +2226,44 @@ public final class FdbRouteFailoverManager: @unchecked Sendable {
     ]
 
     private static let cachedManifestKey = "fdb_verified_route_manifest_v1"
+    private static let highestSeenRevisionKey = "fdb_verified_route_highest_revision_v1"
     private static let discoveryCooldownSeconds: CFAbsoluteTime = 20.0
     private static let primaryRaceTimeoutSeconds: TimeInterval = 3.0
 
     private let lock = NSLock()
     private var cachedManifest: FdbVerifiedRouteManifest?
+    private var highestSeenRevision: Int64 = 0
     private var isDiscovering = false
     private var lastDiscoveryAttempt: CFAbsoluteTime = 0.0
     private var pendingCompletions: [(FdbVerifiedRouteManifest?) -> Void] = []
 
     private init() {
-        self.cachedManifest = Self.loadPersistedManifest()
+        var highestRevision = Self.loadHighestSeenRevision()
+        if let data = UserDefaults.standard.data(forKey: Self.cachedManifestKey),
+           let decoded = try? JSONDecoder().decode(FdbVerifiedRouteManifest.self, from: data) {
+            if decoded.revision > highestRevision {
+                highestRevision = decoded.revision
+                Self.persistHighestSeenRevision(highestRevision)
+            }
+            if decoded.isValid() {
+                self.cachedManifest = decoded
+            } else {
+                self.cachedManifest = nil
+                Self.persistManifest(nil)
+            }
+        } else {
+            self.cachedManifest = nil
+        }
+        self.highestSeenRevision = highestRevision
     }
 
-    private static func loadPersistedManifest() -> FdbVerifiedRouteManifest? {
-        guard let data = UserDefaults.standard.data(forKey: Self.cachedManifestKey),
-              let manifest = try? JSONDecoder().decode(FdbVerifiedRouteManifest.self, from: data),
-              manifest.isValid() else {
-            return nil
-        }
-        return manifest
+    private static func loadHighestSeenRevision() -> Int64 {
+        let number = UserDefaults.standard.object(forKey: Self.highestSeenRevisionKey) as? NSNumber
+        return max(0, number?.int64Value ?? 0)
+    }
+
+    private static func persistHighestSeenRevision(_ revision: Int64) {
+        UserDefaults.standard.set(NSNumber(value: revision), forKey: Self.highestSeenRevisionKey)
     }
 
     private static func persistManifest(_ manifest: FdbVerifiedRouteManifest?) {
@@ -2264,6 +2279,10 @@ public final class FdbRouteFailoverManager: @unchecked Sendable {
         let current = self.cachedManifest
         let now = Int64(Date().timeIntervalSince1970)
         if let current, !current.isValid(at: now) {
+            if current.revision > self.highestSeenRevision {
+                self.highestSeenRevision = current.revision
+                Self.persistHighestSeenRevision(current.revision)
+            }
             self.cachedManifest = nil
             Self.persistManifest(nil)
             self.lock.unlock()
@@ -2275,6 +2294,10 @@ public final class FdbRouteFailoverManager: @unchecked Sendable {
 
     public func clearCachedRoutes() {
         self.lock.lock()
+        if let current = self.cachedManifest, current.revision > self.highestSeenRevision {
+            self.highestSeenRevision = current.revision
+            Self.persistHighestSeenRevision(current.revision)
+        }
         self.cachedManifest = nil
         self.lastDiscoveryAttempt = 0.0
         self.lock.unlock()
@@ -2791,7 +2814,11 @@ public final class FdbRouteFailoverManager: @unchecked Sendable {
             if let cached = self.cachedManifest, cached.isValid(at: nowUnix) {
                 validCached = cached
             } else {
-                if self.cachedManifest != nil {
+                if let expired = self.cachedManifest {
+                    if expired.revision > self.highestSeenRevision {
+                        self.highestSeenRevision = expired.revision
+                        Self.persistHighestSeenRevision(expired.revision)
+                    }
                     self.cachedManifest = nil
                     Self.persistManifest(nil)
                 }
@@ -2803,7 +2830,7 @@ public final class FdbRouteFailoverManager: @unchecked Sendable {
         }
         self.isDiscovering = true
         self.lastDiscoveryAttempt = now
-        let minimumRevision = self.cachedManifest?.revision ?? 0
+        let minimumRevision = max(self.cachedManifest?.revision ?? 0, self.highestSeenRevision)
         if let completion {
             self.pendingCompletions.append(completion)
         }
@@ -2840,7 +2867,13 @@ public final class FdbRouteFailoverManager: @unchecked Sendable {
         self.isDiscovering = false
         let completions = self.pendingCompletions
         self.pendingCompletions.removeAll()
-        if let manifest {
+        var acceptedManifest: FdbVerifiedRouteManifest? = nil
+        if let manifest, manifest.revision >= self.highestSeenRevision {
+            acceptedManifest = manifest
+            if manifest.revision > self.highestSeenRevision {
+                self.highestSeenRevision = manifest.revision
+                Self.persistHighestSeenRevision(manifest.revision)
+            }
             if self.cachedManifest != manifest {
                 self.cachedManifest = manifest
                 Self.persistManifest(manifest)
@@ -2852,13 +2885,17 @@ public final class FdbRouteFailoverManager: @unchecked Sendable {
         if let cached = self.cachedManifest, cached.isValid(at: nowUnix) {
             validCached = cached
         } else {
-            if self.cachedManifest != nil {
+            if let expired = self.cachedManifest {
+                if expired.revision > self.highestSeenRevision {
+                    self.highestSeenRevision = expired.revision
+                    Self.persistHighestSeenRevision(expired.revision)
+                }
                 self.cachedManifest = nil
                 Self.persistManifest(nil)
             }
             validCached = nil
         }
-        let resolved = manifest ?? validCached
+        let resolved = acceptedManifest ?? validCached
         self.lock.unlock()
 
         if shouldNotify {

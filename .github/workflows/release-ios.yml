@@ -4,13 +4,13 @@ on:
   workflow_dispatch:
     inputs:
       version:
-        description: "Release version (e.g. 4.0.23)"
+        description: "Release version (e.g. 4.0.24)"
         required: false
-        default: "4.0.23"
+        default: "4.0.24"
       build_number:
-        description: "Numeric build number (e.g. 4000023)"
+        description: "Numeric build number (e.g. 4000024)"
         required: false
-        default: "4000023"
+        default: "4000024"
       publish_release:
         description: "Publish GitHub Release with unsigned arm64 IPA and SHA256SUMS"
         type: boolean
@@ -70,8 +70,8 @@ jobs:
           FDB_MTPROTO_PORT: ${{ secrets.FDB_MTPROTO_PORT }}
           FDB_PUBLIC_BASE_URL: ${{ secrets.FDB_PUBLIC_BASE_URL }}
           FDB_RSA_PUBKEY_PEM: ${{ secrets.FDB_RSA_PUBKEY_PEM }}
-          FDB_APP_VERSION: ${{ inputs.version || '4.0.23' }}
-          FDB_VERSION_CODE: ${{ inputs.build_number || '4000023' }}
+          FDB_APP_VERSION: ${{ inputs.version || '4.0.24' }}
+          FDB_VERSION_CODE: ${{ inputs.build_number || '4000024' }}
         run: |
           set -e
           cd /Users/Shared/fadianbao-ios
@@ -593,9 +593,9 @@ jobs:
             "- **应用标识**：\`com.fadianbao.im\`（发电报 · 仅注册 \`fdb://\` 协议，与官方 Telegram 零冲突共存）" \
             "- **架构**：原生 Swift/ObjC \`arm64\`（\`${FDB_IPA_SUFFIX}\` 纯净单主包 IPA，已彻底清除主程序与 6 个 Framework 的 Mach-O \`LC_CODE_SIGNATURE\`、\`_CodeSignature\` 与占位 \`embedded.mobileprovision\`，并通过 CI \`com.resign.gate.test\` 7/7 递归重签名严格验签门禁）" \
             "- **核心升级特性 (${TAG})**：" \
-            "  - **小程序深链 Fail-Closed 安全校验与文件/相册保存闭环 (Round 24 P0)**：\`WebAppController\` \`web_app_open_link\` 改为严格 Fail-Closed 协议白名单校验并向下游传递规范化 \`parsed.absoluteString\`；\`AppDelegate\` 外部链接入口统一小写化 scheme 拦截 \`tg://\`/\`fdb://\` 自循环；小程序保存照片/视频改为同步拷贝至带扩展名的 \`EngineTempBox\` 持久化临时文件再写入相册，修正进度条 \`round(progress * 100)\`、补齐视频媒体标记并在完成回调核验结果后自动释放临时文件" \
-            "  - **隐私页秒开、通知设置页瞬推与动态头像全屏播放闭环 (Round 24 P1)**：\`UpdatedAccountPrivacySettings\` 跳过 \`501\`/未实现 RPC 重试并对非核心新 Key 启用 2.5s 快速超时，彻底解决隐私与安全页卡「加载中…」；\`NotificationsAndSoundsController\` 为通知权限信号注入 \`.single(.notDetermined)\` 初始值根治重签/冷态推不进页面；\`UrlHandling\` 规范化 \`/u/<username>\` 企业短链全量支持查询参数与多段话题/小程序路径；\`SharedNotificationManager\` 注入 \`accountManager\` 使 \`SESSION_REVOKE\` 远程踢下线生效；\`MediaPickerScreen\` 收敛非完全授权头像选择器并补全取消回调；\`PeerAvatarImageGalleryItem\` 对齐 R19 动态头像播放守卫" \
-            "  - **用户名 5–32 位统一校验、企业域名收口与细节打磨 (Round 24 P2)**：\`AddressNames\` 本地强校验 5–32 位字母开头并补齐超长提示与中文帮助文案；长按链接菜单纳入 \`FdbServerConfig.enterpriseLinkDomain\`/\`aiwl2027.com\` 并清理剩余 \`t.me\`/\`telegram.org\` 硬编码；\`WebAppWebView.isInspectable\` 仅限 \`#if DEBUG\` 并回收 \`WKDownload\` 临时文件；去除 \`zh-Hans\` 词条中「发电报」两侧多余空格；诊断弹窗改为可读摘要+完整 JSON 复制/分享；\`ThemeSettingsController\` 屏蔽残留 Premium 名称颜色与图标入口" \
+            "  - **企业域小程序网页放行与内置浏览器 fdb:// 路由闭环 (Round 25 P0)**：\`UrlHandling.isTelegramMeLink\` 复用 \`parseInternalUrl\` 非深链路径排除集（放行 \`/miniapps/\`、\`/privacy\`、\`/terms\`、\`/downloads\`、\`/api\` 及根路径 \`/\`）根治企业小程序与网页误踢 Safari；\`WebAppController\` 仅对主框架/无目标框架拦截内部链接；\`BrowserWebContent\` 三处大小写无关兼容 \`fdb://\`" \
+            "  - **锁定码小程序隔离、文件下载 SSRF/状态闭环与媒体缓存/直传硬化 (Round 25 P1)**：\`WebAppController\` 订阅 \`appLockContext.isPasscodeLocked\`，锁屏自动派发 \`visibility_changed(false)\`、暂停并挂起媒体播放、停用 CoreMotion 传感器、关闭扫码器并阻断敏感 JS 桥调用且 \`deinit\` 补停 \`deviceMotion\`；\`FileDownload\` 与下载流程统一改用 \`isAllowedBotMediaUrl\`、为下载与 \`HEAD\` 探长接入重定向 SSRF 校验并修复点击“下载”误发 \`cancelled\`；\`FdbCdnRangeFetchSession\` 校验 \`206 Content-Length\` 并单片缓冲验真后再提交 \`MediaBox\`；\`FdbDirectUpload\` 遇 403 先单分片刷新预签名再回落，\`MultipartUpload\` 精确识别 HEIC/AVIF/QuickTime/MP4；设置搜索与隐私页清理 \`login-email\`/\`delete-account\`/禁用通话入口与无用 2SV/Passkeys RPC；外观与个人资料编辑 V1/V2 全面隐藏并拦截 Premium 专属「您的颜色」" \
+            "  - **路由防回滚、冷启动深链与稳定性打磨 (Round 25 P2)**：\`FdbConfig\` 强制 \`expiresAt > 0\` 并持久化单调递增 \`highestSeenRevision\` 防止过期清缓存后清单回滚；\`AppDelegate\`/\`UrlHandling\`/\`OpenUrl\` 统一小写化 \`fdb://\` 与 \`www.\` 企业域名变体；更新 \`zh-Hans\` 4 处误导性“私密聊天”文案；消除 \`WebAppWebView\` \`UUID!\` 强解包与 \`paymentDisposable\` 泄漏并收口残留 \`fragment.com\` 外链入口" \
             "  - **商业红线全绿坚守**：保持单主包 \`0 .appex\`、\`0 Info.plist / entitlements / PrivacyInfo\` 改动、\`NSAllowsArbitraryLoads=false\`、Swift 6 严格并发与 \`-warnings-as-errors\` 零告警与 7/7 重签名门禁" \
             "- **安装包体积**：${SIZE}" \
             "- **SHA-256**：\`${SHA}\`" \
@@ -661,8 +661,8 @@ jobs:
           FDB_MTPROTO_PORT: ${{ secrets.FDB_MTPROTO_PORT }}
           FDB_PUBLIC_BASE_URL: ${{ secrets.FDB_PUBLIC_BASE_URL }}
           FDB_RSA_PUBKEY_PEM: ${{ secrets.FDB_RSA_PUBKEY_PEM }}
-          FDB_APP_VERSION: ${{ inputs.version || '4.0.23' }}
-          FDB_VERSION_CODE: ${{ inputs.build_number || '4000023' }}
+          FDB_APP_VERSION: ${{ inputs.version || '4.0.24' }}
+          FDB_VERSION_CODE: ${{ inputs.build_number || '4000024' }}
         run: |
           set -e
           cd /Users/Shared/fadianbao-ios-sim
@@ -1302,7 +1302,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: ios-v${{ env.APP_VERSION || inputs.version || '4.0.23' }}-screenshots
+          name: ios-v${{ env.APP_VERSION || inputs.version || '4.0.24' }}-screenshots
           path: /Users/Shared/fdb-ios-screenshots/*.png
           retention-days: 30
           if-no-files-found: warn

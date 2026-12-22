@@ -1728,16 +1728,18 @@ private final class GiftViewSheetContent: CombinedComponent {
                 controller.present(alertController, in: .window(.root))
                 return
             }
+            var alertActions: [TextAlertAction] = []
+            if !PremiumConfiguration.with(appConfiguration: context.currentAppConfiguration.with { $0 }).areStarsDisabled {
+                alertActions.append(TextAlertAction(type: .defaultAction, title: presentationData.strings.Gift_UnavailableAction_OpenFragment, action: {
+                    context.sharedContext.openExternalUrl(context: context, urlContext: .generic, url: "https://fragment.com/gift/\(gift.slug)", forceExternal: true, presentationData: presentationData, navigationController: controller.navigationController as? NavigationController, dismissInput: {})
+                }))
+            }
+            alertActions.append(TextAlertAction(type: .genericAction, title: presentationData.strings.Common_Cancel, action: {}))
             let alertController = textAlertController(
                 context: context,
                 title: presentationData.strings.Gift_UnavailableAction_Title,
                 text: presentationData.strings.Gift_UnavailableAction_Text,
-                actions: [
-                    TextAlertAction(type: .defaultAction, title: presentationData.strings.Gift_UnavailableAction_OpenFragment, action: {
-                        context.sharedContext.openExternalUrl(context: context, urlContext: .generic, url: "https://fragment.com/gift/\(gift.slug)", forceExternal: true, presentationData: presentationData, navigationController: controller.navigationController as? NavigationController, dismissInput: {})
-                    }),
-                    TextAlertAction(type: .genericAction, title: presentationData.strings.Common_Cancel, action: {})
-                ],
+                actions: alertActions,
                 actionLayout: .vertical
             )
             controller.present(alertController, in: .window(.root))
@@ -3502,6 +3504,9 @@ private final class GiftViewSheetContent: CombinedComponent {
                     controller.push(purchaseController)
                 })
             } else if price.currency == .ton, let tonState = context.tonContext?.currentState, tonState.balance < price.amount {
+                guard !PremiumConfiguration.with(appConfiguration: self.context.currentAppConfiguration.with { $0 }).areStarsDisabled else {
+                    return
+                }
                 guard let controller = self.getController() else {
                     return
                 }
@@ -7800,11 +7805,13 @@ public class GiftViewScreen: ViewControllerComponentContainer {
                                     navigationController.pushViewController(controller)
                                 })
                             case .ton:
-                                var fragmentUrl = "https://fragment.com/ads/topup"
-                                if let data = context.currentAppConfiguration.with({ $0 }).data, let value = data["ton_topup_url"] as? String {
-                                    fragmentUrl = value
+                                if !PremiumConfiguration.with(appConfiguration: context.currentAppConfiguration.with { $0 }).areStarsDisabled {
+                                    var fragmentUrl = "https://fragment.com/ads/topup"
+                                    if let data = context.currentAppConfiguration.with({ $0 }).data, let value = data["ton_topup_url"] as? String {
+                                        fragmentUrl = value
+                                    }
+                                    context.sharedContext.applicationBindings.openUrl(fragmentUrl)
                                 }
-                                context.sharedContext.applicationBindings.openUrl(fragmentUrl)
                             }
                             self.dismissAnimated()
                         }
