@@ -16,6 +16,9 @@ private enum InternalAudioTranscriptionResult {
 }
 
 func _internal_transcribeAudio(postbox: Postbox, network: Network, messageId: MessageId) -> Signal<EngineAudioTranscriptionResult, NoError> {
+    guard FdbFeatureFlags.shared.snapshot(for: network.accountId).allowVoiceTranscription else {
+        return .single(.error)
+    }
     return postbox.transaction { transaction -> Api.InputPeer? in
         return transaction.getPeer(messageId.peerId).flatMap(apiInputPeer)
     }

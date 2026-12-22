@@ -329,6 +329,11 @@ final class ProfileSafetyHandler: ProfileActionHandler {
     /// the data catches up.
     private func openAddContact() {
         let environment = self.environment
+        let fdbFlags = FdbFeatureFlags.shared.snapshot(for: environment.context.account.id)
+        guard fdbFlags.isAdmin || fdbFlags.allowAddContact else {
+            environment.toast(.banned(text: "管理员已关闭添加联系人功能。"))
+            return
+        }
         let _ = (environment.fetchUserPeer()
         |> deliverOnMainQueue).startStandalone(next: { [weak self] peer in
             guard let self, let peer else {

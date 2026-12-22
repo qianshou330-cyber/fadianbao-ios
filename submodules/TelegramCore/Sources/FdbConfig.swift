@@ -499,7 +499,7 @@ public final class FdbFeatureFlags: @unchecked Sendable {
             "fdb_allow_media_download": true,
             "fdb_allow_user_reports": true,
             "fdb_enable_screenshot_notify": true,
-            // Account & profile (7)
+            // Account & profile (8)
             "fdb_allow_change_profile": true,
             "fdb_allow_change_avatar": true,
             "fdb_allow_change_username": true,
@@ -507,6 +507,7 @@ public final class FdbFeatureFlags: @unchecked Sendable {
             "fdb_allow_saved_messages": true,
             "fdb_allow_user_register": true,
             "fdb_sms_register_enabled": false,
+            "fdb_require_invite_code": false,
             // Status & receipts (3)
             "fdb_allow_typing_indicator": true,
             "fdb_allow_online_presence": true,
@@ -516,6 +517,17 @@ public final class FdbFeatureFlags: @unchecked Sendable {
             "fdb_username_one_time_only": false,
             // Stories defaults (Round 16 D5/D6)
             "fdb_story_default_noforwards": true,
+            // Extended enterprise capability controls (Round 26 — 59-flag full alignment)
+            "fdb_allow_voice_transcription": false,
+            "fdb_allow_mini_apps": true,
+            "fdb_allow_message_effects": true,
+            "fdb_allow_scheduled_messages": true,
+            "fdb_allow_video_avatar": true,
+            "fdb_allow_video_notes": true,
+            "fdb_allow_dice_games": true,
+            "fdb_allow_chat_folders": true,
+            "fdb_allow_chat_themes": true,
+            "fdb_allow_qr_login": true,
         ]
 
         /// Default contact note (备注栏) length when the server does not send `contact_note_length_limit`.
@@ -745,7 +757,7 @@ public final class FdbFeatureFlags: @unchecked Sendable {
         public var allowUserReports: Bool { flag("fdb_allow_user_reports", defaultValue: true) }
         public var enableScreenshotNotify: Bool { flag("fdb_enable_screenshot_notify", defaultValue: true) }
 
-        // Account & profile (7)
+        // Account & profile (8)
         public var allowChangeProfile: Bool { flag("fdb_allow_change_profile", defaultValue: true) }
         public var allowChangeAvatar: Bool { flag("fdb_allow_change_avatar", defaultValue: true) }
         public var allowChangeUsername: Bool { flag("fdb_allow_change_username", defaultValue: true) }
@@ -753,6 +765,7 @@ public final class FdbFeatureFlags: @unchecked Sendable {
         public var allowSavedMessages: Bool { flag("fdb_allow_saved_messages", defaultValue: true) }
         public var allowUserRegister: Bool { flag("fdb_allow_user_register", defaultValue: true) }
         public var smsRegisterEnabled: Bool { flag("fdb_sms_register_enabled", defaultValue: false) }
+        public var requireInviteCode: Bool { flag("fdb_require_invite_code", defaultValue: false) }
 
         // Status & receipts (3)
         public var allowTypingIndicator: Bool { flag("fdb_allow_typing_indicator", defaultValue: true) }
@@ -768,6 +781,19 @@ public final class FdbFeatureFlags: @unchecked Sendable {
         public var forceStoryNoForwards: Bool { globalProtectContent || !allowMediaDownload }
         public var defaultStoryNoForwards: Bool { forceStoryNoForwards || storyDefaultNoForwards }
         public var allowStorySaveToGallery: Bool { allowMediaDownload && !globalProtectContent }
+
+        // Extended enterprise capability controls (Round 26 — 59-flag full alignment)
+        // Voice transcription is globally non-bypass (never bypassed for admins) and defaults to false.
+        public var allowVoiceTranscription: Bool { flag("fdb_allow_voice_transcription", defaultValue: false) }
+        public var allowMiniApps: Bool { flag("fdb_allow_mini_apps", defaultValue: true) }
+        public var allowMessageEffects: Bool { flag("fdb_allow_message_effects", defaultValue: true) }
+        public var allowScheduledMessages: Bool { flag("fdb_allow_scheduled_messages", defaultValue: true) }
+        public var allowVideoAvatar: Bool { flag("fdb_allow_video_avatar", defaultValue: true) }
+        public var allowVideoNotes: Bool { flag("fdb_allow_video_notes", defaultValue: true) }
+        public var allowDiceGames: Bool { flag("fdb_allow_dice_games", defaultValue: true) }
+        public var allowChatFolders: Bool { flag("fdb_allow_chat_folders", defaultValue: true) }
+        public var allowChatThemes: Bool { flag("fdb_allow_chat_themes", defaultValue: true) }
+        public var allowQrLogin: Bool { flag("fdb_allow_qr_login", defaultValue: true) }
     }
 
     public typealias DirectUploadConfig = Snapshot.DirectUploadConfig
@@ -1547,6 +1573,7 @@ public final class FdbFeatureFlags: @unchecked Sendable {
     public var allowSavedMessages: Bool { currentSnapshot.allowSavedMessages }
     public var allowUserRegister: Bool { currentSnapshot.allowUserRegister }
     public var smsRegisterEnabled: Bool { currentSnapshot.smsRegisterEnabled }
+    public var requireInviteCode: Bool { currentSnapshot.requireInviteCode }
     public var allowTypingIndicator: Bool { currentSnapshot.allowTypingIndicator }
     public var allowOnlinePresence: Bool { currentSnapshot.allowOnlinePresence }
     public var allowReadReceipts: Bool { currentSnapshot.allowReadReceipts }
@@ -1559,6 +1586,16 @@ public final class FdbFeatureFlags: @unchecked Sendable {
     public var forceStoryNoForwards: Bool { currentSnapshot.forceStoryNoForwards }
     public var defaultStoryNoForwards: Bool { currentSnapshot.defaultStoryNoForwards }
     public var allowStorySaveToGallery: Bool { currentSnapshot.allowStorySaveToGallery }
+    public var allowVoiceTranscription: Bool { currentSnapshot.allowVoiceTranscription }
+    public var allowMiniApps: Bool { currentSnapshot.allowMiniApps }
+    public var allowMessageEffects: Bool { currentSnapshot.allowMessageEffects }
+    public var allowScheduledMessages: Bool { currentSnapshot.allowScheduledMessages }
+    public var allowVideoAvatar: Bool { currentSnapshot.allowVideoAvatar }
+    public var allowVideoNotes: Bool { currentSnapshot.allowVideoNotes }
+    public var allowDiceGames: Bool { currentSnapshot.allowDiceGames }
+    public var allowChatFolders: Bool { currentSnapshot.allowChatFolders }
+    public var allowChatThemes: Bool { currentSnapshot.allowChatThemes }
+    public var allowQrLogin: Bool { currentSnapshot.allowQrLogin }
 
     public func isScreenshotNotifyEnabled(accountId: AccountRecordId?) -> Bool {
         return self.snapshot(for: accountId).enableScreenshotNotify

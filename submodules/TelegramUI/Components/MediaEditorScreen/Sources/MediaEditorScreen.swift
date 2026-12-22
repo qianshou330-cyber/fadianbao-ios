@@ -2682,12 +2682,12 @@ final class MediaEditorScreenComponent: Component {
 }
 
 let storyDimensions = CGSize(width: 1080.0, height: 1920.0)
-var storyMaxVideoDuration: Double {
-    return FdbFeatureFlags.shared.storyMaxVideoSec
+func storyMaxVideoDuration(context: AccountContext) -> Double {
+    return FdbFeatureFlags.shared.snapshot(for: context.account.id).storyMaxVideoSec
 }
 let storyMaxCombinedVideoCount: Int = 3
-var storyMaxCombinedVideoDuration: Double {
-    return storyMaxVideoDuration * Double(storyMaxCombinedVideoCount)
+func storyMaxCombinedVideoDuration(context: AccountContext) -> Double {
+    return storyMaxVideoDuration(context: context) * Double(storyMaxCombinedVideoCount)
 }
 
 let avatarMaxVideoDuration: Double = 10.0
@@ -2755,14 +2755,18 @@ public final class MediaEditorScreenImpl: ViewController, MediaEditorScreen, UID
     }
     
     struct State {
-        var privacy: MediaEditorResultPrivacy = MediaEditorResultPrivacy(
-            sendAsPeerId: nil,
-            privacy: EngineStoryPrivacy(base: .everyone, additionallyIncludePeers: []),
-            timeout: 86400,
-            isForwardingDisabled: FdbFeatureFlags.shared.defaultStoryNoForwards,
-            pin: true,
-            folderIds: []
-        )
+        var privacy: MediaEditorResultPrivacy
+
+        init(isForwardingDisabled: Bool = true) {
+            self.privacy = MediaEditorResultPrivacy(
+                sendAsPeerId: nil,
+                privacy: EngineStoryPrivacy(base: .everyone, additionallyIncludePeers: []),
+                timeout: 86400,
+                isForwardingDisabled: isForwardingDisabled,
+                pin: true,
+                folderIds: []
+            )
+        }
     }
     
     var state = State() {
@@ -7188,8 +7192,9 @@ public final class MediaEditorScreenImpl: ViewController, MediaEditorScreen, UID
                 } else {
                     duration = asset.duration
                 }
-                if duration > storyMaxVideoDuration {
-                    storyCount = Int32(min(storyMaxCombinedVideoCount, Int(ceil(duration / storyMaxVideoDuration))))
+                let maxVideoDuration = storyMaxVideoDuration(context: self.context)
+                if duration > maxVideoDuration {
+                    storyCount = Int32(min(storyMaxCombinedVideoCount, Int(ceil(duration / maxVideoDuration))))
                 }
             }
         }

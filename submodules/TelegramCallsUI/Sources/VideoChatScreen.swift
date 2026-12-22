@@ -1038,7 +1038,7 @@ final class VideoChatScreenComponent: Component {
                                 isFrontCamera = !isFrontCamera
                                 videoCapturer.switchVideoInput(isFront: isFrontCamera)
                             }
-                        }, presentCaptureKitPicker: currentCall.usesScreenCaptureKit ? { [weak self] in
+                        }, presentCaptureKitPicker: (currentCall.usesScreenCaptureKit && FdbFeatureFlags.shared.snapshot(for: currentCall.accountContext.account.id).allowScreenShare) ? { [weak self] in
                             guard let self, let currentCall = self.currentCall else {
                                 return
                             }

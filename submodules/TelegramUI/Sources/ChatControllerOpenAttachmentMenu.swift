@@ -386,23 +386,25 @@ extension ChatControllerImpl {
                         }
                     }
 
-                    for bot in attachMenuBots {
-                        var peerType = peerType
-                        if bot.peer.id == peer.id {
-                            peerType.insert(.sameBot)
-                            peerType.remove(.bot)
-                        }
-                        let button: AttachmentButtonType = .app(bot)
-                        if !bot.peerTypes.intersection(peerType).isEmpty {
-                            buttons.append(button)
-                            
-                            if case let .bot(botId, _, _) = subject {
-                                if initialButton == nil && bot.peer.id == botId {
-                                    initialButton = button
+                    if FdbFeatureFlags.shared.snapshot(for: context.account.id).allowMiniApps {
+                        for bot in attachMenuBots {
+                            var peerType = peerType
+                            if bot.peer.id == peer.id {
+                                peerType.insert(.sameBot)
+                                peerType.remove(.bot)
+                            }
+                            let button: AttachmentButtonType = .app(bot)
+                            if !bot.peerTypes.intersection(peerType).isEmpty {
+                                buttons.append(button)
+                                
+                                if case let .bot(botId, _, _) = subject {
+                                    if initialButton == nil && bot.peer.id == botId {
+                                        initialButton = button
+                                    }
                                 }
                             }
+                            allButtons.append(button)
                         }
-                        allButtons.append(button)
                     }
                     
                     return (buttons, allButtons, initialButton)

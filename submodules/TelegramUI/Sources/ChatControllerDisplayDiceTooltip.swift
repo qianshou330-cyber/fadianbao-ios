@@ -12,6 +12,10 @@ import TelegramStringFormatting
 
 extension ChatControllerImpl {
     func presentEmojiGameStake() {
+        guard FdbFeatureFlags.shared.snapshot(for: self.context.account.id).allowDiceGames else {
+            self.controllerInteraction?.displayUndo(.banned(text: "管理员已关闭骰子游戏功能。"))
+            return
+        }
         let _ = (self.context.engine.data.get(TelegramEngine.EngineData.Item.Configuration.EmojiGame())
         |> deliverOnMainQueue).start(next: { [weak self] gameInfo in
             guard let self, case let .available(info) = gameInfo else {
@@ -61,7 +65,7 @@ extension ChatControllerImpl {
                 return
             }
             
-            let canSendMessages = canSendMessagesToChat(self.presentationInterfaceState)
+            let canSendMessages = canSendMessagesToChat(self.presentationInterfaceState) && FdbFeatureFlags.shared.snapshot(for: self.context.account.id).allowDiceGames
             let value: String?
             var changeAction: String?
             var tonAmount: Int64?

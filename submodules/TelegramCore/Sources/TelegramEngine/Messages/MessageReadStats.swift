@@ -15,6 +15,9 @@ public final class MessageReadStats {
 }
 
 func _internal_messageReadStats(account: Account, id: MessageId) -> Signal<MessageReadStats?, NoError> {
+    if !FdbFeatureFlags.shared.snapshot(for: account.id).allowReadReceipts {
+        return .single(nil)
+    }
     return account.postbox.transaction { transaction -> Peer? in
         return transaction.getPeer(id.peerId)
     }

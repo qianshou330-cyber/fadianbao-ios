@@ -1292,7 +1292,9 @@ public final class FdbAuthViewController: ViewController, UITextFieldDelegate {
         }
         self.resendOtpButton.isEnabled = enabled
 
-        let showSmsFallback = self.currentIsAppCode && self.currentCanFallbackToSms
+        let flags = FdbFeatureFlags.shared.snapshot(for: self.account.id)
+        let smsAllowedByPolicy = !self.preLoginConfigLoaded || flags.smsRegisterEnabled || flags.registrationMode == "sms_only" || flags.registrationMode == "sms_and_invite"
+        let showSmsFallback = self.currentIsAppCode && self.currentCanFallbackToSms && smsAllowedByPolicy
         self.smsFallbackButton.isHidden = !showSmsFallback
         let fallbackTitle = self.isRequestingSmsFallback ? "正在切换手机短信发送..." : "未收到？改用手机短信接收验证码"
         UIView.performWithoutAnimation {
@@ -1337,12 +1339,37 @@ public final class FdbAuthViewController: ViewController, UITextFieldDelegate {
     private func updateInvitePlaceholder() {
         let flags = FdbFeatureFlags.shared.snapshot(for: self.account.id)
         let mode = flags.registrationMode
-        let requireInvite = self.preLoginConfigLoaded && (mode == "invite_only" || mode == "sms_and_invite")
+        let allowRegister = !self.preLoginConfigLoaded || flags.allowUserRegister
+        let smsRegisterEnabled = !self.preLoginConfigLoaded || flags.smsRegisterEnabled || mode == "sms_only" || mode == "sms_and_invite"
+        let requireInvite = self.preLoginConfigLoaded && (flags.requireInviteCode || mode == "invite_only" || mode == "sms_and_invite")
+
+        self.inviteCodeField.isHidden = !allowRegister
         let placeholder = requireInvite ? "邀请码（必填）" : "邀请码（选填）"
         self.inviteCodeField.attributedPlaceholder = NSAttributedString(
             string: placeholder,
             attributes: [.foregroundColor: self.placeholderColor]
         )
+
+        if !allowRegister {
+            self.phoneSubtitleLabel.text = "安全加密即时通讯 · 仅限已有账号登录"
+            self.otpAutoRegisterHintLabel.text = "当前暂未开放新用户注册，仅支持已有账号登录"
+            self.otpAutoRegisterHintLabel.isHidden = false
+        } else if !smsRegisterEnabled {
+            self.phoneSubtitleLabel.text = "安全加密即时通讯 · 已有账号或邀请登录"
+            self.otpAutoRegisterHintLabel.text = "当前暂未开启短信自动注册，请使用账号密码或联系管理员"
+            self.otpAutoRegisterHintLabel.isHidden = false
+        } else {
+            self.phoneSubtitleLabel.text = "安全加密即时通讯"
+            self.otpAutoRegisterHintLabel.text = "未注册手机号验证通过后将自动创建账号"
+            self.otpAutoRegisterHintLabel.isHidden = false
+        }
+
+        let passwordOnly = self.preLoginConfigLoaded && !smsRegisterEnabled && mode == "password_only"
+        self.backToPhoneLinkButton.isHidden = passwordOnly
+        if passwordOnly && self.currentStep == .phoneStep1 {
+            self.transition(to: .passwordLogin, forward: true, animated: false, focusAfter: false)
+        }
+        self.updateResendButtonState()
     }
 
     private func fetchPreLoginAppConfig() {

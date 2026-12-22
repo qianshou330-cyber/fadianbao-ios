@@ -868,9 +868,8 @@ public final class ChatMessageInteractiveFileNode: ASDisplayNode {
                 var textString: NSAttributedString?
                 var updatedAudioTranscriptionState: AudioTranscriptionButtonComponent.TranscriptionState?
                 
-                // FaDianBao: hide ->A voice transcription button on voice bubbles.
-                // Use a runtime-evaluated check so Swift -Werror does not reject dead branches or unused locals.
-                let displayTranscribe = ProcessInfo.processInfo.environment["FDB_ENABLE_VOICE_TRANSCRIPTION"] == "1"
+                // FaDianBao: controlled globally (non-bypass, default false) by fdb_allow_voice_transcription.
+                let displayTranscribe = FdbFeatureFlags.shared.snapshot(for: arguments.context.account.id).allowVoiceTranscription && isVoice && !isViewOnceMessage
                 
                 let transcribedText = forcedAudioTranscriptionText ?? transcribedText(message: EngineMessage(arguments.message))
                 

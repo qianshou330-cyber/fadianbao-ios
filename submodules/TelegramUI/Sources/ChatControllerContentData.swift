@@ -211,6 +211,9 @@ extension ChatControllerImpl {
         let chatThemePromise = Promise<ChatTheme?>()
         let chatWallpaperPromise = Promise<TelegramWallpaper?>()
         
+        private let accountId: AccountRecordId
+        private var latestCachedData: CachedPeerData?
+        private var fdbFlagsObserver: NSObjectProtocol?
         private(set) var inviteRequestsContext: PeerInvitationImportersContext?
         private var inviteRequestsDisposable: Disposable?
         
@@ -228,6 +231,7 @@ extension ChatControllerImpl {
             historyNode: ChatHistoryListNodeImpl,
             inviteRequestsContext: PeerInvitationImportersContext?
         ) {
+            self.accountId = context.account.id
             self.chatLocation = chatLocation
             self.presentationData = presentationData
             
@@ -1958,8 +1962,9 @@ extension ChatControllerImpl {
                     var callsPrivate: Bool = false
                     var activeGroupCallInfo: ChatActiveGroupCallInfo?
                     var slowmodeState: ChatSlowmodeState?
-                    let fdbFlags = FdbFeatureFlags.shared
+                    let fdbFlags = FdbFeatureFlags.shared.snapshot(for: context.account.id)
                     let fdbCallsAllowed = fdbFlags.allowVoiceCall || fdbFlags.allowVideoCall
+                    strongSelf.latestCachedData = combinedInitialData.cachedData
                     if let cachedData = combinedInitialData.cachedData as? CachedChannelData {
                         pinnedMessageId = cachedData.pinnedMessageId
                         
@@ -1988,11 +1993,16 @@ extension ChatControllerImpl {
                     } else if let _ = combinedInitialData.cachedData as? CachedSecretChatData {
                     }
                     
+                    if !fdbFlags.allowVideoNotes && fdbFlags.allowSendVoice {
+                        interfaceState = interfaceState.withUpdatedMediaRecordingMode(.audio)
+                    } else if !fdbFlags.allowSendVoice && fdbFlags.allowVideoNotes {
+                        interfaceState = interfaceState.withUpdatedMediaRecordingMode(.video)
+                    }
                     if let channel = combinedInitialData.initialData?.peer as? TelegramChannel {
                         if channel.hasBannedPermission(.banSendVoice) != nil && channel.hasBannedPermission(.banSendInstantVideos) != nil {
                             interfaceState = interfaceState.withUpdatedMediaRecordingMode(.audio)
                         } else if channel.hasBannedPermission(.banSendVoice) != nil {
-                            if channel.hasBannedPermission(.banSendInstantVideos) == nil {
+                            if channel.hasBannedPermission(.banSendInstantVideos) == nil && fdbFlags.allowVideoNotes {
                                 interfaceState = interfaceState.withUpdatedMediaRecordingMode(.video)
                             }
                         } else if channel.hasBannedPermission(.banSendInstantVideos) != nil {
@@ -2004,7 +2014,7 @@ extension ChatControllerImpl {
                         if group.hasBannedPermission(.banSendVoice) && group.hasBannedPermission(.banSendInstantVideos) {
                             interfaceState = interfaceState.withUpdatedMediaRecordingMode(.audio)
                         } else if group.hasBannedPermission(.banSendVoice) {
-                            if !group.hasBannedPermission(.banSendInstantVideos) {
+                            if !group.hasBannedPermission(.banSendInstantVideos) && fdbFlags.allowVideoNotes {
                                 interfaceState = interfaceState.withUpdatedMediaRecordingMode(.video)
                             }
                         } else if group.hasBannedPermission(.banSendInstantVideos) {
@@ -2386,8 +2396,9 @@ extension ChatControllerImpl {
                     var slowmodeState: ChatSlowmodeState?
                     var activeGroupCallInfo: ChatActiveGroupCallInfo?
                     var inviteRequestsPending: Int32?
-                    let fdbFlags = FdbFeatureFlags.shared
+                    let fdbFlags = FdbFeatureFlags.shared.snapshot(for: context.account.id)
                     let fdbCallsAllowed = fdbFlags.allowVoiceCall || fdbFlags.allowVideoCall
+                    strongSelf.latestCachedData = cachedData
                     if let cachedData = cachedData as? CachedChannelData {
                         pinnedMessageId = cachedData.pinnedMessageId
                         if !canBypassRestrictions(boostsToUnrestrict: strongSelf.state.boostsToUnrestrict, appliedBoosts: strongSelf.state.appliedBoosts) {
@@ -2571,9 +2582,44 @@ extension ChatControllerImpl {
             } else {
                 self.isCachedDataReady.set(true)
             }
+            
+            self.fdbFlagsObserver = NotificationCenter.default.addObserver(forName: FdbFeatureFlags.didUpdateNotification, object: nil, queue: .main) { [weak self] _ in
+                guard let strongSelf = self else {
+                    return
+                }
+                let previousState = strongSelf.state
+                let fdbFlags = FdbFeatureFlags.shared.snapshot(for: strongSelf.accountId)
+                let fdbGlobalProtectContent = fdbFlags.globalProtectContent
+                let fdbCallsAllowed = fdbFlags.allowVoiceCall || fdbFlags.allowVideoCall
+                
+                var copyProtectionEnabled = fdbGlobalProtectContent
+                if let peerView = strongSelf.state.peerView, let peer = peerView.peers[peerView.peerId] {
+                    if let cachedUserData = peerView.cachedData as? CachedUserData {
+                        copyProtectionEnabled = cachedUserData.flags.contains(.copyProtectionEnabled) || cachedUserData.flags.contains(.myCopyProtectionEnabled) || fdbGlobalProtectContent
+                    } else {
+                        copyProtectionEnabled = peer.isCopyProtectionEnabled || fdbGlobalProtectContent
+                    }
+                }
+                strongSelf.state.copyProtectionEnabled = copyProtectionEnabled
+                
+                if let cachedData = strongSelf.latestCachedData ?? strongSelf.state.peerView?.cachedData {
+                    if let cachedChannelData = cachedData as? CachedChannelData {
+                        strongSelf.state.activeGroupCallInfo = (fdbFlags.allowGroupCall && cachedChannelData.activeCall != nil) ? cachedChannelData.activeCall.flatMap(ChatActiveGroupCallInfo.init(activeCall:)) : nil
+                    } else if let cachedUserData = cachedData as? CachedUserData {
+                        strongSelf.state.callsAvailable = fdbCallsAllowed && cachedUserData.voiceCallsAvailable
+                    } else if let cachedGroupData = cachedData as? CachedGroupData {
+                        strongSelf.state.activeGroupCallInfo = (fdbFlags.allowGroupCall && cachedGroupData.activeCall != nil) ? cachedGroupData.activeCall.flatMap(ChatActiveGroupCallInfo.init(activeCall:)) : nil
+                    }
+                }
+                
+                strongSelf.onUpdated?(previousState)
+            }
         }
         
         deinit {
+            if let fdbFlagsObserver = self.fdbFlagsObserver {
+                NotificationCenter.default.removeObserver(fdbFlagsObserver)
+            }
             self.peerDisposable?.dispose()
             self.titleDisposable?.dispose()
             self.preloadSavedMessagesChatsDisposable?.dispose()

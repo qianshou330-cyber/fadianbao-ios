@@ -89,26 +89,28 @@ extension MediaEditorScreenImpl {
             } else {
                 duration = asset.duration
             }
-            if duration > storyMaxVideoDuration {
+            let maxVideoDuration = storyMaxVideoDuration(context: self.context)
+            let maxCombinedVideoDuration = storyMaxCombinedVideoDuration(context: self.context)
+            if duration > maxVideoDuration {
                 let originalDuration = mediaEditor.originalDuration ?? asset.duration
                 let values = mediaEditor.values
                 
-                let storyCount = min(storyMaxCombinedVideoCount, Int(ceil(duration / storyMaxVideoDuration)))
+                let storyCount = min(storyMaxCombinedVideoCount, Int(ceil(duration / maxVideoDuration)))
                 var start = values.videoTrimRange?.lowerBound ?? 0
-                let end = values.videoTrimRange?.upperBound ?? (min(originalDuration, start + storyMaxCombinedVideoDuration))
+                let end = values.videoTrimRange?.upperBound ?? (min(originalDuration, start + maxCombinedVideoDuration))
                 
                 for i in 0 ..< storyCount {
                     guard var editingItem = EditingItem(subject: .asset(asset)) else {
                         continue
                     }
-                    let trimmedValues = values.withUpdatedVideoTrimRange(start ..< min(end, start + storyMaxVideoDuration))
+                    let trimmedValues = values.withUpdatedVideoTrimRange(start ..< min(end, start + maxVideoDuration))
                     if i == 0 {
                         editingItem.caption = self.node.getCaption()
                     }
                     editingItem.values = trimmedValues
                     multipleItems.append(editingItem)
                     
-                    start += storyMaxVideoDuration
+                    start += maxVideoDuration
                 }
                 isLongVideo = true
             }
@@ -376,7 +378,7 @@ extension MediaEditorScreenImpl {
                 if let videoTrimRange = mediaEditor.values.videoTrimRange {
                     duration = videoTrimRange.upperBound - videoTrimRange.lowerBound
                 } else {
-                    duration = min(maxDuration, storyMaxVideoDuration)
+                    duration = min(maxDuration, storyMaxVideoDuration(context: self.context))
                 }
             case let .asset(asset):
                 videoResult = .single(.asset(localIdentifier: asset.localIdentifier))
@@ -384,7 +386,7 @@ extension MediaEditorScreenImpl {
                     if let videoTrimRange = mediaEditor.values.videoTrimRange {
                         duration = videoTrimRange.upperBound - videoTrimRange.lowerBound
                     } else {
-                        duration = min(asset.duration, storyMaxVideoDuration)
+                        duration = min(asset.duration, storyMaxVideoDuration(context: self.context))
                     }
                 } else {
                     duration = 5.0
@@ -453,7 +455,7 @@ extension MediaEditorScreenImpl {
                     if let videoTrimRange = mediaEditor.values.videoTrimRange {
                         duration = videoTrimRange.upperBound - videoTrimRange.lowerBound
                     } else {
-                        duration = min(draft.duration ?? 5.0, storyMaxVideoDuration)
+                        duration = min(draft.duration ?? 5.0, storyMaxVideoDuration(context: self.context))
                     }
                     firstFrame = firstFrameImages(
                         avAsset: AVURLAsset(url: URL(fileURLWithPath: draftPath)),
@@ -804,7 +806,7 @@ extension MediaEditorScreenImpl {
             if let videoTrimRange = item.values?.videoTrimRange {
                 duration = videoTrimRange.upperBound - videoTrimRange.lowerBound
             } else {
-                duration = min(avAsset.duration.seconds, storyMaxVideoDuration)
+                duration = min(avAsset.duration.seconds, storyMaxVideoDuration(context: self.context))
             }
                         
             let avAssetGenerator = AVAssetImageGenerator(asset: avAsset)
@@ -972,7 +974,7 @@ extension MediaEditorScreenImpl {
     private func setupMediaEditorForItem(item: EditingItem) -> MediaEditor {
         var values = item.values
         if values?.videoTrimRange == nil {
-            values = values?.withUpdatedVideoTrimRange(0 ..< storyMaxVideoDuration)
+            values = values?.withUpdatedVideoTrimRange(0 ..< storyMaxVideoDuration(context: self.context))
         }
         
         let editorSubject: MediaEditor.Subject

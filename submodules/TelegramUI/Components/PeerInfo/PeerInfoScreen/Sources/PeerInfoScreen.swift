@@ -3593,6 +3593,10 @@ final class PeerInfoScreenNode: ViewControllerTracingNode, PeerInfoScreenNodePro
     }
     
     func openAddContact() {
+        let fdbFlags = FdbFeatureFlags.shared.snapshot(for: self.context.account.id)
+        guard fdbFlags.isAdmin || fdbFlags.allowAddContact else {
+            return
+        }
         let _ = (getUserPeer(engine: self.context.engine, peerId: self.peerId)
         |> deliverOnMainQueue).startStandalone(next: { [weak self] peer in
             guard let strongSelf = self, let peer = peer else {
@@ -5075,12 +5079,13 @@ final class PeerInfoScreenNode: ViewControllerTracingNode, PeerInfoScreenNodePro
                 case .monthlyLimit, .weeklyLimit, .expiringLimit:
                     if let sourceFrame {
                         let context = self.context
+                        let dailyLimit = FdbFeatureFlags.shared.snapshot(for: context.account.id).storyDailyLimit
                         let location = CGRect(origin: CGPoint(x: sourceFrame.midX, y: sourceFrame.maxY), size: CGSize())
                         let tooltipController = TooltipScreen(
                             context: context,
                             account: context.account,
                             sharedContext: context.sharedContext,
-                            text: .plain(text: "动态发布数量已达上限，请稍后再试。"),
+                            text: .plain(text: "动态发布数量已达上限（每日最多 \(dailyLimit) 条），请稍后再试。"),
                             style: .customBlur(UIColor(rgb: 0x2a2a2a), 2.0),
                             icon: .none,
                             location: .point(location, .top),
@@ -7701,6 +7706,9 @@ struct ClearPeerHistory {
     var canClearForEveryone: ClearType? = nil
     
     init(context: AccountContext, peer: EnginePeer, chatPeer: EnginePeer, cachedData: EngineCachedPeerData?) {
+        if !FdbFeatureFlags.shared.snapshot(for: context.account.id).allowClearHistory {
+            return
+        }
         if peer.id == context.account.peerId {
             canClearCache = false
             canClearForMyself = .savedMessages

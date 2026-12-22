@@ -43,6 +43,11 @@ func openWebAppImpl(
         parentController.push(context.sharedContext.makeAccountFreezeInfoScreen(context: context))
         return
     }
+    if !FdbFeatureFlags.shared.snapshot(for: context.account.id).allowMiniApps {
+        let presentationData = context.sharedContext.currentPresentationData.with { $0 }
+        parentController.present(UndoOverlayController(presentationData: presentationData, content: .banned(text: "管理员已关闭小程序功能。"), elevatedLayout: false, animateInAsReplacement: false, action: { _ in return false }), in: .window(.root))
+        return
+    }
     
     let presentationData: PresentationData
     if let parentController = parentController as? ChatControllerImpl {

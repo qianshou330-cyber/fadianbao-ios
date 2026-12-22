@@ -8,7 +8,7 @@ import AccountContext
 import ChatPresentationInterfaceState
 import ChatNavigationButton
 
-func leftNavigationButtonForChatInterfaceState(_ presentationInterfaceState: ChatPresentationInterfaceState, subject: ChatControllerSubject?, strings: PresentationStrings, currentButton: ChatNavigationButton?, target: Any?, selector: Selector?) -> ChatNavigationButton? {
+func leftNavigationButtonForChatInterfaceState(_ presentationInterfaceState: ChatPresentationInterfaceState, subject: ChatControllerSubject?, strings: PresentationStrings, currentButton: ChatNavigationButton?, target: Any?, selector: Selector?, allowClearHistory: Bool = true) -> ChatNavigationButton? {
     if let _ = presentationInterfaceState.interfaceState.selectionState {
         if case .messageOptions = presentationInterfaceState.subject {
             return nil
@@ -20,7 +20,7 @@ func leftNavigationButtonForChatInterfaceState(_ presentationInterfaceState: Cha
             return nil
         }
         if let currentButton = currentButton, currentButton.action == .clearHistory {
-            return currentButton
+            return allowClearHistory ? currentButton : nil
         } else if let peer = presentationInterfaceState.renderedPeer?.peer {
             let canClear: Bool
             var title = strings.Conversation_ClearAll
@@ -47,6 +47,9 @@ func leftNavigationButtonForChatInterfaceState(_ presentationInterfaceState: Cha
             }
             
             if canClear {
+                if !allowClearHistory {
+                    return nil
+                }
                 let buttonItem = UIBarButtonItem(title: strings.Conversation_ClearAll, style: .plain, target: target, action: selector)
                 buttonItem.accessibilityLabel = title
                 return ChatNavigationButton(action: .clearHistory, buttonItem: buttonItem)

@@ -74,6 +74,7 @@ public class ContactsController: ViewController {
     private var authorizationDisposable: Disposable?
     private var selectionDisposable: Disposable?
     private var actionDisposable = MetaDisposable()
+    private var fdbFlagsObserver: NSObjectProtocol?
     private let sortOrderPromise = Promise<ContactsSortOrder>()
     private let isInVoiceOver = ValuePromise<Bool>(false)
     
@@ -122,8 +123,13 @@ public class ContactsController: ViewController {
         
         self.navigationItem.leftBarButtonItem = UIBarButtonItem(customDisplayNode: self.sortButton)
         self.navigationItem.leftBarButtonItem?.accessibilityLabel = self.presentationData.strings.Contacts_Sort
-        self.navigationItem.rightBarButtonItem = UIBarButtonItem(image: PresentationResourcesRootController.navigationAddIcon(self.presentationData.theme), style: .plain, target: self, action: #selector(self.addPressed))
-        self.navigationItem.rightBarButtonItem?.accessibilityLabel = self.presentationData.strings.Contacts_VoiceOver_AddContact
+        let initialFdbFlags = FdbFeatureFlags.shared.snapshot(for: context.account.id)
+        if initialFdbFlags.isAdmin || initialFdbFlags.allowAddContact {
+            self.navigationItem.rightBarButtonItem = UIBarButtonItem(image: PresentationResourcesRootController.navigationAddIcon(self.presentationData.theme), style: .plain, target: self, action: #selector(self.addPressed))
+            self.navigationItem.rightBarButtonItem?.accessibilityLabel = self.presentationData.strings.Contacts_VoiceOver_AddContact
+        } else {
+            self.navigationItem.rightBarButtonItem = nil
+        }
         
         self.scrollToTop = { [weak self] in
             if let strongSelf = self {
@@ -180,6 +186,15 @@ public class ContactsController: ViewController {
         }
         
         self.sortButton.addTarget(self, action: #selector(self.sortPressed), forControlEvents: .touchUpInside)
+        self.fdbFlagsObserver = NotificationCenter.default.addObserver(forName: FdbFeatureFlags.didUpdateNotification, object: nil, queue: .main) { [weak self] _ in
+            guard let self else {
+                return
+            }
+            self.updateThemeAndStrings()
+            if self.isNodeLoaded {
+                self.requestLayout(transition: .immediate)
+            }
+        }
     }
     
     required public init(coder aDecoder: NSCoder) {
@@ -187,6 +202,9 @@ public class ContactsController: ViewController {
     }
     
     deinit {
+        if let observer = self.fdbFlagsObserver {
+            NotificationCenter.default.removeObserver(observer)
+        }
         self.presentationDataDisposable?.dispose()
         self.authorizationDisposable?.dispose()
         self.actionDisposable.dispose()
@@ -205,9 +223,12 @@ public class ContactsController: ViewController {
             self.tabBarItem.animationName = nil
         }
         self.navigationItem.backBarButtonItem = UIBarButtonItem(title: self.presentationData.strings.Common_Back, style: .plain, target: nil, action: nil)
-        if self.navigationItem.rightBarButtonItem != nil {
+        let fdbFlags = FdbFeatureFlags.shared.snapshot(for: self.context.account.id)
+        if fdbFlags.isAdmin || fdbFlags.allowAddContact {
             self.navigationItem.rightBarButtonItem = UIBarButtonItem(image: PresentationResourcesRootController.navigationAddIcon(self.presentationData.theme), style: .plain, target: self, action: #selector(self.addPressed))
             self.navigationItem.rightBarButtonItem?.accessibilityLabel = self.presentationData.strings.Contacts_VoiceOver_AddContact
+        } else {
+            self.navigationItem.rightBarButtonItem = nil
         }
     }
     
@@ -316,6 +337,10 @@ public class ContactsController: ViewController {
         
         self.contactsNode.requestAddContact = { [weak self] phoneNumber in
             if let strongSelf = self {
+                let fdbFlags = FdbFeatureFlags.shared.snapshot(for: strongSelf.context.account.id)
+                guard fdbFlags.isAdmin || fdbFlags.allowAddContact else {
+                    return
+                }
                 strongSelf.view.endEditing(true)
                 strongSelf.context.sharedContext.openAddContact(context: strongSelf.context, peer: nil, firstName: "", lastName: "", phoneNumber: phoneNumber, label: defaultContactLabel, present: { [weak self] controller, arguments in
                     self?.present(controller, in: .window(.root), with: arguments)
@@ -619,6 +644,10 @@ public class ContactsController: ViewController {
     }
     
     @objc func addPressed() {
+        let fdbFlags = FdbFeatureFlags.shared.snapshot(for: self.context.account.id)
+        guard fdbFlags.isAdmin || fdbFlags.allowAddContact else {
+            return
+        }
         let _ = (DeviceAccess.authorizationStatus(subject: .contacts)
         |> take(1)
         |> deliverOnMainQueue).start(next: { [weak self] status in
@@ -676,6 +705,10 @@ public class ContactsController: ViewController {
     }
     
     override public func tabBarItemContextAction(sourceView: ContextExtractedContentContainingView, gesture: ContextGesture) {
+        let fdbFlags = FdbFeatureFlags.shared.snapshot(for: self.context.account.id)
+        guard fdbFlags.isAdmin || fdbFlags.allowAddContact else {
+            return
+        }
         var items: [ContextMenuItem] = []
         items.append(.action(ContextMenuActionItem(text: self.presentationData.strings.Contacts_AddContact, icon: { theme in
             return generateTintedImage(image: UIImage(bundleImageName: "Chat/Context Menu/AddUser"), color: theme.contextMenu.primaryColor)

@@ -158,7 +158,8 @@ func titlePanelForChatPresentationInterfaceState(_ chatPresentationInterfaceStat
     if !chatPresentationInterfaceState.peerIsBlocked && !inhibitTitlePanelDisplay, let contactStatus = chatPresentationInterfaceState.contactStatus {
         if let peerStatusSettings = contactStatus.peerStatusSettings {
             if !peerStatusSettings.flags.isEmpty {
-                if contactStatus.canAddContact && peerStatusSettings.contains(.canAddContact) {
+                let fdbFlags = FdbFeatureFlags.shared.snapshot(for: context.account.id)
+                if (fdbFlags.isAdmin || fdbFlags.allowAddContact) && contactStatus.canAddContact && peerStatusSettings.contains(.canAddContact) {
                     displayActionsPanel = true
                 } else if peerStatusSettings.contains(.canReport) || peerStatusSettings.contains(.canBlock) || peerStatusSettings.contains(.autoArchived) {
                     displayActionsPanel = true

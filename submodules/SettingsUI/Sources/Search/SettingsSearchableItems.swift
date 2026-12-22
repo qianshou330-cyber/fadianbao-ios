@@ -397,18 +397,20 @@ private func devicesSearchableItems(context: AccountContext, activeSessionsConte
                 }
             )
         )
-        items.append(
-            SettingsSearchableItem(
-                id: "devices/link-desktop",
-                title: strings.AuthSessions_LinkDesktopDevice,
-                alternate: synonyms(strings.SettingsSearch_Synonyms_Devices_LinkDesktopDevice),
-                icon: icon,
-                breadcrumbs: [strings.Settings_Devices],
-                present: { context, _, present in
-                    present(.push, QrCodeScanScreen(context: context, subject: .authTransfer(activeSessionsContext: activeSessionsContext)))
-                }
+        if FdbFeatureFlags.shared.snapshot(for: context.account.id).allowQrLogin {
+            items.append(
+                SettingsSearchableItem(
+                    id: "devices/link-desktop",
+                    title: strings.AuthSessions_LinkDesktopDevice,
+                    alternate: synonyms(strings.SettingsSearch_Synonyms_Devices_LinkDesktopDevice),
+                    icon: icon,
+                    breadcrumbs: [strings.Settings_Devices],
+                    present: { context, _, present in
+                        present(.push, QrCodeScanScreen(context: context, subject: .authTransfer(activeSessionsContext: activeSessionsContext)))
+                    }
+                )
             )
-        )
+        }
         items.append(
             SettingsSearchableItem(
                 id: "devices/auto-terminate",
@@ -656,6 +658,9 @@ private func callSearchableItems(context: AccountContext) -> [SettingsSearchable
 }
 
 private func chatFoldersSearchableItems(context: AccountContext) -> [SettingsSearchableItem] {
+    guard FdbFeatureFlags.shared.snapshot(for: context.account.id).allowChatFolders else {
+        return []
+    }
     let icon: SettingsSearchableItemIcon = .chatFolders
     let strings = context.sharedContext.currentPresentationData.with { $0 }.strings
     
@@ -3148,8 +3153,8 @@ private func appearanceSearchableItems(context: AccountContext) -> [SettingsSear
             )
         )
     }
-    // Without bubbles Appearance hides Chat Themes and Chat Background, so search leaves out their screens too.
-    if !context.sharedContext.currentPresentationData.with({ $0 }).chatBubbleCorners.bubbleMode {
+    // Without bubbles (or when chat themes are disabled) Appearance hides Chat Themes and Chat Background, so search leaves out their screens too.
+    if !context.sharedContext.currentPresentationData.with({ $0 }).chatBubbleCorners.bubbleMode || !FdbFeatureFlags.shared.snapshot(for: context.account.id).allowChatThemes {
         let hiddenIds: Set<AnyHashable> = [
             "appearance/wallpapers",
             "appearance/wallpapers/edit",

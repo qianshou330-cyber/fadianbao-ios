@@ -336,7 +336,7 @@ private final class MediaCoverScreenComponent: Component {
                         generationTimestamp: playerState.generationTimestamp,
                         position: playerState.position,
                         minDuration: 1.0,
-                        maxDuration: storyMaxVideoDuration,
+                        maxDuration: storyMaxVideoDuration(context: component.context),
                         isPlaying: playerState.isPlaying,
                         tracks: visibleTracks,
                         isCollage: false,

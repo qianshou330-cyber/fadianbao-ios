@@ -317,7 +317,11 @@ final class ProfileAvatarSetup: ProfileActionHandler {
                     case let .video(video, coverImage, values, _, _):
                         if let coverImage {
                             resultImage = coverImage
-                            self?.uploadVideo(coverImage, video: video, values: values, markup: nil, mode: mode, uploadStatus: uploadStatusPromise)
+                            if FdbFeatureFlags.shared.snapshot(for: context.account.id).allowVideoAvatar {
+                                self?.uploadVideo(coverImage, video: video, values: values, markup: nil, mode: mode, uploadStatus: uploadStatusPromise)
+                            } else {
+                                self?.uploadPhoto(coverImage, mode: mode, uploadStatus: uploadStatusPromise)
+                            }
                         }
                         commit({})
                     default:

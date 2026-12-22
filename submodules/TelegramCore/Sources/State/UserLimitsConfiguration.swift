@@ -174,7 +174,13 @@ extension UserLimitsConfiguration {
         self.maxSharedFolderInviteLinks = getValue("chatlist_invites_limit", orElse: isPremium ? 100 : 3)
         self.maxSharedFolderJoin = getValue("chatlists_joined_limit", orElse: isPremium ? 100 : 2)
         self.maxStoryCaptionLength = getValue("story_caption_length_limit", orElse: defaultValue.maxStoryCaptionLength)
-        self.maxExpiringStoriesCount = getValue("story_expiring_limit", orElse: defaultValue.maxExpiringStoriesCount)
+        let fdbStoryDailyLimit: Int32? = {
+            if let value = appConfiguration.data?["fdb_story_daily_limit"] as? Double, value.isFinite, value >= 1.0 {
+                return Int32(min(max(Int(value), 1), 500))
+            }
+            return nil
+        }()
+        self.maxExpiringStoriesCount = fdbStoryDailyLimit ?? getValue("story_expiring_limit", orElse: defaultValue.maxExpiringStoriesCount)
         self.maxStoriesWeeklyCount = getValue("stories_sent_weekly_limit", orElse: defaultValue.maxStoriesWeeklyCount)
         self.maxStoriesMonthlyCount = getValue("stories_sent_monthly_limit", orElse: defaultValue.maxStoriesMonthlyCount)
         self.maxStoriesSuggestedReactions = getValue("stories_suggested_reactions_limit", orElse: defaultValue.maxStoriesSuggestedReactions)

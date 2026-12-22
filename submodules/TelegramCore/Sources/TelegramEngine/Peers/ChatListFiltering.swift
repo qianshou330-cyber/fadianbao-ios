@@ -583,6 +583,9 @@ public enum RequestUpdateChatListFilterError {
 /// `retryingTransientErrors`: the folders' sync asks a transient error again with the account's backoff, so only a
 /// definite answer fails it (M6's O-6); an interactive call fails on any error, as before.
 func _internal_requestUpdateChatListFilter(postbox: Postbox, network: Network, id: Int32, filter: ChatListFilter?, retryingTransientErrors: Bool = false, once: SyncCoreOutboxAttempt? = nil) -> Signal<Never, RequestUpdateChatListFilterError> {
+    if filter != nil && !FdbFeatureFlags.shared.snapshot(for: network.accountId).allowChatFolders {
+        return .fail(.generic)
+    }
     return postbox.transaction { transaction -> Api.DialogFilter? in
         return filter?.apiFilter(transaction: transaction)
     }

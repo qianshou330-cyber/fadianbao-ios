@@ -1886,6 +1886,7 @@ public final class ChatEntityKeyboardInputNode: ChatInputNode {
         if case .regular = layoutMetrics.widthClass, inputHeight > 0.0 && inputHeight < 100.0 {
             keyboardBottomInset = inputHeight + 15.0
         }
+        let allowStickersAndGif = FdbFeatureFlags.shared.snapshot(for: self.context.account.id).allowStickersAndGif
         let entityKeyboardSize = self.entityKeyboardView.update(
             transition: mappedTransition,
             component: AnyComponent(EntityKeyboardComponent(
@@ -1895,12 +1896,12 @@ public final class ChatEntityKeyboardInputNode: ChatInputNode {
                 containerInsets: UIEdgeInsets(top: self.isEmojiSearchActive ? -42.0 : 0.0, left: leftInset, bottom: keyboardBottomInset, right: rightInset),
                 topPanelInsets: UIEdgeInsets(top: 0.0, left: 5.0, bottom: 0.0, right: 5.0),
                 emojiContent: emojiContent,
-                stickerContent: stickerContent,
+                stickerContent: allowStickersAndGif ? stickerContent : nil,
                 maskContent: nil,
-                gifContent: gifContent?.component,
-                hasRecentGifs: gifContent?.hasRecentGifs ?? false,
-                availableGifSearchEmojies: self.currentInputData.availableGifSearchEmojies,
-                defaultToEmojiTab: self.defaultToEmojiTab,
+                gifContent: allowStickersAndGif ? gifContent?.component : nil,
+                hasRecentGifs: allowStickersAndGif ? (gifContent?.hasRecentGifs ?? false) : false,
+                availableGifSearchEmojies: allowStickersAndGif ? self.currentInputData.availableGifSearchEmojies : [],
+                defaultToEmojiTab: !allowStickersAndGif || self.defaultToEmojiTab,
                 externalTopPanelContainer: self.externalTopPanelContainerImpl,
                 externalBottomPanelContainer: nil,
                 externalTintMaskContainer: self.backgroundTintMaskContentView,

@@ -300,10 +300,12 @@ extension ChatControllerImpl {
             }
         }
         
+        let allowAddContactFdbFlags = FdbFeatureFlags.shared.snapshot(for: self.context.account.id)
+        let allowAddContactBanner = allowAddContactFdbFlags.isAdmin || allowAddContactFdbFlags.allowAddContact
         var didDisplayActionsPanel = false
         if let contactStatus = previousState.contactStatus, !contactStatus.isEmpty, let peerStatusSettings = contactStatus.peerStatusSettings {
             if !peerStatusSettings.flags.isEmpty {
-                if contactStatus.canAddContact && peerStatusSettings.contains(.canAddContact) {
+                if allowAddContactBanner && contactStatus.canAddContact && peerStatusSettings.contains(.canAddContact) {
                     didDisplayActionsPanel = true
                 } else if peerStatusSettings.contains(.canReport) || peerStatusSettings.contains(.canBlock) {
                     didDisplayActionsPanel = true
@@ -339,7 +341,7 @@ extension ChatControllerImpl {
         var displayActionsPanel = false
         if let contactStatus = contentData.state.contactStatus, !contactStatus.isEmpty, let peerStatusSettings = contactStatus.peerStatusSettings {
             if !peerStatusSettings.flags.isEmpty {
-                if contactStatus.canAddContact && peerStatusSettings.contains(.canAddContact) {
+                if allowAddContactBanner && contactStatus.canAddContact && peerStatusSettings.contains(.canAddContact) {
                     displayActionsPanel = true
                 } else if peerStatusSettings.contains(.canReport) || peerStatusSettings.contains(.canBlock) {
                     displayActionsPanel = true
@@ -586,6 +588,10 @@ extension ChatControllerImpl {
                             interfaceState = interfaceState.withUpdatedMediaRecordingMode(.audio)
                         }
                     }
+                }
+                
+                if !FdbFeatureFlags.shared.snapshot(for: self.context.account.id).allowVideoNotes {
+                    interfaceState = interfaceState.withUpdatedMediaRecordingMode(.audio)
                 }
                 
                 return interfaceState
@@ -2654,8 +2660,8 @@ extension ChatControllerImpl {
                 strongSelf.controllerInteraction?.displayUndo(.banned(text: "管理员已关闭发送语音消息功能。"))
                 return
             }
-            if isVideo && !fdbFlags.allowSendVideo {
-                strongSelf.controllerInteraction?.displayUndo(.banned(text: "管理员已关闭发送视频功能。"))
+            if isVideo && !fdbFlags.allowVideoNotes {
+                strongSelf.controllerInteraction?.displayUndo(.banned(text: "管理员已关闭发送视频消息功能。"))
                 return
             }
             
@@ -3064,6 +3070,20 @@ extension ChatControllerImpl {
             
             if bannedMediaInput {
                 strongSelf.controllerInteraction?.displayUndo(.universal(animation: "premium_unlock", scale: 1.0, colors: ["__allcolors__": UIColor(white: 1.0, alpha: 1.0)], title: nil, text: strongSelf.restrictedSendingContentsText(), customUndoText: nil, timeout: nil))
+                return
+            }
+            
+            let fdbFlags = FdbFeatureFlags.shared.snapshot(for: strongSelf.context.account.id)
+            if !fdbFlags.allowVideoNotes {
+                if strongSelf.presentationInterfaceState.interfaceState.mediaRecordingMode == .video {
+                    strongSelf.updateChatPresentationInterfaceState(interactive: true, {
+                        return $0.updatedInterfaceState({ current in
+                            return current.withUpdatedMediaRecordingMode(.audio)
+                        }).updatedShowWebView(false)
+                    })
+                } else {
+                    strongSelf.controllerInteraction?.displayUndo(.banned(text: "管理员已关闭发送视频消息功能。"))
+                }
                 return
             }
             

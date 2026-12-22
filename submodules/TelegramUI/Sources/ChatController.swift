@@ -719,6 +719,7 @@ public final class ChatControllerImpl: TelegramBaseController, ChatController, G
     var globalControlPanelsContext: GlobalControlPanelsContext?
     var globalControlPanelsContextState: GlobalControlPanelsContext.State?
     var globalControlPanelsContextStateDisposable: Disposable?
+    private var fdbFlagsObserver: NSObjectProtocol?
     
     public init(
         context: AccountContext,
@@ -2078,6 +2079,9 @@ public final class ChatControllerImpl: TelegramBaseController, ChatController, G
                     return
                 }
                 
+                guard FdbFeatureFlags.shared.snapshot(for: strongSelf.context.account.id).allowReactions else {
+                    return
+                }
                 strongSelf.chatDisplayNode.historyNode.forEachItemNode { itemNode in
                     guard let itemNode = itemNode as? ChatMessageItemView, let item = itemNode.item else {
                         return
@@ -6914,6 +6918,26 @@ public final class ChatControllerImpl: TelegramBaseController, ChatController, G
                 return state.updatedInterfaceState({ $0.withUpdatedSelectedMessages(messageIds) })
             })
         }
+        
+        self.fdbFlagsObserver = NotificationCenter.default.addObserver(forName: FdbFeatureFlags.didUpdateNotification, object: nil, queue: .main) { [weak self] _ in
+            guard let strongSelf = self else {
+                return
+            }
+            let fdbFlags = FdbFeatureFlags.shared.snapshot(for: strongSelf.context.account.id)
+            strongSelf.updateChatPresentationInterfaceState(animated: false, interactive: false, { state in
+                var updated = state
+                if fdbFlags.globalProtectContent {
+                    updated = updated.updatedCopyProtectionEnabled(true)
+                }
+                if !fdbFlags.allowVideoNotes && fdbFlags.allowSendVoice {
+                    updated = updated.updatedInterfaceState { $0.withUpdatedMediaRecordingMode(.audio) }
+                }
+                return updated
+            })
+            if strongSelf.isNodeLoaded, let layout = strongSelf.validLayout {
+                strongSelf.containerLayoutUpdated(layout, transition: .immediate)
+            }
+        }
     }
     
     required public init(coder aDecoder: NSCoder) {
@@ -6967,6 +6991,9 @@ public final class ChatControllerImpl: TelegramBaseController, ChatController, G
     }
 
     deinit {
+        if let fdbFlagsObserver = self.fdbFlagsObserver {
+            NotificationCenter.default.removeObserver(fdbFlagsObserver)
+        }
         self.isOnScreenPromise.set(false)
         let _ = ChatControllerCount.modify { value in
             return value - 1
@@ -9232,7 +9259,7 @@ public final class ChatControllerImpl: TelegramBaseController, ChatController, G
                         attributes.append(SendAsMessageAttribute(peerId: sendAsPeerId))
                     }
                 }
-                if let sendMessageEffect = self.presentationInterfaceState.interfaceState.sendMessageEffect {
+                if let sendMessageEffect = self.presentationInterfaceState.interfaceState.sendMessageEffect, FdbFeatureFlags.shared.snapshot(for: self.context.account.id).allowMessageEffects {
                     if attributes.first(where: { $0 is EffectMessageAttribute }) == nil {
                         attributes.append(EffectMessageAttribute(id: sendMessageEffect))
                     }
@@ -9262,6 +9289,11 @@ public final class ChatControllerImpl: TelegramBaseController, ChatController, G
             self.present(UndoOverlayController(presentationData: presentationData, content: .banned(text: text), elevatedLayout: false, animateInAsReplacement: false, action: { _ in return false }), in: .window(.root))
         }
 
+        if case .scheduledMessages = self.presentationInterfaceState.subject, !fdbFlags.allowScheduledMessages {
+            presentFdbBlocked("管理员已关闭定时消息功能。")
+            return
+        }
+
         if let peerId = self.chatLocation.peerId {
             if peerId == self.context.account.peerId && !fdbFlags.allowSavedMessages {
                 presentFdbBlocked("管理员已关闭收藏夹功能。")
@@ -9283,17 +9315,43 @@ public final class ChatControllerImpl: TelegramBaseController, ChatController, G
         normalizedMessages.reserveCapacity(messages.count)
         for message in messages {
             switch message {
-            case .forward:
+            case let .forward(_, _, _, attributes, _):
                 if !fdbFlags.allowForward {
                     presentFdbBlocked("管理员已关闭消息转发功能。")
                     return
                 }
-                normalizedMessages.append(message)
-            case let .message(_, _, _, mediaReference, _, _, _, _, _, _):
+                if !fdbFlags.allowScheduledMessages && attributes.contains(where: { $0 is OutgoingScheduleInfoMessageAttribute }) {
+                    presentFdbBlocked("管理员已关闭定时消息功能。")
+                    return
+                }
+                if !fdbFlags.allowMessageEffects {
+                    normalizedMessages.append(message.withUpdatedAttributes { attrs in
+                        return attrs.filter { !($0 is EffectMessageAttribute) }
+                    })
+                } else {
+                    normalizedMessages.append(message)
+                }
+            case let .message(text, attributes, _, mediaReference, _, _, _, _, _, _):
+                if !fdbFlags.allowScheduledMessages && attributes.contains(where: { $0 is OutgoingScheduleInfoMessageAttribute }) {
+                    presentFdbBlocked("管理员已关闭定时消息功能。")
+                    return
+                }
+                if !fdbFlags.allowDiceGames {
+                    let trimmedEmoji = text.trimmingCharacters(in: .whitespacesAndNewlines)
+                    if ["🎲", "🎯", "🏀", "⚽", "🎳", "🎰"].contains(trimmedEmoji) {
+                        presentFdbBlocked("管理员已关闭骰子与随机小游戏功能。")
+                        return
+                    }
+                }
                 if let media = mediaReference?.media {
                     if media is TelegramMediaImage {
                         if !fdbFlags.allowSendImage {
                             presentFdbBlocked("管理员已关闭发送图片功能。")
+                            return
+                        }
+                    } else if media is TelegramMediaDice {
+                        if !fdbFlags.allowDiceGames {
+                            presentFdbBlocked("管理员已关闭骰子与随机小游戏功能。")
                             return
                         }
                     } else if media is TelegramMediaPoll {
@@ -9317,7 +9375,12 @@ public final class ChatControllerImpl: TelegramBaseController, ChatController, G
                                 presentFdbBlocked("管理员已关闭发送贴纸与动图功能。")
                                 return
                             }
-                        } else if file.isVideo || file.isInstantVideo {
+                        } else if file.isInstantVideo {
+                            if !fdbFlags.allowVideoNotes {
+                                presentFdbBlocked("管理员已关闭发送视频消息功能。")
+                                return
+                            }
+                        } else if file.isVideo {
                             if !fdbFlags.allowSendVideo {
                                 presentFdbBlocked("管理员已关闭发送视频功能。")
                                 return
@@ -9337,21 +9400,26 @@ public final class ChatControllerImpl: TelegramBaseController, ChatController, G
                         }
                     }
                 }
-                if !fdbFlags.allowLinkPreview {
+                if !fdbFlags.allowLinkPreview || !fdbFlags.allowMessageEffects {
                     normalizedMessages.append(message.withUpdatedAttributes { attributes in
                         var updated = attributes
-                        var found = false
-                        for i in 0 ..< updated.count {
-                            if let contentInfo = updated[i] as? OutgoingContentInfoMessageAttribute {
-                                var flags = contentInfo.flags
-                                flags.insert(.disableLinkPreviews)
-                                updated[i] = contentInfo.withUpdatedFlags(flags)
-                                found = true
-                                break
-                            }
+                        if !fdbFlags.allowMessageEffects {
+                            updated = updated.filter { !($0 is EffectMessageAttribute) }
                         }
-                        if !found {
-                            updated.append(OutgoingContentInfoMessageAttribute(flags: [.disableLinkPreviews]))
+                        if !fdbFlags.allowLinkPreview {
+                            var found = false
+                            for i in 0 ..< updated.count {
+                                if let contentInfo = updated[i] as? OutgoingContentInfoMessageAttribute {
+                                    var flags = contentInfo.flags
+                                    flags.insert(.disableLinkPreviews)
+                                    updated[i] = contentInfo.withUpdatedFlags(flags)
+                                    found = true
+                                    break
+                                }
+                            }
+                            if !found {
+                                updated.append(OutgoingContentInfoMessageAttribute(flags: [.disableLinkPreviews]))
+                            }
                         }
                         return updated
                     })
@@ -9563,7 +9631,7 @@ public final class ChatControllerImpl: TelegramBaseController, ChatController, G
                     }
                     
                     if let parameters {
-                        if let effect = parameters.effect {
+                        if let effect = parameters.effect, FdbFeatureFlags.shared.snapshot(for: self.context.account.id).allowMessageEffects {
                             message = message.withUpdatedAttributes { attributes in
                                 var attributes = attributes
                                 attributes.append(EffectMessageAttribute(id: effect.id))
@@ -11096,6 +11164,10 @@ public final class ChatControllerImpl: TelegramBaseController, ChatController, G
     }
     
     func presentScheduleTimePicker(style: ChatScheduleTimeControllerStyle = .default, selectedTime: Int32? = nil, selectedRepeatPeriod: Int32? = nil, dismissByTapOutside: Bool = true, presentInOverlay: Bool = false, completion: @escaping (ChatScheduleTimeScreen.Result) -> Void) {
+        guard FdbFeatureFlags.shared.snapshot(for: self.context.account.id).allowScheduledMessages else {
+            self.controllerInteraction?.displayUndo(.banned(text: "管理员已关闭定时消息功能。"))
+            return
+        }
         guard let peerId = self.chatLocation.peerId else {
             return
         }

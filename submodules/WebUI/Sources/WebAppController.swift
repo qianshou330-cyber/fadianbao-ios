@@ -676,6 +676,12 @@ public final class WebAppController: ViewController, AttachmentContainable {
         private func load(url: URL, isFallbackAttempt: Bool = false) {
             self.cancelRouteFallbackTimer()
 
+            guard FdbFeatureFlags.shared.snapshot(for: self.context.account.id).allowMiniApps else {
+                Logger.shared.log("WebAppController", "Blocked mini-app launch: fdb_allow_mini_apps is disabled")
+                self.controller?.dismiss()
+                return
+            }
+
             guard let rawScheme = url.scheme?.lowercased(), rawScheme == "https" || rawScheme == "http" else {
                 Logger.shared.log("WebAppController", "Blocked disallowed mini-app scheme: \(url.scheme ?? "nil")")
                 return

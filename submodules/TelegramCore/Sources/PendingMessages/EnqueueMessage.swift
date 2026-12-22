@@ -953,9 +953,34 @@ func enqueueMessages(transaction: Transaction, account: Account, peerId: PeerId,
     
     var localGroupingKeyBySourceKey: [Int64: Int64] = [:]
     
+    let fdbFlags = FdbFeatureFlags.shared.snapshot(for: account.id)
     var updatedMessages: [(Bool, EnqueueMessage)] = []
     outer: for (transformedMedia, message) in messages {
+        if !fdbFlags.allowScheduledMessages && message.attributes.contains(where: { $0 is OutgoingScheduleInfoMessageAttribute }) {
+            continue outer
+        }
         var updatedMessage = message
+        if !fdbFlags.allowMessageEffects && updatedMessage.attributes.contains(where: { $0 is EffectMessageAttribute }) {
+            updatedMessage = updatedMessage.withUpdatedAttributes { attributes in
+                return attributes.filter { !($0 is EffectMessageAttribute) }
+            }
+        }
+        if case let .message(text, _, _, mediaReference, _, _, _, _, _, _) = updatedMessage {
+            if !fdbFlags.allowDiceGames {
+                if mediaReference?.media is TelegramMediaDice {
+                    continue outer
+                }
+                if mediaReference == nil {
+                    let trimmedDice = text.trimmingCharacters(in: .whitespacesAndNewlines)
+                    if trimmedDice == "🎲" || trimmedDice == "🎯" || trimmedDice == "🏀" || trimmedDice == "⚽" || trimmedDice == "⚽️" || trimmedDice == "🎰" || trimmedDice == "🎳" {
+                        continue outer
+                    }
+                }
+            }
+            if !fdbFlags.allowVideoNotes, let file = mediaReference?.media as? TelegramMediaFile, file.isInstantVideo {
+                continue outer
+            }
+        }
         if transformGroupingKeysWithPeerId {
             updatedMessage = updatedMessage.withUpdatedGroupingKey { groupingKey -> Int64? in
                 if let groupingKey = groupingKey {
@@ -966,7 +991,7 @@ func enqueueMessages(transaction: Transaction, account: Account, peerId: PeerId,
             }
         }
         
-        switch message {
+        switch updatedMessage {
             case let .message(_, attributes, _, _, threadId, replyToMessageId, _, _, _, _):
                 if let replyToMessageId = replyToMessageId, (replyToMessageId.messageId.peerId != peerId && peerId.namespace == Namespaces.Peer.SecretChat), let replyMessage = transaction.getMessage(replyToMessageId.messageId) {
                     var canBeForwarded = true

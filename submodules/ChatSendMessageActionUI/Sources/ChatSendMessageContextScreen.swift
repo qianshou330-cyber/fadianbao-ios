@@ -506,6 +506,9 @@ final class ChatSendMessageContextScreenComponent: Component {
                 if sendMessage.isMonoforum {
                     canSchedule = false
                 }
+                if !FdbFeatureFlags.shared.snapshot(for: component.context.account.id).allowScheduledMessages {
+                    canSchedule = false
+                }
                 canMakePaidContent = sendMessage.canMakePaidContent
                 currentPrice = sendMessage.currentPrice
             case .editMessage:
@@ -872,7 +875,7 @@ final class ChatSendMessageContextScreenComponent: Component {
             )
             let sourceMessageItemFrame = CGRect(origin: CGPoint(x: localSourceTextInputViewFrame.minX - sourceMessageTextInsets.left, y: localSourceTextInputViewFrame.minY - 2.0), size: messageItemSize)
             
-            if let reactionItems = component.reactionItems, !reactionItems.isEmpty {
+            if FdbFeatureFlags.shared.snapshot(for: component.context.account.id).allowMessageEffects, let reactionItems = component.reactionItems, !reactionItems.isEmpty {
                 let reactionContextNode: ReactionContextNode
                 if let current = self.reactionContextNode {
                     reactionContextNode = current

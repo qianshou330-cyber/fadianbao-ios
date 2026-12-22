@@ -1422,6 +1422,12 @@ final class ProfileScreenComponent: Component {
                     for row in section.rows {
                         switch row {
                         case let .action(action):
+                            if case .addToContacts = action {
+                                let fdbFlags = FdbFeatureFlags.shared.snapshot(for: component.context.account.id)
+                                if !fdbFlags.isAdmin && !fdbFlags.allowAddContact {
+                                    continue
+                                }
+                            }
                             rows.append(contentsOf: ProfileScreenComponent.actionRows([action], encryptionKeyImage: encryptionKeyImage, strings: environment.strings, colors: .textSentinels, fontSize: component.presentationData.listsFontSize.itemListBaseFontSize))
                             actionRowActions[ProfileScreenComponent.rowId(action)] = profileActionRowAction(action)
                         case let .info(info):

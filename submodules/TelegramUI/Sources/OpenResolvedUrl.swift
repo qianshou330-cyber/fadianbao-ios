@@ -976,8 +976,12 @@ func openResolvedUrlImpl(
                 }
             }
         case let .compose(section):
+            let fdbFlags = FdbFeatureFlags.shared.snapshot(for: context.account.id)
             switch section {
             case .contact:
+                guard fdbFlags.isAdmin || fdbFlags.allowAddContact else {
+                    break
+                }
                 context.sharedContext.openAddContact(
                     context: context,
                     peer: nil,
@@ -994,6 +998,9 @@ func openResolvedUrlImpl(
                     completed: {}
                 )
             case .group:
+                guard fdbFlags.allowCreateGroup else {
+                    break
+                }
                 let controller = context.sharedContext.makeContactMultiselectionController(ContactMultiselectionControllerParams(context: context, mode: .groupCreation(isCall: false), onlyWriteable: true))
                 navigationController?.pushViewController(controller)
                 let _ = (controller.result
@@ -1012,6 +1019,9 @@ func openResolvedUrlImpl(
                     navigationController?.pushViewController(createGroup)
                 })
         case .channel:
+            guard fdbFlags.allowCreateChannel else {
+                break
+            }
             let controller = createChannelController(context: context)
             navigationController?.pushViewController(controller)
         default:

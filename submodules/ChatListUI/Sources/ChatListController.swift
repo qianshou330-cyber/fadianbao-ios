@@ -5587,7 +5587,7 @@ public class ChatListControllerImpl: TelegramBaseController, ChatListController,
                         }))
                     }
                     
-                    if canClear {
+                    if canClear && FdbFeatureFlags.shared.snapshot(for: strongSelf.context.account.id).allowClearHistory {
                         let beginClear: (InteractiveHistoryClearingType) -> Void = { type in
                             guard let strongSelf = self else {
                                 return

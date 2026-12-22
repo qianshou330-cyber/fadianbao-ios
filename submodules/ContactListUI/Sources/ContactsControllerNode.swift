@@ -363,8 +363,15 @@ final class ContactsControllerNode: ASDisplayNode, ASGestureRecognizerDelegate {
                 )
             }
         }
+        let fdbFlags = FdbFeatureFlags.shared.snapshot(for: self.context.account.id)
+        let allowAddContact = fdbFlags.isAdmin || fdbFlags.allowAddContact
         let leftButton = buttons.left.map(makeButton)
-        let rightButtons = buttons.right.map(makeButton)
+        let rightButtons = buttons.right.filter { button in
+            if case .add = button {
+                return allowAddContact
+            }
+            return true
+        }.map(makeButton)
         
         var backPressed: (() -> Void)?
         if self.controller?.mode == .navigation {

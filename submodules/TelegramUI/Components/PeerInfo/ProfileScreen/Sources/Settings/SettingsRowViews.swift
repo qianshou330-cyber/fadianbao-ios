@@ -143,7 +143,7 @@ enum SettingsRowBuilder {
                 case let .bot(settingsBot):
                     // Today's bot rows: the app's settings icon (loaded by the view), its short name, "NEW" while not
                     // activated or showing its disclaimer.
-                    guard let bot = bots.first(where: { $0.peer.id.id._internalGetInt64Value() == settingsBot.id }) else {
+                    guard fdbFlags.allowMiniApps, let bot = bots.first(where: { $0.peer.id.id._internalGetInt64Value() == settingsBot.id }) else {
                         continue
                     }
                     let id = "bot_\(settingsBot.id)"
@@ -184,13 +184,15 @@ enum SettingsRowBuilder {
                     case .empty:
                         text = ""
                     case .addDevice:
-                        text = strings.Settings_AddDevice
+                        text = fdbFlags.allowQrLogin ? strings.Settings_AddDevice : ""
                     case let .count(count):
                         text = "\(count)"
                     }
                     cardRows.append(disclosure("devices", icon: PresentationResourcesSettings.devices, title: strings.Settings_Devices, value: text.isEmpty ? .none : .text(text), destination: .devices))
                 case .chatFolders:
-                    cardRows.append(disclosure("chatFolders", icon: PresentationResourcesSettings.chatFolders, title: strings.Settings_ChatFolders, destination: .chatFolders))
+                    if fdbFlags.allowChatFolders {
+                        cardRows.append(disclosure("chatFolders", icon: PresentationResourcesSettings.chatFolders, title: strings.Settings_ChatFolders, destination: .chatFolders))
+                    }
                 case let .notifications(warning):
                     cardRows.append(disclosure("notifications", icon: PresentationResourcesSettings.notifications, title: strings.Settings_NotificationsAndSounds, value: warning ? .roundBadge("!", theme.list.itemDestructiveColor) : .none, valueAccessibilityText: warning ? strings.VoiceOver_TabBar_AttentionRequired : nil, destination: .notificationsAndSounds))
                 case .privacy:

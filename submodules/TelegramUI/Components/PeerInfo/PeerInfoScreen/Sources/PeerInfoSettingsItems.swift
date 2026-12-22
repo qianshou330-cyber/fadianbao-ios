@@ -124,7 +124,7 @@ func settingsItems(data: PeerInfoScreenData?, context: AccountContext, presentat
     }
     
     var appIndex = 1000
-    if let settings = data.globalSettings {
+    if fdbFlags.allowMiniApps, let settings = data.globalSettings {
         for bot in settings.bots {
             let fallbackIcon = PresentationResourcesSettings.miniApp
             let iconSignal: Signal<UIImage?, NoError>?
@@ -179,7 +179,7 @@ func settingsItems(data: PeerInfoScreenData?, context: AccountContext, presentat
     
     let devicesLabel: String
     if let settings = data.globalSettings, let otherSessionsCount = settings.otherSessionsCount {
-        if settings.enableQRLogin {
+        if settings.enableQRLogin && fdbFlags.allowQrLogin {
             devicesLabel = otherSessionsCount == 0 ? presentationData.strings.Settings_AddDevice : "\(otherSessionsCount + 1)"
         } else {
             devicesLabel = otherSessionsCount == 0 ? "" : "\(otherSessionsCount + 1)"
@@ -191,9 +191,11 @@ func settingsItems(data: PeerInfoScreenData?, context: AccountContext, presentat
     items[.shortcuts]!.append(PeerInfoScreenDisclosureItem(id: 3, label: .text(devicesLabel), text: presentationData.strings.Settings_Devices, icon: PresentationResourcesSettings.devices, action: {
         interaction.openSettings(.devices)
     }))
-    items[.shortcuts]!.append(PeerInfoScreenDisclosureItem(id: 4, text: presentationData.strings.Settings_ChatFolders, icon: PresentationResourcesSettings.chatFolders, action: {
-        interaction.openSettings(.chatFolders)
-    }))
+    if fdbFlags.allowChatFolders {
+        items[.shortcuts]!.append(PeerInfoScreenDisclosureItem(id: 4, text: presentationData.strings.Settings_ChatFolders, icon: PresentationResourcesSettings.chatFolders, action: {
+            interaction.openSettings(.chatFolders)
+        }))
+    }
     
     #if targetEnvironment(simulator)
     let fdbSuppressSimWarning = !(ProcessInfo.processInfo.environment["FDB_SIM_DEMO_SCREEN"] ?? "").isEmpty

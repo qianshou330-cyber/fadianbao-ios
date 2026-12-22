@@ -55,7 +55,8 @@ final class ProfileStoryPostHandler: ProfileActionHandler {
             case .available, .premiumRequired, .unknownLimit:
                 self.openCamera(peerId: peerId)
             case .monthlyLimit, .weeklyLimit, .expiringLimit:
-                self.showLimitTooltip(sourceView: sourceView, text: "动态发布数量已达上限，请稍后再试。")
+                let dailyLimit = FdbFeatureFlags.shared.snapshot(for: context.account.id).storyDailyLimit
+                self.showLimitTooltip(sourceView: sourceView, text: "动态发布数量已达上限（每日最多 \(dailyLimit) 条），请稍后再试。")
             case .channelBoostRequired:
                 self.showLimitTooltip(sourceView: sourceView, text: "当前暂不支持在此发布动态。")
             }

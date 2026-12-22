@@ -4943,6 +4943,7 @@ public func avatarMediaPickerController(
                 mainButtonState = AttachmentMainButtonState(text: presentationData.strings.MediaPicker_RemovePhoto, font: .regular, background: .color(.clear), textColor: presentationData.theme.actionSheet.destructiveActionTextColor, isVisible: true, progress: .none, isEnabled: true, hasShimmer: false)
             }
             
+            let allowVideoAvatar = FdbFeatureFlags.shared.snapshot(for: context.account.id).allowVideoAvatar
             let mediaPickerController = MediaPickerScreenImpl(
                 context: context,
                 updatedPresentationData: updatedPresentationData,
@@ -4951,7 +4952,7 @@ public func avatarMediaPickerController(
                 threadTitle: nil,
                 chatLocation: nil,
                 bannedSendPhotos: nil,
-                bannedSendVideos: nil,
+                bannedSendVideos: allowVideoAvatar ? nil : (Int32.max, false),
                 subject: .assets(nil, .createAvatar(mode: peerType)),
                 mainButtonState: mainButtonState,
                 mainButtonAction: { [weak controller] in
@@ -4962,6 +4963,10 @@ public func avatarMediaPickerController(
             mediaPickerController.showsAvatarEmojiEntry = allowsEmojiAvatar
             mediaPickerController.customSelection = { controller, result in
                 if let result = result as? PHAsset {
+                    if result.mediaType == .video && !FdbFeatureFlags.shared.snapshot(for: context.account.id).allowVideoAvatar {
+                        controller.present(textAlertController(context: context, updatedPresentationData: updatedPresentationData, title: nil, text: "管理员已关闭视频头像功能，请选择静态图片。", actions: [TextAlertAction(type: .defaultAction, title: presentationData.strings.Common_OK, action: {})]), in: .window(.root))
+                        return
+                    }
                     controller.updateHiddenMediaId(result.localIdentifier)
                     if let transitionView = controller.transitionView(for: result.localIdentifier, snapshot: false) {
                         let transitionOut: (Bool?) -> (UIView, CGRect)? = { isNew in

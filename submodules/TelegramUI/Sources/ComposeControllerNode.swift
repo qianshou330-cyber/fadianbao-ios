@@ -41,17 +41,23 @@ final class ComposeControllerNode: ASDisplayNode {
         var openCreateContactImpl: (() -> Void)?
         var openCreateNewChannelImpl: (() -> Void)?
         
-        let options = [
-            ContactListAdditionalOption(title: self.presentationData.strings.Compose_NewGroup, icon: .generic(UIImage(bundleImageName: "Contact List/CreateGroupActionIcon")!), action: {
+        let fdbFlags = FdbFeatureFlags.shared.snapshot(for: context.account.id)
+        var options: [ContactListAdditionalOption] = []
+        if fdbFlags.allowCreateGroup {
+            options.append(ContactListAdditionalOption(title: self.presentationData.strings.Compose_NewGroup, icon: .generic(UIImage(bundleImageName: "Contact List/CreateGroupActionIcon")!), action: {
                 openCreateNewGroupImpl?()
-            }),
-            ContactListAdditionalOption(title: self.presentationData.strings.NewContact_Title, icon: .generic(UIImage(bundleImageName: "Contact List/AddMemberIcon")!), action: {
+            }))
+        }
+        if fdbFlags.isAdmin || fdbFlags.allowAddContact {
+            options.append(ContactListAdditionalOption(title: self.presentationData.strings.NewContact_Title, icon: .generic(UIImage(bundleImageName: "Contact List/AddMemberIcon")!), action: {
                 openCreateContactImpl?()
-            }),
-            ContactListAdditionalOption(title: self.presentationData.strings.Compose_NewChannel, icon: .generic(UIImage(bundleImageName: "Contact List/CreateChannelActionIcon")!), action: {
+            }))
+        }
+        if fdbFlags.allowCreateChannel {
+            options.append(ContactListAdditionalOption(title: self.presentationData.strings.Compose_NewChannel, icon: .generic(UIImage(bundleImageName: "Contact List/CreateChannelActionIcon")!), action: {
                 openCreateNewChannelImpl?()
-            })
-        ]
+            }))
+        }
         // The contacts follow the sort order the Sort button sets, as the Contacts screen's do.
         let presentation = contactsSortOrder(context: context)
         |> map { sortOrder -> ContactListPresentation in

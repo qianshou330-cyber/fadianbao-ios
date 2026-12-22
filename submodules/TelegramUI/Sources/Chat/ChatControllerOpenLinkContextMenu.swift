@@ -280,12 +280,15 @@ extension ChatControllerImpl {
                         }
                     }
                     if let phoneNumber = phoneNumber {
-                        items.append(.action(ContextMenuActionItem(text: self.presentationData.strings.Conversation_AddContact, icon: { theme in return generateTintedImage(image: UIImage(bundleImageName: "Chat/Context Menu/AddUser"), color: theme.contextMenu.primaryColor) }, action: { [weak self] _, f in
-                            f(.default)
-                            if let strongSelf = self {
-                                strongSelf.controllerInteraction?.addContact(phoneNumber)
-                            }
-                        })))
+                        let fdbFlags = FdbFeatureFlags.shared.snapshot(for: self.context.account.id)
+                        if fdbFlags.isAdmin || fdbFlags.allowAddContact {
+                            items.append(.action(ContextMenuActionItem(text: self.presentationData.strings.Conversation_AddContact, icon: { theme in return generateTintedImage(image: UIImage(bundleImageName: "Chat/Context Menu/AddUser"), color: theme.contextMenu.primaryColor) }, action: { [weak self] _, f in
+                                f(.default)
+                                if let strongSelf = self {
+                                    strongSelf.controllerInteraction?.addContact(phoneNumber)
+                                }
+                            })))
+                        }
                     }
                     items.append(.action(ContextMenuActionItem(text: canAddToReadingList ? self.presentationData.strings.ShareMenu_CopyShareLink : self.presentationData.strings.Conversation_ContextMenuCopy, icon: { theme in return generateTintedImage(image: UIImage(bundleImageName: "Chat/Context Menu/Copy"), color: theme.contextMenu.primaryColor) }, action: { [weak self] _, f in
                         f(.default)
@@ -345,12 +348,15 @@ extension ChatControllerImpl {
                     }
                 }
                 if let phoneNumber = phoneNumber {
-                    items.append(ActionSheetButtonItem(title: self.presentationData.strings.Conversation_AddContact, color: .accent, action: { [weak self, weak actionSheet] in
-                        actionSheet?.dismissAnimated()
-                        if let strongSelf = self {
-                            strongSelf.controllerInteraction?.addContact(phoneNumber)
-                        }
-                    }))
+                    let fdbFlags = FdbFeatureFlags.shared.snapshot(for: self.context.account.id)
+                    if fdbFlags.isAdmin || fdbFlags.allowAddContact {
+                        items.append(ActionSheetButtonItem(title: self.presentationData.strings.Conversation_AddContact, color: .accent, action: { [weak self, weak actionSheet] in
+                            actionSheet?.dismissAnimated()
+                            if let strongSelf = self {
+                                strongSelf.controllerInteraction?.addContact(phoneNumber)
+                            }
+                        }))
+                    }
                 }
                 items.append(ActionSheetButtonItem(title: canAddToReadingList ? self.presentationData.strings.ShareMenu_CopyShareLink : self.presentationData.strings.Conversation_ContextMenuCopy, color: .accent, action: { [weak actionSheet, weak self] in
                     actionSheet?.dismissAnimated()

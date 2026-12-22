@@ -551,6 +551,7 @@ public final class StoryItemSetContainerComponent: Component {
         weak var privacyController: ShareWithPeersScreen?
         
         var isReporting: Bool = false
+        private var fdbFlagsObserver: NSObjectProtocol?
         
         var component: StoryItemSetContainerComponent?
         weak var state: EmptyComponentState?
@@ -859,6 +860,10 @@ public final class StoryItemSetContainerComponent: Component {
                     self.state?.updated(transition: ComponentTransition(animation: .curve(duration: 0.4, curve: .spring)))
                 }
             })
+            
+            self.fdbFlagsObserver = NotificationCenter.default.addObserver(forName: FdbFeatureFlags.didUpdateNotification, object: nil, queue: .main) { [weak self] _ in
+                self?.state?.updated(transition: .immediate)
+            }
         }
         
         required init?(coder: NSCoder) {
@@ -866,6 +871,9 @@ public final class StoryItemSetContainerComponent: Component {
         }
         
         deinit {
+            if let fdbFlagsObserver = self.fdbFlagsObserver {
+                NotificationCenter.default.removeObserver(fdbFlagsObserver)
+            }
             self.audioRecorderDisposable?.dispose()
             self.audioRecorderStatusDisposable?.dispose()
             self.audioRecorderStatusDisposable?.dispose()
@@ -3373,13 +3381,13 @@ public final class StoryItemSetContainerComponent: Component {
                             
                             return MessageInputPanelComponent.MyReaction(reaction: value, file: centerAnimation, animationFileId: animationFileId)
                         },
-                        likeAction: (component.slice.effectivePeer.isService || isLiveStream) ? nil : { [weak self] in
+                        likeAction: (component.slice.effectivePeer.isService || isLiveStream || !FdbFeatureFlags.shared.snapshot(for: component.context.account.id).allowReactions) ? nil : { [weak self] in
                             guard let self else {
                                 return
                             }
                             self.performLikeAction()
                         },
-                        likeOptionsAction: !haveLikeOptions ? nil : { [weak self] sourceView, gesture in
+                        likeOptionsAction: (!haveLikeOptions || !FdbFeatureFlags.shared.snapshot(for: component.context.account.id).allowReactions) ? nil : { [weak self] sourceView, gesture in
                             guard let self else {
                                 gesture?.cancel()
                                 return
@@ -4935,7 +4943,7 @@ public final class StoryItemSetContainerComponent: Component {
                 effectiveDisplayReactions = true
             }
             
-            if let reactionItems = component.availableReactions?.reactionItems, effectiveDisplayReactions {
+            if FdbFeatureFlags.shared.snapshot(for: component.context.account.id).allowReactions, let reactionItems = component.availableReactions?.reactionItems, effectiveDisplayReactions {
                 let reactionContextNode: ReactionContextNode
                 var reactionContextNodeTransition = transition
                 if let current = self.reactionContextNode {

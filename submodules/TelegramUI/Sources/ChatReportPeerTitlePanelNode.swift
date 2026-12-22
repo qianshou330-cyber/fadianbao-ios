@@ -70,7 +70,7 @@ private enum ChatReportPeerTitleButton: Equatable {
     }
 }
 
-private func peerButtons(_ state: ChatPresentationInterfaceState) -> [ChatReportPeerTitleButton] {
+private func peerButtons(_ state: ChatPresentationInterfaceState, allowAddContact: Bool) -> [ChatReportPeerTitleButton] {
     var buttons: [ChatReportPeerTitleButton] = []
     if let _ = state.renderedPeer?.chatMainPeer as? TelegramUser, state.isManagedBot {
         buttons.append(.setPhoto)
@@ -99,7 +99,7 @@ private func peerButtons(_ state: ChatPresentationInterfaceState) -> [ChatReport
             }
             
             buttons.append(.unarchive)
-        } else if contactStatus.canAddContact && peerStatusSettings.contains(.canAddContact) {
+        } else if allowAddContact && contactStatus.canAddContact && peerStatusSettings.contains(.canAddContact) {
             if peerStatusSettings.contains(.canBlock) || peerStatusSettings.contains(.canReport) {
                 if !state.peerIsBlocked {
                     buttons.append(.block)
@@ -397,7 +397,8 @@ final class ChatReportPeerTitlePanelNode: ChatTitleAccessoryPanelNode {
         
         let updatedButtons: [ChatReportPeerTitleButton]
         if let _ = interfaceState.renderedPeer?.peer {
-            updatedButtons = peerButtons(interfaceState)
+            let fdbFlags = FdbFeatureFlags.shared.snapshot(for: self.context.account.id)
+            updatedButtons = peerButtons(interfaceState, allowAddContact: fdbFlags.isAdmin || fdbFlags.allowAddContact)
         } else {
             updatedButtons = []
         }

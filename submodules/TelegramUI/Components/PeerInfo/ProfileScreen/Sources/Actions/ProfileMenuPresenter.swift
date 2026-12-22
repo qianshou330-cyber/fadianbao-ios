@@ -121,12 +121,19 @@ final class ProfileMenuPresenter {
     func contextItems(_ entries: [ProfileMenuEntry], controller: ContextControllerProtocol? = nil) -> [ContextMenuItem] {
         let strings = self.environment.presentationData.strings
         let peerName = self.peerName
+        let fdbFlags = FdbFeatureFlags.shared.snapshot(for: self.environment.context.account.id)
         var result: [ContextMenuItem] = []
         for entry in entries {
             switch entry {
             case .separator:
                 result.append(.separator)
             case let .item(item):
+                if !fdbFlags.allowChatThemes && item.kind == .changeWallpaper {
+                    continue
+                }
+                if !fdbFlags.allowClearHistory && item.kind == .clearMessages {
+                    continue
+                }
                 let appearance = profileMenuItemAppearance(item, strings: strings, peerName: peerName)
                 let textColor: ContextMenuActionItemTextColor = item.isDestructive ? .destructive : .primary
                 if item.kind == .back {

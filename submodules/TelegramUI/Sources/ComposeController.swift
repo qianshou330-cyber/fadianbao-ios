@@ -149,6 +149,10 @@ public class ComposeControllerImpl: ViewController, ComposeController {
 
         self.contactsNode.openCreateNewGroup = { [weak self] in
             if let strongSelf = self {
+                guard FdbFeatureFlags.shared.snapshot(for: strongSelf.context.account.id).allowCreateGroup else {
+                    strongSelf.present(textAlertController(context: strongSelf.context, title: nil, text: "管理员已关闭创建群组功能。", actions: [TextAlertAction(type: .defaultAction, title: strongSelf.presentationData.strings.Common_OK, action: {})]), in: .window(.root))
+                    return
+                }
                 let controller = strongSelf.context.sharedContext.makeContactMultiselectionController(ContactMultiselectionControllerParams(context: strongSelf.context, mode: .groupCreation(isCall: false), onlyWriteable: true))
                 (strongSelf.navigationController as? NavigationController)?.pushViewController(controller, completion: { [weak self] in
                     if let strongSelf = self {
@@ -215,6 +219,13 @@ public class ComposeControllerImpl: ViewController, ComposeController {
         }
         
         self.contactsNode.openCreateContact = { [weak self] in
+            if let strongSelf = self {
+                let fdbFlags = FdbFeatureFlags.shared.snapshot(for: strongSelf.context.account.id)
+                guard fdbFlags.isAdmin || fdbFlags.allowAddContact else {
+                    strongSelf.present(textAlertController(context: strongSelf.context, title: nil, text: "管理员已关闭添加联系人功能。", actions: [TextAlertAction(type: .defaultAction, title: strongSelf.presentationData.strings.Common_OK, action: {})]), in: .window(.root))
+                    return
+                }
+            }
             let _ = (DeviceAccess.authorizationStatus(subject: .contacts)
             |> take(1)
             |> deliverOnMainQueue).startStandalone(next: { status in
@@ -263,6 +274,10 @@ public class ComposeControllerImpl: ViewController, ComposeController {
         
         self.contactsNode.openCreateNewChannel = { [weak self] in
             if let strongSelf = self {
+                guard FdbFeatureFlags.shared.snapshot(for: strongSelf.context.account.id).allowCreateChannel else {
+                    strongSelf.present(textAlertController(context: strongSelf.context, title: nil, text: "管理员已关闭创建频道功能。", actions: [TextAlertAction(type: .defaultAction, title: strongSelf.presentationData.strings.Common_OK, action: {})]), in: .window(.root))
+                    return
+                }
                 let presentationData = strongSelf.context.sharedContext.currentPresentationData.with { $0 }
                 let controller = PermissionController(context: strongSelf.context, splashScreen: true)
                 controller.setState(.custom(icon: .animation("Channel"), title: presentationData.strings.ChannelIntro_Title, subtitle: nil, text: presentationData.strings.ChannelIntro_Text, buttonTitle: presentationData.strings.ChannelIntro_CreateChannel, secondaryButtonTitle: nil, footerText: nil), animated: false)

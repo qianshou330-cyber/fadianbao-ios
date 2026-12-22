@@ -2025,6 +2025,10 @@ public enum StoriesUploadAvailability {
 }
 
 func _internal_checkStoriesUploadAvailability(account: Account, target: Stories.PendingTarget) -> Signal<StoriesUploadAvailability, NoError> {
+    let fdbFlags = FdbFeatureFlags.shared.snapshot(for: account.id)
+    if !fdbFlags.allowStories {
+        return .single(.expiringLimit)
+    }
     return account.postbox.transaction { transaction -> Api.InputPeer? in
         switch target {
         case .myStories:
@@ -2044,7 +2048,11 @@ func _internal_checkStoriesUploadAvailability(account: Account, target: Stories.
         |> map { result -> StoriesUploadAvailability in
             switch result {
             case let .canSendStoryCount(canSendStoryCountData):
-                let countRemains = canSendStoryCountData.countRemains
+                let dailyLimit = Int32(max(1, FdbFeatureFlags.shared.snapshot(for: account.id).storyDailyLimit))
+                let countRemains = min(canSendStoryCountData.countRemains, dailyLimit)
+                if countRemains <= 0 {
+                    return .expiringLimit
+                }
                 return .available(remainingCount: countRemains)
             }
         }

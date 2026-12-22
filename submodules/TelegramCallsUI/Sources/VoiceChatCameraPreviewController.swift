@@ -142,8 +142,9 @@ private class VoiceChatCameraPreviewControllerNode: ViewControllerTracingNode, A
     private let placeholderTextNode: ImmediateTextNode
     private let placeholderIconNode: ASImageNode
     
+    private let hasScreenShare: Bool
     private var wheelNode: WheelControlNode
-    private var selectedTabIndex: Int = 1
+    private var selectedTabIndex: Int
     private var containerLayout: (ContainerViewLayout, CGFloat)?
 
     private var applicationStateDisposable: Disposable?
@@ -162,6 +163,8 @@ private class VoiceChatCameraPreviewControllerNode: ViewControllerTracingNode, A
         self.controller = controller
         self.sharedContext = sharedContext
         self.presentationData = sharedContext.currentPresentationData.with { $0 }
+        self.hasScreenShare = controller.presentCaptureKitPicker != nil
+        self.selectedTabIndex = self.hasScreenShare ? 1 : 0
         
         self.cameraNode = cameraNode
         
@@ -194,15 +197,10 @@ private class VoiceChatCameraPreviewControllerNode: ViewControllerTracingNode, A
         self.doneButton = SolidRoundedButtonNode(theme: SolidRoundedButtonTheme(backgroundColor: UIColor(rgb: 0xffffff), foregroundColor: UIColor(rgb: 0x4f5352)), font: .bold, height: 48.0, cornerRadius: 24.0)
         self.doneButton.title = self.presentationData.strings.VoiceChat_VideoPreviewContinue
         
-        // With the in-app capture, the screen tab's Done presents its picker (doneButton.pressed).
-        if controller.presentCaptureKitPicker == nil, #available(iOS 12.0, *) {
-            let broadcastPickerView = RPSystemBroadcastPickerView(frame: CGRect(x: 0, y: 0, width: 50, height: 52.0))
-            broadcastPickerView.alpha = 0.02
-            broadcastPickerView.isHidden = true
-            broadcastPickerView.preferredExtension = "\(self.sharedContext.applicationBindings.appBundleId).BroadcastUpload"
-            broadcastPickerView.showsMicrophoneButton = false
-            self.broadcastPickerView = broadcastPickerView
-        }
+        // FaDianBao 0-.appex single-bundle policy: BroadcastUploadExtension.appex is omitted,
+        // so ReplayKit RPSystemBroadcastPickerView is never instantiated; screen share is only
+        // exposed when in-process ScreenCaptureKit capture is available and enabled.
+        self.broadcastPickerView = nil
         
         self.cancelButton = HighlightableButtonNode()
         self.cancelButton.setAttributedTitle(NSAttributedString(string: self.presentationData.strings.Common_Cancel, font: Font.regular(17.0), textColor: UIColor(rgb: 0xffffff)), for: [])
@@ -225,7 +223,13 @@ private class VoiceChatCameraPreviewControllerNode: ViewControllerTracingNode, A
         self.placeholderIconNode.contentMode = .scaleAspectFit
         self.placeholderIconNode.displaysAsynchronously = false
         
-        self.wheelNode = WheelControlNode(items: [WheelControlNode.Item(title: UIDevice.current.model == "iPad" ? self.presentationData.strings.VoiceChat_VideoPreviewTabletScreen : self.presentationData.strings.VoiceChat_VideoPreviewPhoneScreen), WheelControlNode.Item(title: self.presentationData.strings.VoiceChat_VideoPreviewFrontCamera), WheelControlNode.Item(title: self.presentationData.strings.VoiceChat_VideoPreviewBackCamera)], selectedIndex: self.selectedTabIndex)
+        var wheelItems: [WheelControlNode.Item] = []
+        if self.hasScreenShare {
+            wheelItems.append(WheelControlNode.Item(title: UIDevice.current.model == "iPad" ? self.presentationData.strings.VoiceChat_VideoPreviewTabletScreen : self.presentationData.strings.VoiceChat_VideoPreviewPhoneScreen))
+        }
+        wheelItems.append(WheelControlNode.Item(title: self.presentationData.strings.VoiceChat_VideoPreviewFrontCamera))
+        wheelItems.append(WheelControlNode.Item(title: self.presentationData.strings.VoiceChat_VideoPreviewBackCamera))
+        self.wheelNode = WheelControlNode(items: wheelItems, selectedIndex: self.selectedTabIndex)
         
         super.init()
         
@@ -259,21 +263,25 @@ private class VoiceChatCameraPreviewControllerNode: ViewControllerTracingNode, A
 
         self.wheelNode.selectedIndexChanged = { [weak self] index in
             if let strongSelf = self {
-                if (index == 1 && strongSelf.selectedTabIndex == 2) || (index == 2 && strongSelf.selectedTabIndex == 1) {
+                let frontIndex = strongSelf.hasScreenShare ? 1 : 0
+                let backIndex = strongSelf.hasScreenShare ? 2 : 1
+                if (index == frontIndex && strongSelf.selectedTabIndex == backIndex) || (index == backIndex && strongSelf.selectedTabIndex == frontIndex) {
                     strongSelf.switchCamera?()
                 }
-                if index == 0 && [1, 2].contains(strongSelf.selectedTabIndex) {
-                    strongSelf.broadcastPickerView?.isHidden = false
-                    strongSelf.cameraNode.updateIsBlurred(isBlurred: true, light: false, animated: true)
-                    let transition = ContainedViewLayoutTransition.animated(duration: 0.3, curve: .easeInOut)
-                    transition.updateAlpha(node: strongSelf.placeholderTextNode, alpha: 1.0)
-                    transition.updateAlpha(node: strongSelf.placeholderIconNode, alpha: 1.0)
-                } else if [1, 2].contains(index) && strongSelf.selectedTabIndex == 0 {
-                    strongSelf.broadcastPickerView?.isHidden = true
-                    strongSelf.cameraNode.updateIsBlurred(isBlurred: false, light: false, animated: true)
-                    let transition = ContainedViewLayoutTransition.animated(duration: 0.3, curve: .easeInOut)
-                    transition.updateAlpha(node: strongSelf.placeholderTextNode, alpha: 0.0)
-                    transition.updateAlpha(node: strongSelf.placeholderIconNode, alpha: 0.0)
+                if strongSelf.hasScreenShare {
+                    if index == 0 && [frontIndex, backIndex].contains(strongSelf.selectedTabIndex) {
+                        strongSelf.broadcastPickerView?.isHidden = false
+                        strongSelf.cameraNode.updateIsBlurred(isBlurred: true, light: false, animated: true)
+                        let transition = ContainedViewLayoutTransition.animated(duration: 0.3, curve: .easeInOut)
+                        transition.updateAlpha(node: strongSelf.placeholderTextNode, alpha: 1.0)
+                        transition.updateAlpha(node: strongSelf.placeholderIconNode, alpha: 1.0)
+                    } else if [frontIndex, backIndex].contains(index) && strongSelf.selectedTabIndex == 0 {
+                        strongSelf.broadcastPickerView?.isHidden = true
+                        strongSelf.cameraNode.updateIsBlurred(isBlurred: false, light: false, animated: true)
+                        let transition = ContainedViewLayoutTransition.animated(duration: 0.3, curve: .easeInOut)
+                        transition.updateAlpha(node: strongSelf.placeholderTextNode, alpha: 0.0)
+                        transition.updateAlpha(node: strongSelf.placeholderIconNode, alpha: 0.0)
+                    }
                 }
                 strongSelf.selectedTabIndex = index
             }
@@ -281,7 +289,7 @@ private class VoiceChatCameraPreviewControllerNode: ViewControllerTracingNode, A
         
         self.doneButton.pressed = { [weak self] in
             if let strongSelf = self {
-                if strongSelf.selectedTabIndex == 0, let presentCaptureKitPicker = strongSelf.presentCaptureKitPicker {
+                if strongSelf.hasScreenShare && strongSelf.selectedTabIndex == 0, let presentCaptureKitPicker = strongSelf.presentCaptureKitPicker {
                     presentCaptureKitPicker()
                 } else {
                     strongSelf.shareCamera?(true)
@@ -326,7 +334,8 @@ private class VoiceChatCameraPreviewControllerNode: ViewControllerTracingNode, A
     }
     
     @objc func leftSwipeGesture() {
-        if self.selectedTabIndex < 2 {
+        let maxIndex = self.hasScreenShare ? 2 : 1
+        if self.selectedTabIndex < maxIndex {
             self.wheelNode.setSelectedIndex(self.selectedTabIndex + 1, animated: true)
             self.wheelNode.selectedIndexChanged(self.wheelNode.selectedIndex)
         }

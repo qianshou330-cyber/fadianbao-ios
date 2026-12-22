@@ -70,13 +70,8 @@ private final class VoiceChatShareScreenContextItemNode: ASDisplayNode, ContextM
         self.textNode.attributedText = NSAttributedString(string: item.text, font: textFont, textColor: presentationData.theme.contextMenu.primaryColor)
         self.textNode.maximumNumberOfLines = 1
     
-        if item.presentCaptureKitPicker == nil, #available(iOS 12.0, *) {
-            let broadcastPickerView = RPSystemBroadcastPickerView(frame: CGRect(x: 0, y: 0, width: 50, height: 52.0))
-            broadcastPickerView.alpha = 0.02
-            broadcastPickerView.preferredExtension = "\(item.context.sharedContext.applicationBindings.appBundleId).BroadcastUpload"
-            broadcastPickerView.showsMicrophoneButton = false
-            self.broadcastPickerView = broadcastPickerView
-        }
+        // FaDianBao 0-.appex policy: BroadcastUploadExtension.appex is omitted, so never instantiate RPSystemBroadcastPickerView.
+        self.broadcastPickerView = nil
         
         self.iconNode = ASImageNode()
         self.iconNode.isAccessibilityElement = false

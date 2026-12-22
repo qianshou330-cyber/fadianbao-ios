@@ -609,7 +609,7 @@ func updateChatPresentationInterfaceStateImpl(
         selfController.stateServiceTasks.removeValue(forKey: id)?.dispose()
     }
     
-    if let button = leftNavigationButtonForChatInterfaceState(updatedChatPresentationInterfaceState, subject: selfController.subject, strings: updatedChatPresentationInterfaceState.strings, currentButton: selfController.leftNavigationButton, target: selfController, selector: #selector(selfController.leftNavigationButtonAction)) {
+    if let button = leftNavigationButtonForChatInterfaceState(updatedChatPresentationInterfaceState, subject: selfController.subject, strings: updatedChatPresentationInterfaceState.strings, currentButton: selfController.leftNavigationButton, target: selfController, selector: #selector(selfController.leftNavigationButtonAction), allowClearHistory: FdbFeatureFlags.shared.snapshot(for: selfController.context.account.id).allowClearHistory) {
         if selfController.leftNavigationButton != button {
             var animated = transition.isAnimated
             if let currentButton = selfController.leftNavigationButton?.action, currentButton == button.action {

@@ -394,15 +394,12 @@ extension VideoChatScreenComponent.View {
                     }
                     currentCall.disableScreencast()
                 })))
-            } else {
-                var presentCaptureKitPicker: (() -> Void)?
-                if currentCall.usesScreenCaptureKit {
-                    presentCaptureKitPicker = { [weak self] in
-                        guard let self, let currentCall = self.currentCall else {
-                            return
-                        }
-                        currentCall.presentScreencastCaptureKitPicker()
+            } else if currentCall.usesScreenCaptureKit && FdbFeatureFlags.shared.snapshot(for: currentCall.accountContext.account.id).allowScreenShare {
+                let presentCaptureKitPicker: () -> Void = { [weak self] in
+                    guard let self, let currentCall = self.currentCall else {
+                        return
                     }
+                    currentCall.presentScreencastCaptureKitPicker()
                 }
                 items.append(.custom(VoiceChatShareScreenContextItem(context: currentCall.accountContext, text: environment.strings.VoiceChat_ShareScreen, icon: { theme in
                     return generateTintedImage(image: UIImage(bundleImageName: "Call/Context Menu/ShareScreen"), color: theme.actionSheet.primaryTextColor)

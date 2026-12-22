@@ -180,6 +180,10 @@ extension SettingsScreen {
                 }
             })
         case .chatFolders:
+            guard fdbFlags.allowChatFolders else {
+                self.present(textAlertController(context: context, title: nil, text: "管理员已关闭对话分组功能。", actions: [TextAlertAction(type: .defaultAction, title: self.presentationData.strings.Common_OK, action: {})]), in: .window(.root))
+                return
+            }
             self.trimPush(context.sharedContext.makeFilterSettingsController(context: context, modal: false, scrollToTags: false, dismissed: nil))
         case .notificationsAndSounds:
             if let settings = self.currentData?.globalSettings {

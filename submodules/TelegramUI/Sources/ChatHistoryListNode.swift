@@ -2473,11 +2473,11 @@ public final class ChatHistoryListNodeImpl: ASDisplayNode, ChatHistoryNode, Chat
                     }
                 }
                 
-                let _ = (suggestAudioTranscription, audioTranscriptionProvidedByBoost)
+                let allowVoiceTranscription = FdbFeatureFlags.shared.snapshot(for: context.account.id).allowVoiceTranscription
                 let alwaysDisplayTranscribeButton = ChatMessageItemAssociatedData.DisplayTranscribeButton(
-                    canBeDisplayed: false,
-                    displayForNotConsumed: false,
-                    providedByGroupBoost: false
+                    canBeDisplayed: allowVoiceTranscription,
+                    displayForNotConsumed: allowVoiceTranscription && suggestAudioTranscription,
+                    providedByGroupBoost: allowVoiceTranscription && audioTranscriptionProvidedByBoost
                 )
                 
                 var translateToLanguage: (fromLang: String, toLang: String)?

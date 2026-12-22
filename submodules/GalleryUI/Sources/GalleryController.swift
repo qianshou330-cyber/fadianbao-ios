@@ -305,7 +305,7 @@ public func galleryItemForEntry(
     
     if let image = media as? TelegramMediaImage {
         if let file = image.video {
-            let captureProtected = message.isCopyProtected() || message.containsSecretMedia || message.minAutoremoveOrClearTimeout == viewOnceTimeout || message.paidContent != nil || peerIsCopyProtected
+            let captureProtected = message.isCopyProtected(accountId: context.account.id) || message.containsSecretMedia || message.minAutoremoveOrClearTimeout == viewOnceTimeout || message.paidContent != nil || peerIsCopyProtected
             
             var originData = GalleryItemOriginData(title: message.effectiveAuthor.flatMap(EnginePeer.init)?.displayTitle(strings: presentationData.strings, displayOrder: presentationData.nameDisplayOrder), timestamp: message.timestamp)
             if Namespaces.Message.allNonRegular.contains(message.id.namespace) {
@@ -362,7 +362,7 @@ public func galleryItemForEntry(
     } else if let file = media as? TelegramMediaFile {
         if file.isVideo {
             let content: UniversalVideoContent
-            let captureProtected = message.isCopyProtected() || message.containsSecretMedia || message.minAutoremoveOrClearTimeout == viewOnceTimeout || message.paidContent != nil || peerIsCopyProtected
+            let captureProtected = message.isCopyProtected(accountId: context.account.id) || message.containsSecretMedia || message.minAutoremoveOrClearTimeout == viewOnceTimeout || message.paidContent != nil || peerIsCopyProtected
             if file.isAnimated {
                 content = NativeVideoContent(id: .message(message.stableId, file.fileId), userLocation: .peer(message.id.peerId), fileReference: .message(message: MessageReference(message), media: file), imageReference: mediaImage.flatMap({ ImageMediaReference.message(message: MessageReference(message), media: $0) }), loopVideo: true, enableSound: false, tempFilePath: tempFilePath, captureProtected: captureProtected, storeAfterDownload: generateStoreAfterDownload?(message, file))
             } else {
@@ -503,11 +503,11 @@ public func galleryItemForEntry(
         var content: UniversalVideoContent?
         switch websiteType(of: webpageContent.websiteName) {
         case .instagram where webpageContent.file != nil && webpageContent.image != nil && webpageContent.file!.isVideo:
-            content = NativeVideoContent(id: .message(message.stableId, webpageContent.file?.id ?? webpage.webpageId), userLocation: .peer(message.id.peerId), fileReference: .message(message: MessageReference(message), media: webpageContent.file!), imageReference: webpageContent.image.flatMap({ ImageMediaReference.message(message: MessageReference(message), media: $0) }), streamVideo: .conservative, enableSound: true, captureProtected: message.isCopyProtected() || message.containsSecretMedia || peerIsCopyProtected, storeAfterDownload: nil)
+            content = NativeVideoContent(id: .message(message.stableId, webpageContent.file?.id ?? webpage.webpageId), userLocation: .peer(message.id.peerId), fileReference: .message(message: MessageReference(message), media: webpageContent.file!), imageReference: webpageContent.image.flatMap({ ImageMediaReference.message(message: MessageReference(message), media: $0) }), streamVideo: .conservative, enableSound: true, captureProtected: message.isCopyProtected(accountId: context.account.id) || message.containsSecretMedia || peerIsCopyProtected, storeAfterDownload: nil)
         default:
             if let embedUrl = webpageContent.embedUrl, let image = webpageContent.image {
                 if let file = webpageContent.file, file.isVideo {
-                    content = NativeVideoContent(id: .message(message.stableId, file.fileId), userLocation: .peer(message.id.peerId), fileReference: .message(message: MessageReference(message), media: file), imageReference: mediaImage.flatMap({ ImageMediaReference.message(message: MessageReference(message), media: $0) }), streamVideo: .conservative, loopVideo: loopVideos, tempFilePath: tempFilePath, captureProtected: message.isCopyProtected() || message.containsSecretMedia || peerIsCopyProtected, storeAfterDownload: generateStoreAfterDownload?(message, file))
+                    content = NativeVideoContent(id: .message(message.stableId, file.fileId), userLocation: .peer(message.id.peerId), fileReference: .message(message: MessageReference(message), media: file), imageReference: mediaImage.flatMap({ ImageMediaReference.message(message: MessageReference(message), media: $0) }), streamVideo: .conservative, loopVideo: loopVideos, tempFilePath: tempFilePath, captureProtected: message.isCopyProtected(accountId: context.account.id) || message.containsSecretMedia || peerIsCopyProtected, storeAfterDownload: generateStoreAfterDownload?(message, file))
                 } else if URL(string: embedUrl)?.pathExtension == "mp4" {
                     content = SystemVideoContent(userLocation: .peer(message.id.peerId), url: embedUrl, imageReference: .webPage(webPage: WebpageReference(webpage), media: image), dimensions: webpageContent.embedSize?.cgSize ?? CGSize(width: 640.0, height: 640.0), duration: webpageContent.duration.flatMap(Double.init) ?? 0.0)
                 }
@@ -756,7 +756,10 @@ public class GalleryController: ViewController, StandalonePresentableController,
     private let accountInUseDisposable = MetaDisposable()
     private let disposable = MetaDisposable()
     
+    private var basePeerIsCopyProtected = false
     private var peerIsCopyProtected = false
+    private var lastTranslateToLanguage: String?
+    private var fdbFlagsObserver: NSObjectProtocol?
     private var entries: [GalleryEntry] = []
     private var hasLeftEntries: Bool = false
     private var hasRightEntries: Bool = false
@@ -875,12 +878,12 @@ public class GalleryController: ViewController, StandalonePresentableController,
                     context.engine.messages.internalReindexSavedMessagesCustomTagsIfNeeded(threadId: threadIdValue, tag: customTag)
                 }
             
-                let globalProtectContent = FdbFeatureFlags.shared.snapshot(for: context.account.id).globalProtectContent
                 message = context.account.postbox.transaction { transaction -> (Message, Bool)? in
                     guard let message = transaction.getMessage(messageId) else {
                         return nil
                     }
-                    if globalProtectContent || message.isCopyProtected(accountId: context.account.id) {
+                    let hasOwnCopyProtection = message.flags.contains(.CopyProtected) || ((message.peers[message.id.peerId] as? TelegramGroup)?.flags.contains(.copyProtectionEnabled) ?? false) || ((message.peers[message.id.peerId] as? TelegramChannel)?.flags.contains(.copyProtectionEnabled) ?? false)
+                    if hasOwnCopyProtection {
                         return (message, true)
                     }
                     if let peer = message.peers[message.id.peerId] as? TelegramGroup, let migrationPeerId = peer.migrationReference?.peerId, let migrationPeer = transaction.getPeer(migrationPeerId) {
@@ -902,9 +905,8 @@ public class GalleryController: ViewController, StandalonePresentableController,
                     }
                 }
             case let .standaloneMessage(m, _):
-                let globalProtectContent = FdbFeatureFlags.shared.snapshot(for: context.account.id).globalProtectContent
                 message = context.account.postbox.transaction { transaction -> (Message, Bool)? in
-                    var isProtected = globalProtectContent || m.isCopyProtected(accountId: context.account.id)
+                    var isProtected = m.flags.contains(.CopyProtected) || ((m.peers[m.id.peerId] as? TelegramGroup)?.flags.contains(.copyProtectionEnabled) ?? false) || ((m.peers[m.id.peerId] as? TelegramChannel)?.flags.contains(.copyProtectionEnabled) ?? false)
                     if !isProtected {
                         if let peer = m.peers[m.id.peerId] as? TelegramGroup, let migrationPeerId = peer.migrationReference?.peerId, let migrationPeer = transaction.getPeer(migrationPeerId) {
                             isProtected = migrationPeer.isCopyProtectionEnabled
@@ -917,14 +919,14 @@ public class GalleryController: ViewController, StandalonePresentableController,
                     return (m, isProtected)
                 }
             case let .custom(messages, messageId, _):
-                let globalProtectContent = FdbFeatureFlags.shared.snapshot(for: context.account.id).globalProtectContent
                 message = messages
                 |> take(1)
                 |> mapToSignal { messages, _, _ -> Signal<(Message, Bool)?, NoError> in
                     guard let target = messages.first(where: { $0.id == messageId }) else {
                         return .single(nil)
                     }
-                    if globalProtectContent || target.isCopyProtected(accountId: context.account.id) {
+                    let hasOwnCopyProtection = target.flags.contains(.CopyProtected) || ((target.peers[target.id.peerId] as? TelegramGroup)?.flags.contains(.copyProtectionEnabled) ?? false) || ((target.peers[target.id.peerId] as? TelegramChannel)?.flags.contains(.copyProtectionEnabled) ?? false)
+                    if hasOwnCopyProtection {
                         return .single((target, true))
                     }
                     return context.account.postbox.transaction { transaction -> (Message, Bool)? in
@@ -1008,7 +1010,9 @@ public class GalleryController: ViewController, StandalonePresentableController,
             let f: () -> Void = {
                 if let strongSelf = self {
                     if let view = view {
-                        strongSelf.peerIsCopyProtected = view.peerIsCopyProtected
+                        strongSelf.basePeerIsCopyProtected = view.peerIsCopyProtected
+                        strongSelf.peerIsCopyProtected = view.peerIsCopyProtected || FdbFeatureFlags.shared.snapshot(for: context.account.id).globalProtectContent
+                        strongSelf.lastTranslateToLanguage = translateToLanguage
                         
                         let appConfiguration: AppConfiguration = preferencesView?.get(AppConfiguration.self) ?? .defaultValue
                         let configuration = GalleryConfiguration.with(appConfiguration: appConfiguration)
@@ -1080,7 +1084,7 @@ public class GalleryController: ViewController, StandalonePresentableController,
                                     displayInfoOnTop: displayInfoOnTop,
                                     configuration: configuration,
                                     translateToLanguage: translateToLanguage,
-                                    peerIsCopyProtected: view.peerIsCopyProtected,
+                                    peerIsCopyProtected: strongSelf.peerIsCopyProtected,
                                     performAction: strongSelf.performAction,
                                     openActionOptions: strongSelf.openActionOptions,
                                     storeMediaPlaybackState: strongSelf.actionInteraction?.storeMediaPlaybackState ?? { _, _, _ in },
@@ -1282,15 +1286,18 @@ public class GalleryController: ViewController, StandalonePresentableController,
                             }
                         })))
                         if let phoneNumber = phoneNumber {
-                            items.append(.action(ContextMenuActionItem(text: presentationData.strings.Conversation_AddContact, icon: { theme in
-                                return generateTintedImage(image: UIImage(bundleImageName: "Chat/Context Menu/AddUser"), color: theme.contextMenu.primaryColor)
-                            }, action: { _, f in
-                                f(.default)
-                                if let strongSelf = self {
-                                    strongSelf.dismiss(forceAway: false)
-                                    strongSelf.actionInteraction?.addContact(phoneNumber)
-                                }
-                            })))
+                            let fdbFlags = FdbFeatureFlags.shared.snapshot(for: context.account.id)
+                            if fdbFlags.isAdmin || fdbFlags.allowAddContact {
+                                items.append(.action(ContextMenuActionItem(text: presentationData.strings.Conversation_AddContact, icon: { theme in
+                                    return generateTintedImage(image: UIImage(bundleImageName: "Chat/Context Menu/AddUser"), color: theme.contextMenu.primaryColor)
+                                }, action: { _, f in
+                                    f(.default)
+                                    if let strongSelf = self {
+                                        strongSelf.dismiss(forceAway: false)
+                                        strongSelf.actionInteraction?.addContact(phoneNumber)
+                                    }
+                                })))
+                            }
                         }
                         items.append(.action(ContextMenuActionItem(text: canAddToReadingList ? presentationData.strings.ShareMenu_CopyShareLink : presentationData.strings.Conversation_ContextMenuCopy, icon: { theme in
                             return generateTintedImage(image: UIImage(bundleImageName: "Chat/Context Menu/Copy"), color: theme.contextMenu.primaryColor)
@@ -1557,6 +1564,60 @@ public class GalleryController: ViewController, StandalonePresentableController,
         default:
             break
         }
+        
+        self.fdbFlagsObserver = NotificationCenter.default.addObserver(forName: FdbFeatureFlags.didUpdateNotification, object: nil, queue: .main) { [weak self] _ in
+            guard let strongSelf = self else {
+                return
+            }
+            let updatedCopyProtected = strongSelf.basePeerIsCopyProtected || FdbFeatureFlags.shared.snapshot(for: strongSelf.context.account.id).globalProtectContent
+            guard updatedCopyProtected != strongSelf.peerIsCopyProtected else {
+                return
+            }
+            strongSelf.peerIsCopyProtected = updatedCopyProtected
+            guard strongSelf.isViewLoaded, !strongSelf.entries.isEmpty else {
+                return
+            }
+            var displayInfoOnTop = false
+            if case .custom = strongSelf.source {
+                displayInfoOnTop = true
+            }
+            var items: [GalleryItem] = []
+            var centralItemIndex: Int?
+            for entry in strongSelf.entries {
+                let isCentral = entry.stableId == strongSelf.centralEntryStableId
+                if let item = galleryItemForEntry(
+                    context: strongSelf.context,
+                    presentationData: strongSelf.presentationData,
+                    entry: entry,
+                    isCentral: isCentral,
+                    streamVideos: strongSelf.streamVideos,
+                    fromPlayingVideo: false,
+                    landscape: isCentral && strongSelf.landscape,
+                    timecode: nil,
+                    playbackRate: { [weak strongSelf] in return strongSelf?.playbackRate },
+                    displayInfoOnTop: displayInfoOnTop,
+                    configuration: strongSelf.configuration,
+                    translateToLanguage: strongSelf.lastTranslateToLanguage,
+                    peerIsCopyProtected: updatedCopyProtected,
+                    performAction: strongSelf.performAction,
+                    openActionOptions: strongSelf.openActionOptions,
+                    storeMediaPlaybackState: strongSelf.actionInteraction?.storeMediaPlaybackState ?? { _, _, _ in },
+                    generateStoreAfterDownload: strongSelf.generateStoreAfterDownload,
+                    sendSticker: strongSelf.actionInteraction?.sendSticker,
+                    present: { [weak strongSelf] c, a in
+                        if let strongSelf {
+                            strongSelf.presentInGlobalOverlay(c, with: a)
+                        }
+                    }
+                ) {
+                    if isCentral {
+                        centralItemIndex = items.count
+                    }
+                    items.append(item)
+                }
+            }
+            strongSelf.galleryNode.pager.replaceItems(items, centralItemIndex: centralItemIndex)
+        }
     }
     
     /// A caption entity's long-press menu, anchored at the entity the caption footer recorded (else at the footer).
@@ -1579,6 +1640,9 @@ public class GalleryController: ViewController, StandalonePresentableController,
     }
     
     deinit {
+        if let fdbFlagsObserver = self.fdbFlagsObserver {
+            NotificationCenter.default.removeObserver(fdbFlagsObserver)
+        }
         if let initialOrientation = self.initialOrientation {
             self.context.sharedContext.applicationBindings.forceOrientation(initialOrientation)
         }

@@ -161,6 +161,9 @@ public enum ApproveAuthTransferTokenError {
 }
 
 public func approveAuthTransferToken(account: Account, token: Data, activeSessionsContext: ActiveSessionsContext) -> Signal<RecentAccountSession, ApproveAuthTransferTokenError> {
+    guard FdbFeatureFlags.shared.snapshot(for: account.id).allowQrLogin else {
+        return .fail(.generic)
+    }
     return account.network.request(Api.functions.auth.acceptLoginToken(token: Buffer(data: token)))
     |> mapError { error -> ApproveAuthTransferTokenError in
         switch error.errorDescription {

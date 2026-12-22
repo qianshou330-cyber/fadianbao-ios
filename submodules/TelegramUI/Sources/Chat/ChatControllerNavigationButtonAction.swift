@@ -132,6 +132,10 @@ extension ChatControllerImpl {
         case .cancelMessageSelection:
             self.updateChatPresentationInterfaceState(animated: true, interactive: true, { $0.updatedInterfaceState { $0.withoutSelectionState() } })
         case .clearHistory:
+            guard FdbFeatureFlags.shared.snapshot(for: self.context.account.id).allowClearHistory else {
+                self.controllerInteraction?.displayUndo(.banned(text: "管理员已关闭清空聊天记录功能。"))
+                return
+            }
             guard !self.presentAccountFrozenInfoIfNeeded() else {
                 return
             }

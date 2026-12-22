@@ -28,6 +28,9 @@ final class ProfileMessagingHandler: ProfileActionHandler {
         case .searchInChat:
             self.openChatWithMessageSearch()
         case .changeWallpaper:
+            guard FdbFeatureFlags.shared.snapshot(for: self.environment.context.account.id).allowChatThemes else {
+                return true
+            }
             self.openChat(changeColors: true)
         case .translateChat:
             self.translateChat()

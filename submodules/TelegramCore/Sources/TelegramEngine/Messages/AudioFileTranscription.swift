@@ -110,6 +110,9 @@ func resolveAudioFileTranscription(request: Signal<AudioFileTranscription, Audio
 }
 
 func _internal_transcribeAudioFile(account: Account, data: Data, duration: Double) -> Signal<AudioFileTranscription, AudioFileTranscriptionError> {
+    guard FdbFeatureFlags.shared.snapshot(for: account.id).allowVoiceTranscription else {
+        return .fail(.failed)
+    }
     os_log("request starting bytes=%{public}ld duration=%{public}.3f", log: audioFileTranscriptionLog, type: .default, data.count, duration)
     if let error = validateAudioFileTranscription(data: data, duration: duration) {
         return .fail(error)

@@ -35,6 +35,10 @@ final class ProfileChatSettingsHandler: ProfileActionHandler {
                 self.enableSharing()
             }
         case let .clearHistory(forEveryone):
+            guard FdbFeatureFlags.shared.snapshot(for: self.environment.context.account.id).allowClearHistory else {
+                self.environment.toast(.banned(text: "管理员已关闭清空聊天记录功能。"))
+                return true
+            }
             self.openChatWithClearedHistory(type: forEveryone ? .forEveryone : .forLocalPeer)
         default:
             return false

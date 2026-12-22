@@ -1752,6 +1752,9 @@ public final class PresentationCallImpl: PresentationCall {
     }
 
     private func requestScreencast() {
+        guard FdbFeatureFlags.shared.snapshot(for: self.context.account.id).allowScreenShare else {
+            return
+        }
         if self.isMovedToConference {
             return
         }
@@ -1769,6 +1772,9 @@ public final class PresentationCallImpl: PresentationCall {
 
     /// Presents the ScreenCaptureKit picker for a share in this call (when `usesScreenCaptureKit`).
     func presentScreencastCaptureKitPicker() {
+        guard FdbFeatureFlags.shared.snapshot(for: self.context.account.id).allowScreenShare else {
+            return
+        }
         self.screencastCaptureKitSource?.presentPicker()
     }
 

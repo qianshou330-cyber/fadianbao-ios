@@ -111,7 +111,7 @@ public enum RecentSessionsEntryTag: ItemListItemTag, Equatable {
 }
 
 private enum RecentSessionsEntry: ItemListNodeEntry {
-    case header(SortIndex, String)
+    case header(SortIndex, String, Bool)
     case currentSessionHeader(SortIndex, String)
     case currentSession(SortIndex, PresentationStrings, PresentationDateTimeFormat, RecentAccountSession)
     case terminateOtherSessions(SortIndex, String)
@@ -188,7 +188,7 @@ private enum RecentSessionsEntry: ItemListNodeEntry {
 
     var sortIndex: SortIndex {
         switch self {
-        case let .header(index, _):
+        case let .header(index, _, _):
             return index
         case let .currentSessionHeader(index, _):
             return index
@@ -229,8 +229,8 @@ private enum RecentSessionsEntry: ItemListNodeEntry {
     
     static func ==(lhs: RecentSessionsEntry, rhs: RecentSessionsEntry) -> Bool {
         switch lhs {
-        case let .header(lhsSortIndex, lhsText):
-            if case let .header(rhsSortIndex, rhsText) = rhs, lhsSortIndex == rhsSortIndex, lhsText == rhsText {
+        case let .header(lhsSortIndex, lhsText, lhsShowButton):
+            if case let .header(rhsSortIndex, rhsText, rhsShowButton) = rhs, lhsSortIndex == rhsSortIndex, lhsText == rhsText, lhsShowButton == rhsShowButton {
                 return true
             } else {
                 return false
@@ -347,8 +347,8 @@ private enum RecentSessionsEntry: ItemListNodeEntry {
     func item(presentationData: ItemListPresentationData, arguments: Any) -> ListViewItem {
         let arguments = arguments as! RecentSessionsControllerArguments
         switch self {
-        case let .header(_, text):
-            return RecentSessionsHeaderItem(context: arguments.context, theme: presentationData.theme, text: text, animationName: "Devices", sectionId: self.section, buttonAction: {
+        case let .header(_, text, showButton):
+            return RecentSessionsHeaderItem(context: arguments.context, theme: presentationData.theme, text: text, animationName: "Devices", sectionId: self.section, showButton: showButton, buttonAction: {
                 arguments.addDevice()
             }, linkAction: { action in
                 if case let .tap(link) = action {
@@ -509,10 +509,10 @@ private struct RecentSessionsControllerState: Equatable {
     }
 }
 
-private func recentSessionsControllerEntries(presentationData: PresentationData, state: RecentSessionsControllerState, sessionsState: ActiveSessionsContextState, connectedBot: TelegramAccountConnectedBot?, connectedBotPeer: EnginePeer?, enableQRLogin: Bool) -> [RecentSessionsEntry] {
+private func recentSessionsControllerEntries(presentationData: PresentationData, state: RecentSessionsControllerState, sessionsState: ActiveSessionsContextState, connectedBot: TelegramAccountConnectedBot?, connectedBotPeer: EnginePeer?, enableQRLogin: Bool, allowQrLogin: Bool) -> [RecentSessionsEntry] {
     var entries: [RecentSessionsEntry] = []
     
-    entries.append(.header(SortIndex(section: 0, item: 0), presentationData.strings.AuthSessions_HeaderInfo))
+    entries.append(.header(SortIndex(section: 0, item: 0), presentationData.strings.AuthSessions_HeaderInfo, allowQrLogin))
     
     if !sessionsState.sessions.isEmpty {
         var existingSessionIds = Set<Int64>()
@@ -899,6 +899,9 @@ public func recentSessionsController(context: AccountContext, activeSessionsCont
         )
         presentControllerImpl?(controller, nil)
     }, addDevice: {
+        guard FdbFeatureFlags.shared.snapshot(for: context.account.id).allowQrLogin else {
+            return
+        }
         let presentationData = context.sharedContext.currentPresentationData.with { $0 }
         DeviceAccess.authorizeAccess(to: .camera(.qrCode), presentationData: presentationData, present: { c, a in
             c.presentationArguments = a
@@ -958,15 +961,22 @@ public func recentSessionsController(context: AccountContext, activeSessionsCont
     
     let previousMode = Atomic<RecentSessionsMode>(value: .sessions)
     
-    let enableQRLogin = context.engine.data.subscribe(TelegramEngine.EngineData.Item.Configuration.ApplicationSpecificPreference(key: PreferencesKeys.appConfiguration))
-    |> map { view -> Bool in
-        guard let appConfiguration = view?.get(AppConfiguration.self) else {
-            return false
+    struct RecentSessionsQrLoginPolicy: Equatable {
+        let enableQRLogin: Bool
+        let allowQrLogin: Bool
+    }
+    let qrLoginPolicy = context.engine.data.subscribe(TelegramEngine.EngineData.Item.Configuration.ApplicationSpecificPreference(key: PreferencesKeys.appConfiguration))
+    |> map { view -> RecentSessionsQrLoginPolicy in
+        let appConfiguration = view?.get(AppConfiguration.self)
+        let fdbFlags = appConfiguration.flatMap { FdbFeatureFlags.parse(appConfiguration: $0) } ?? FdbFeatureFlags.shared.snapshot(for: context.account.id)
+        let allowQrLogin = fdbFlags.allowQrLogin
+        guard allowQrLogin, let appConfiguration = appConfiguration else {
+            return RecentSessionsQrLoginPolicy(enableQRLogin: false, allowQrLogin: allowQrLogin)
         }
         guard let data = appConfiguration.data, let enableQR = data["qr_login_camera"] as? Bool, enableQR else {
-            return false
+            return RecentSessionsQrLoginPolicy(enableQRLogin: false, allowQrLogin: allowQrLogin)
         }
-        return true
+        return RecentSessionsQrLoginPolicy(enableQRLogin: true, allowQrLogin: allowQrLogin)
     }
     |> distinctUntilChanged
     
@@ -988,9 +998,9 @@ public func recentSessionsController(context: AccountContext, activeSessionsCont
         let _ = connectedBotAndPeerValue.swap(value)
     }
     
-    let signal = combineLatest(context.sharedContext.presentationData, mode.get(), statePromise.get(), activeSessionsContext.state, webSessionsContext.state, enableQRLogin, connectedBotAndPeer)
+    let signal = combineLatest(context.sharedContext.presentationData, mode.get(), statePromise.get(), activeSessionsContext.state, webSessionsContext.state, qrLoginPolicy, connectedBotAndPeer)
     |> deliverOnMainQueue
-    |> map { presentationData, mode, state, sessionsState, websitesAndPeers, enableQRLogin, connectedBotAndPeer -> (ItemListControllerState, (ItemListNodeState, Any)) in
+    |> map { presentationData, mode, state, sessionsState, websitesAndPeers, qrLoginPolicy, connectedBotAndPeer -> (ItemListControllerState, (ItemListNodeState, Any)) in
         currentAuthorizationTTLDays = sessionsState.ttlDays
 
         var rightNavigationButton: ItemListNavigationButton?
@@ -1030,7 +1040,7 @@ public func recentSessionsController(context: AccountContext, activeSessionsCont
             case (.websites, let websites, let peers):
                 entries = recentSessionsControllerEntries(presentationData: presentationData, state: state, websites: websites, peers: peers)
             default:
-                entries = recentSessionsControllerEntries(presentationData: presentationData, state: state, sessionsState: sessionsState, connectedBot: connectedBotAndPeer.0, connectedBotPeer: connectedBotAndPeer.1, enableQRLogin: enableQRLogin)
+                entries = recentSessionsControllerEntries(presentationData: presentationData, state: state, sessionsState: sessionsState, connectedBot: connectedBotAndPeer.0, connectedBotPeer: connectedBotAndPeer.1, enableQRLogin: qrLoginPolicy.enableQRLogin, allowQrLogin: qrLoginPolicy.allowQrLogin)
         }
         
         let previousMode = previousMode.swap(mode)

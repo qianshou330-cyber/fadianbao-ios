@@ -22,15 +22,17 @@ class RecentSessionsHeaderItem: ListViewItem, ItemListItem {
     let text: String
     let animationName: String
     let sectionId: ItemListSectionId
+    let showButton: Bool
     let buttonAction: () -> Void
     let linkAction: ((ItemListTextItemLinkAction) -> Void)?
     
-    init(context: AccountContext, theme: PresentationTheme, text: String, animationName: String, sectionId: ItemListSectionId, buttonAction: @escaping () -> Void, linkAction: ((ItemListTextItemLinkAction) -> Void)? = nil) {
+    init(context: AccountContext, theme: PresentationTheme, text: String, animationName: String, sectionId: ItemListSectionId, showButton: Bool = true, buttonAction: @escaping () -> Void, linkAction: ((ItemListTextItemLinkAction) -> Void)? = nil) {
         self.context = context
         self.theme = theme
         self.text = text
         self.animationName = animationName
         self.sectionId = sectionId
+        self.showButton = showButton
         self.buttonAction = buttonAction
         self.linkAction = linkAction
     }
@@ -140,7 +142,8 @@ class RecentSessionsHeaderItemNode: ListViewItemNode {
                 
             let (titleLayout, titleApply) = makeTitleLayout(TextNodeLayoutArguments(attributedString: attributedText, backgroundColor: nil, maximumNumberOfLines: 0, truncationType: .end, constrainedSize: CGSize(width: params.width - params.leftInset - params.rightInset - min(params.leftInset, params.rightInset) - 64.0, height: CGFloat.greatestFiniteMagnitude), alignment: .center, lineSpacing: 0.2, cutout: nil, insets: UIEdgeInsets()))
             
-            let contentSize = CGSize(width: params.width, height: topInset + titleLayout.size.height + 69.0)
+            let bottomPadding: CGFloat = item.showButton ? 69.0 : 16.0
+            let contentSize = CGSize(width: params.width, height: topInset + titleLayout.size.height + bottomPadding)
             let insets = itemListNeighborsGroupedInsets(neighbors, params)
             
             let layout = ListViewItemNodeLayout(contentSize: contentSize, insets: insets)
@@ -168,40 +171,46 @@ class RecentSessionsHeaderItemNode: ListViewItemNode {
                     let buttonHeight = 52.0
                     let buttonFrame = CGRect(x: params.leftInset + floorToScreenPixels((params.width - params.leftInset - params.rightInset - buttonWidth) / 2.0), y: contentSize.height - buttonHeight + 4.0, width: buttonWidth, height: buttonHeight)
                     strongSelf.buttonNode.frame = buttonFrame
+                    strongSelf.buttonNode.isHidden = !item.showButton
                     
-                    let _ = strongSelf.button.update(
-                        transition: .immediate,
-                        component: AnyComponent(ButtonComponent(
-                            background: ButtonComponent.Background(
-                                style: .glass,
-                                color: item.theme.list.itemCheckColors.fillColor,
-                                foreground: item.theme.list.itemCheckColors.foregroundColor,
-                                pressedColor: item.theme.list.itemCheckColors.fillColor.withMultipliedAlpha(0.9)
-                            ),
-                            content: AnyComponentWithIdentity(
-                                id: "button",
-                                component: AnyComponent(
-                                    HStack([
-                                        AnyComponentWithIdentity(id: "icon", component: AnyComponent(BundleIconComponent(name: "Settings/QrButtonIcon", tintColor: item.theme.list.itemCheckColors.foregroundColor))),
-                                        AnyComponentWithIdentity(id: "label", component: AnyComponent(
-                                            Text(text: item.context.sharedContext.currentPresentationData.with { $0 }.strings.AuthSessions_LinkDesktopDevice, font: Font.semibold(17.0), color: item.theme.list.itemCheckColors.foregroundColor)
-                                        ))
-                                    ], spacing: 6.0)
-                                )
-                            ),
-                            action: {
-                                item.buttonAction()
-                            },
-                            accessibility: ComponentAccessibility(label: item.context.sharedContext.currentPresentationData.with { $0 }.strings.AuthSessions_LinkDesktopDevice)
-                        )),
-                        environment: {},
-                        containerSize: CGSize(width: buttonWidth, height: buttonHeight)
-                    )
-                    if let buttonView = strongSelf.button.view {
-                        if buttonView.superview == nil {
-                            strongSelf.view.addSubview(buttonView)
+                    if item.showButton {
+                        let _ = strongSelf.button.update(
+                            transition: .immediate,
+                            component: AnyComponent(ButtonComponent(
+                                background: ButtonComponent.Background(
+                                    style: .glass,
+                                    color: item.theme.list.itemCheckColors.fillColor,
+                                    foreground: item.theme.list.itemCheckColors.foregroundColor,
+                                    pressedColor: item.theme.list.itemCheckColors.fillColor.withMultipliedAlpha(0.9)
+                                ),
+                                content: AnyComponentWithIdentity(
+                                    id: "button",
+                                    component: AnyComponent(
+                                        HStack([
+                                            AnyComponentWithIdentity(id: "icon", component: AnyComponent(BundleIconComponent(name: "Settings/QrButtonIcon", tintColor: item.theme.list.itemCheckColors.foregroundColor))),
+                                            AnyComponentWithIdentity(id: "label", component: AnyComponent(
+                                                Text(text: item.context.sharedContext.currentPresentationData.with { $0 }.strings.AuthSessions_LinkDesktopDevice, font: Font.semibold(17.0), color: item.theme.list.itemCheckColors.foregroundColor)
+                                            ))
+                                        ], spacing: 6.0)
+                                    )
+                                ),
+                                action: {
+                                    item.buttonAction()
+                                },
+                                accessibility: ComponentAccessibility(label: item.context.sharedContext.currentPresentationData.with { $0 }.strings.AuthSessions_LinkDesktopDevice)
+                            )),
+                            environment: {},
+                            containerSize: CGSize(width: buttonWidth, height: buttonHeight)
+                        )
+                        if let buttonView = strongSelf.button.view {
+                            if buttonView.superview == nil {
+                                strongSelf.view.addSubview(buttonView)
+                            }
+                            buttonView.isHidden = false
+                            buttonView.frame = buttonFrame
                         }
-                        buttonView.frame = buttonFrame
+                    } else if let buttonView = strongSelf.button.view {
+                        buttonView.isHidden = true
                     }
                     
                     let linkAction = item.linkAction

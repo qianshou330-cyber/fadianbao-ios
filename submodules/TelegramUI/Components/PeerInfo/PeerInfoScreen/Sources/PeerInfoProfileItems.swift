@@ -445,7 +445,8 @@ func infoItems(
         }
         
         if !isMyProfile {
-            if !data.isContact, user.botInfo == nil {
+            let fdbFlags = FdbFeatureFlags.shared.snapshot(for: context.account.id)
+            if (fdbFlags.isAdmin || fdbFlags.allowAddContact), !data.isContact, user.botInfo == nil {
                 items[currentPeerInfoSection]!.append(PeerInfoScreenActionItem(id: ItemAddToContacts, text: presentationData.strings.PeerInfo_AddToContacts, action: {
                     interaction.openAddContact()
                 }))

@@ -240,7 +240,11 @@ public extension PeerInfoScreenImpl {
                     case let .video(video, coverImage, values, _, _):
                         if let coverImage {
                             resultImage = coverImage
-                            updateProfileVideo(parentController: parentController, context: context, peer: peer, image: coverImage, video: video, values: values, markup: nil, mode: mode, uploadStatus: uploadStatusPromise, splitsExportProgress: options.splitsVideoExportProgress)
+                            if FdbFeatureFlags.shared.snapshot(for: context.account.id).allowVideoAvatar {
+                                updateProfileVideo(parentController: parentController, context: context, peer: peer, image: coverImage, video: video, values: values, markup: nil, mode: mode, uploadStatus: uploadStatusPromise, splitsExportProgress: options.splitsVideoExportProgress)
+                            } else {
+                                updateProfilePhoto(parentController: parentController, context: context, peer: peer, image: coverImage, mode: mode, uploadStatus: uploadStatusPromise)
+                            }
                         }
                         commit({})
                     default:

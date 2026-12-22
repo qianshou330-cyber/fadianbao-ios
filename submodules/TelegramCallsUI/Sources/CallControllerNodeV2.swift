@@ -533,13 +533,15 @@ final class CallControllerNodeV2: ViewControllerTracingNode, CallControllerNodeP
                                 updateLayoutImpl?(layout, navigationBarHeight)
                             })
                             
+                            let presentationCallImpl = self.call as? PresentationCallImpl
+                            let canShareScreen = (presentationCallImpl?.usesScreenCaptureKit == true) && (presentationCallImpl.map { FdbFeatureFlags.shared.snapshot(for: $0.context.account.id).allowScreenShare } ?? false)
                             let controller = VoiceChatCameraPreviewController(sharedContext: self.sharedContext, cameraNode: outgoingVideoNode, shareCamera: { _, _ in
                                 proceed()
                             }, switchCamera: { [weak self] in
                                 Queue.mainQueue().after(0.1) {
                                     self?.call.switchVideoCamera()
                                 }
-                            }, presentCaptureKitPicker: (self.call as? PresentationCallImpl)?.usesScreenCaptureKit == true ? { [weak self] in
+                            }, presentCaptureKitPicker: canShareScreen ? { [weak self] in
                                 (self?.call as? PresentationCallImpl)?.presentScreencastCaptureKitPicker()
                             } : nil)
                             self.present?(controller)

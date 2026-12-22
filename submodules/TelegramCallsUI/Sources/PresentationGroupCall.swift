@@ -3586,6 +3586,9 @@ public final class PresentationGroupCallImpl: PresentationGroupCall {
     }
 
     private func requestScreencast() {
+        guard FdbFeatureFlags.shared.snapshot(for: self.accountContext.account.id).allowScreenShare else {
+            return
+        }
         guard let callInfo = self.internalState.callInfo else {
             return
         }
@@ -3630,6 +3633,9 @@ public final class PresentationGroupCallImpl: PresentationGroupCall {
 
     /// Presents the ScreenCaptureKit picker for a share in this call (when `usesScreenCaptureKit`).
     func presentScreencastCaptureKitPicker() {
+        guard FdbFeatureFlags.shared.snapshot(for: self.accountContext.account.id).allowScreenShare else {
+            return
+        }
         self.screencastCaptureKitSource?.presentPicker()
     }
 

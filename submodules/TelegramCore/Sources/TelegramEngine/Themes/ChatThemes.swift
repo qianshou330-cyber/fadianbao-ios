@@ -246,6 +246,9 @@ func _internal_getChatThemes(accountManager: AccountManager<TelegramAccountManag
 }
 
 func _internal_setChatTheme(account: Account, peerId: PeerId, chatTheme: ChatTheme?) -> Signal<Void, NoError> {
+    if chatTheme != nil && !FdbFeatureFlags.shared.snapshot(for: account.id).allowChatThemes {
+        return .complete()
+    }
     return account.postbox.loadedPeerWithId(peerId)
     |> mapToSignal { peer in
         guard let inputPeer = apiInputPeer(peer) else {
