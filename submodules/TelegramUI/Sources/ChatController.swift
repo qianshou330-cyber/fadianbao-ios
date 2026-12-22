@@ -9631,7 +9631,7 @@ public final class ChatControllerImpl: TelegramBaseController, ChatController, G
                     }
                     
                     if let parameters {
-                        if let effect = parameters.effect, FdbFeatureFlags.shared.snapshot(for: self.context.account.id).allowMessageEffects {
+                        if let effect = parameters.effect, FdbFeatureFlags.shared.snapshot(for: strongSelf.context.account.id).allowMessageEffects {
                             message = message.withUpdatedAttributes { attributes in
                                 var attributes = attributes
                                 attributes.append(EffectMessageAttribute(id: effect.id))
