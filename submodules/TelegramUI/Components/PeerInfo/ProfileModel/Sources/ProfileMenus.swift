@@ -371,9 +371,7 @@ public func profileUserMoreMenu(_ input: ProfileMoreMenuInput) -> [ProfileMenuEn
     if let bot = input.bot {
         leading.append(contentsOf: profileBotMenuEntries(bot))
     }
-    if !isBot && !input.isSecretChat && !input.isSupport && !input.sendsPaidMessages {
-        leading.append(entry(.startSecretChat, .startSecretChat))
-    }
+    // FaDianBao: Secret Chats are intentionally disabled by commercial compliance policy.
     if !isBot && input.isContact && input.hasPhone {
         leading.append(entry(.shareContact, .shareContact))
     }

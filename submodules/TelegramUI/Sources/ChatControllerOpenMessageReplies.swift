@@ -11,6 +11,9 @@ extension ChatControllerImpl {
         guard let navigationController = self.effectiveNavigationController else {
             return
         }
+        if isChannelPost && !FdbFeatureFlags.shared.snapshot(for: self.context.account.id).allowChannelComments {
+            return
+        }
         
         if let displayProgressInMessage = displayProgressInMessage, self.controllerInteraction?.currentMessageWithLoadingReplyThread == displayProgressInMessage {
             return
@@ -68,6 +71,9 @@ extension ChatControllerImpl {
     // `resolvedThread` is a thread the caller has already fetched (a resolved comment link): it is preloaded and
     // opened without fetching it again.
     static func openMessageReplies(context: AccountContext, updatedPresentationData: (initial: PresentationData, signal: Signal<PresentationData, NoError>)? = nil, navigationController: NavigationController, present: @escaping (ViewController, Any?) -> Void, messageId: EngineMessage.Id, isChannelPost: Bool, atMessage atMessageId: EngineMessage.Id?, displayModalProgress: Bool, progress: Promise<Bool>? = nil, resolvedThread: ChatReplyThreadMessage? = nil) -> Signal<Never, NoError> {
+        if isChannelPost && !FdbFeatureFlags.shared.snapshot(for: context.account.id).allowChannelComments {
+            return .complete()
+        }
         return Signal { subscriber in
             Logger.shared.log("ReplyThreadOpen", "open start message=\(messageId) atMessage=\(String(describing: atMessageId))")
             let presentationData = context.sharedContext.currentPresentationData.with { $0 }

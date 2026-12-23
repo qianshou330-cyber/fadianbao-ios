@@ -190,7 +190,7 @@ extension ProfileSnapshot {
         // Today's More lists the buttons the header folded: the unfolded set's Search, gone from the row.
         let unfoldedKeys = peerInfoHeaderButtons(peer: peer, cachedData: data.cachedData, isOpenedFromChat: isOpenedFromChat, isExpanded: false, videoCallsEnabled: true, isSecretChat: false, isContact: false, threadInfo: nil, accountId: context.account.id)
         menu.searchInMore = unfoldedKeys.contains(.search) && !buttonKeys.contains(.search)
-        if case let .broadcast(info) = channel.info, info.flags.contains(.hasDiscussionGroup), !buttonKeys.contains(.discussion) {
+        if FdbFeatureFlags.shared.snapshot(for: context.account.id).allowChannelComments, case let .broadcast(info) = channel.info, info.flags.contains(.hasDiscussionGroup), !buttonKeys.contains(.discussion) {
             menu.showsViewDiscussion = true
         }
         var channelWithMenu = channelSnapshot

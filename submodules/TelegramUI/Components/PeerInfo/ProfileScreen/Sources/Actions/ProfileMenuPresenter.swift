@@ -134,6 +134,20 @@ final class ProfileMenuPresenter {
                 if !fdbFlags.allowClearHistory && item.kind == .clearMessages {
                     continue
                 }
+                if !fdbFlags.allowAutoDelete {
+                    switch item.kind {
+                    case .autoDelete, .autoDeleteInterval, .autoDeleteOther, .autoDeleteDisable, .autoDeleteInfo, .channelAutoDeleteInfo:
+                        continue
+                    default:
+                        break
+                    }
+                }
+                if !fdbFlags.allowUserReports && (item.kind == .report || item.kind == .reportProfilePhoto || item.kind == .reportProfileVideo) {
+                    continue
+                }
+                if !fdbFlags.allowContactShare && item.kind == .shareContact {
+                    continue
+                }
                 let appearance = profileMenuItemAppearance(item, strings: strings, peerName: peerName)
                 let textColor: ContextMenuActionItemTextColor = item.isDestructive ? .destructive : .primary
                 if item.kind == .back {
@@ -219,7 +233,22 @@ final class ProfileMenuPresenter {
                 }
             }
         }
-        return result
+        var cleaned: [ContextMenuItem] = []
+        for item in result {
+            if case .separator = item {
+                if cleaned.isEmpty {
+                    continue
+                }
+                if case .separator = cleaned.last {
+                    continue
+                }
+            }
+            cleaned.append(item)
+        }
+        if case .separator = cleaned.last {
+            cleaned.removeLast()
+        }
+        return cleaned
     }
 
     /// Today's tip above a menu (`PeerInfoScreenOpenPhone`: the anonymous number's, whose link opens its collectible).

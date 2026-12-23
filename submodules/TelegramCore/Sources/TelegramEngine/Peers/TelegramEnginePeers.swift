@@ -618,6 +618,9 @@ public extension TelegramEngine {
         }
 
         public func availableGroupsForChannelDiscussion() -> Signal<[EnginePeer], AvailableChannelDiscussionGroupError> {
+            guard FdbFeatureFlags.shared.snapshot(for: self.account.id).allowChannelComments else {
+                return .single([])
+            }
             return _internal_availableGroupsForChannelDiscussion(accountPeerId: self.account.peerId, postbox: self.account.postbox, network: self.account.network)
             |> map { peers -> [EnginePeer] in
                 return peers.map(EnginePeer.init)
@@ -625,6 +628,9 @@ public extension TelegramEngine {
         }
 
         public func updateGroupDiscussionForChannel(channelId: PeerId?, groupId: PeerId?) -> Signal<Bool, ChannelDiscussionGroupError> {
+            if groupId != nil && !FdbFeatureFlags.shared.snapshot(for: self.account.id).allowChannelComments {
+                return .fail(.hasNotPermissions)
+            }
             return _internal_updateGroupDiscussionForChannel(network: self.account.network, postbox: self.account.postbox, channelId: channelId, groupId: groupId)
         }
 
@@ -1274,7 +1280,7 @@ public extension TelegramEngine {
                     let updatedInputState = state.synchronizeableInputState
 
                     if currentInputState != updatedInputState {
-                        if peerId.namespace == Namespaces.Peer.CloudUser || peerId.namespace == Namespaces.Peer.CloudChannel || peerId.namespace == Namespaces.Peer.CloudGroup {
+                        if FdbFeatureFlags.shared.snapshot(for: self.account.id).allowCloudDrafts && (peerId.namespace == Namespaces.Peer.CloudUser || peerId.namespace == Namespaces.Peer.CloudChannel || peerId.namespace == Namespaces.Peer.CloudGroup) {
                             addSynchronizeChatInputStateOperation(transaction: transaction, peerId: peerId, threadId: threadId)
                         }
                     }
@@ -1287,7 +1293,7 @@ public extension TelegramEngine {
                     let updatedInputState = state.synchronizeableInputState
 
                     if currentInputState != updatedInputState {
-                        if peerId.namespace == Namespaces.Peer.CloudUser || peerId.namespace == Namespaces.Peer.CloudChannel || peerId.namespace == Namespaces.Peer.CloudGroup {
+                        if FdbFeatureFlags.shared.snapshot(for: self.account.id).allowCloudDrafts && (peerId.namespace == Namespaces.Peer.CloudUser || peerId.namespace == Namespaces.Peer.CloudChannel || peerId.namespace == Namespaces.Peer.CloudGroup) {
                             addSynchronizeChatInputStateOperation(transaction: transaction, peerId: peerId, threadId: nil)
                         }
                     }

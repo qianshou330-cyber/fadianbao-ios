@@ -381,6 +381,9 @@ public enum StartScheduledGroupCallError {
 }
 
 func _internal_startScheduledGroupCall(account: Account, peerId: PeerId, callId: Int64, accessHash: Int64) -> Signal<GroupCallInfo, StartScheduledGroupCallError> {
+    if !FdbFeatureFlags.shared.snapshot(for: account.id).allowGroupCall {
+        return .fail(.generic)
+    }
     return account.network.request(Api.functions.phone.startScheduledGroupCall(call: .inputGroupCall(.init(id: callId, accessHash: accessHash))))
     |> mapError { error -> StartScheduledGroupCallError in
         return .generic
@@ -656,6 +659,9 @@ public class JoinGroupCallE2E {
 }
 
 func _internal_joinGroupCall(account: Account, peerId: PeerId?, joinAs: PeerId?, callId: Int64, reference: InternalGroupCallReference, isStream: Bool, streamPeerId: PeerId?, preferMuted: Bool, joinPayload: String, peerAdminIds: Signal<[PeerId], NoError>, inviteHash: String? = nil, generateE2E: ((Data?) -> JoinGroupCallE2E?)?) -> Signal<JoinGroupCallResult, JoinGroupCallError> {
+    if !FdbFeatureFlags.shared.snapshot(for: account.id).allowGroupCall {
+        return .fail(.generic)
+    }
     enum InternalJoinError {
         case error(JoinGroupCallError)
         case restart
@@ -1052,6 +1058,10 @@ public struct JoinGroupCallAsScreencastResult {
 }
 
 func _internal_joinGroupCallAsScreencast(account: Account, callId: Int64, accessHash: Int64, joinPayload: String) -> Signal<JoinGroupCallAsScreencastResult, JoinGroupCallError> {
+    let fdbFlags = FdbFeatureFlags.shared.snapshot(for: account.id)
+    if !fdbFlags.allowGroupCall || !fdbFlags.allowScreenShare {
+        return .fail(.generic)
+    }
     return account.network.request(Api.functions.phone.joinGroupCallPresentation(call: .inputGroupCall(.init(id: callId, accessHash: accessHash)), params: .dataJSON(.init(data: joinPayload))))
     |> mapError { _ -> JoinGroupCallError in
         return .generic
@@ -3370,6 +3380,9 @@ public final class EngineCreatedGroupCall {
 }
 
 func _internal_createConferenceCall(postbox: Postbox, network: Network, accountPeerId: PeerId) -> Signal<EngineCreatedGroupCall, CreateConferenceCallError> {
+    if !FdbFeatureFlags.shared.snapshot(for: network.accountId).allowGroupCall {
+        return .fail(.generic)
+    }
     return network.request(Api.functions.phone.createConferenceCall(flags: 0, randomId: Int32.random(in: Int32.min ... Int32.max), publicKey: nil, block: nil, params: nil))
     |> mapError { _ -> CreateConferenceCallError in
         return .generic

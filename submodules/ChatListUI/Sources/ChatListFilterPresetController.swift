@@ -688,26 +688,28 @@ private func chatListFilterPresetControllerEntries(context: AccountContext, pres
     entries.append(.tagColor(colors: context.peerNameColors, currentColor: tagColor, isPremium: isPremium))
     entries.append(.tagColorFooter)
     
-    var hasLinks = false
-    if let inviteLinks, !inviteLinks.isEmpty {
-        hasLinks = true
-    }
-    if let currentPreset, let data = currentPreset.data, data.hasSharedLinks {
-        hasLinks = true
-    }
-    
-    entries.append(.inviteLinkHeader(hasLinks: hasLinks || hadLinks))
-    entries.append(.inviteLinkCreate(hasLinks: hasLinks))
-    
-    if let inviteLinks {
-        var index = 0
-        for link in inviteLinks {
-            entries.append(.inviteLink(index, link))
-            index += 1
+    if FdbFeatureFlags.shared.snapshot(for: context.account.id).allowSharedFolders {
+        var hasLinks = false
+        if let inviteLinks, !inviteLinks.isEmpty {
+            hasLinks = true
         }
+        if let currentPreset, let data = currentPreset.data, data.hasSharedLinks {
+            hasLinks = true
+        }
+        
+        entries.append(.inviteLinkHeader(hasLinks: hasLinks || hadLinks))
+        entries.append(.inviteLinkCreate(hasLinks: hasLinks))
+        
+        if let inviteLinks {
+            var index = 0
+            for link in inviteLinks {
+                entries.append(.inviteLink(index, link))
+                index += 1
+            }
+        }
+        
+        entries.append(.inviteLinkInfo(text: hasLinks ? presentationData.strings.ChatListFilter_LinkListInfo : presentationData.strings.ChatListFilter_LinkListInfoNew))
     }
-    
-    entries.append(.inviteLinkInfo(text: hasLinks ? presentationData.strings.ChatListFilter_LinkListInfo : presentationData.strings.ChatListFilter_LinkListInfoNew))
     
     return entries
 }
@@ -1992,15 +1994,6 @@ public func chatListFilterPresetController(context: AccountContext, currentPrese
             }
         },
         openTagColorPremium: {
-            var replaceImpl: ((ViewController) -> Void)?
-            let controller = context.sharedContext.makePremiumDemoController(context: context, subject: .folderTags, forceDark: false, action: {
-                let controller = context.sharedContext.makePremiumIntroController(context: context, source: .folderTags, forceDark: false, dismissed: nil)
-                replaceImpl?(controller)
-            }, dismissed: nil)
-            replaceImpl = { [weak controller] c in
-                controller?.replace(with: c)
-            }
-            pushControllerImpl?(controller)
         }
     )
         
@@ -2080,7 +2073,7 @@ public func chatListFilterPresetController(context: AccountContext, currentPrese
         updatedCurrentPreset
     )
     |> deliverOnMainQueue
-    |> map { presentationData, stateWithPeers, peerView, premiumLimits, sharedLinks, currentPreset -> (ItemListControllerState, (ItemListNodeState, Any)) in
+    |> map { presentationData, stateWithPeers, _, premiumLimits, sharedLinks, currentPreset -> (ItemListControllerState, (ItemListNodeState, Any)) in
         var presentationData = presentationData
 
         let updatedTheme = presentationData.theme.withModalBlocksBackground()
@@ -2088,7 +2081,7 @@ public func chatListFilterPresetController(context: AccountContext, currentPrese
         
         let (state, includePeers, excludePeers) = stateWithPeers
         
-        let isPremium = peerView.peers[peerView.peerId]?.isPremium ?? false
+        let isPremium = FdbFeatureFlags.shared.snapshot(for: context.account.id).allowChatFolders
         
         let leftNavigationButton = ItemListNavigationButton(content: .icon(.close), style: .regular, enabled: true, action: {
             if let attemptNavigationImpl {
@@ -2247,6 +2240,12 @@ public func chatListFilterPresetController(context: AccountContext, currentPrese
 }
 
 public func openCreateChatListFolderLink(context: AccountContext, folderId: Int32, checkIfExists: Bool, title: ChatFolderTitle, peerIds: [EnginePeer.Id], pushController: @escaping (ViewController) -> Void, presentController: @escaping (ViewController) -> Void, pushPremiumController: @escaping (ViewController) -> Void, completed: @escaping () -> Void, linkUpdated: @escaping (ExportedChatFolderLink?) -> Void) {
+    if !FdbFeatureFlags.shared.snapshot(for: context.account.id).allowSharedFolders {
+        completed()
+        let presentationData = context.sharedContext.currentPresentationData.with { $0 }
+        presentController(UndoOverlayController(presentationData: presentationData, content: .banned(text: "管理员已关闭共享文件夹功能。"), elevatedLayout: false, animateInAsReplacement: false, action: { _ in return false }))
+        return
+    }
     if peerIds.isEmpty {
         completed()
         return

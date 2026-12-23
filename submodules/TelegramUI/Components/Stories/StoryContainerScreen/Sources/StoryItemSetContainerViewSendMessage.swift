@@ -1800,14 +1800,42 @@ final class StoryItemSetContainerSendMessage: @unchecked(Sendable) {
                 }
             }
 
-            var availableButtons: [AttachmentButtonType] = [.gallery, .file]
+            let fdbFlags = FdbFeatureFlags.shared.snapshot(for: component.context.account.id)
+            if !fdbFlags.allowCreatePoll {
+                canSendPolls = false
+            }
+            if !fdbFlags.allowSendImage {
+                bannedSendPhotos = (Int32.max, false)
+            }
+            if !fdbFlags.allowSendVideo {
+                bannedSendVideos = (Int32.max, false)
+            }
+            if !fdbFlags.allowSendFile {
+                bannedSendFiles = (Int32.max, false)
+            }
+
+            var availableButtons: [AttachmentButtonType] = []
+            if fdbFlags.allowSendImage || fdbFlags.allowSendVideo {
+                availableButtons.append(.gallery)
+            }
+            if fdbFlags.allowSendFile || fdbFlags.allowSendOriginalImage {
+                availableButtons.append(.file)
+            }
             if banSendText == nil {
-                availableButtons.append(.location)
-                availableButtons.append(.contact)
+                if fdbFlags.allowLocationShare {
+                    availableButtons.append(.location)
+                }
+                if fdbFlags.allowContactShare {
+                    availableButtons.append(.contact)
+                }
             }
             if canSendPolls {
                 availableButtons.insert(.poll, at: max(0, availableButtons.count - 1))
             }
+            if availableButtons.isEmpty {
+                return
+            }
+            let defaultInitialButton: AttachmentButtonType? = availableButtons.contains(.gallery) ? .gallery : availableButtons.first
 
             let isScheduledMessages = !"".isEmpty
 
@@ -1837,7 +1865,7 @@ final class StoryItemSetContainerSendMessage: @unchecked(Sendable) {
                     var initialButton: AttachmentButtonType?
                     switch subject {
                     case .default:
-                        initialButton = .gallery
+                        initialButton = defaultInitialButton
                     /*case .edit:
                         break
                     case .gift:
@@ -1868,7 +1896,7 @@ final class StoryItemSetContainerSendMessage: @unchecked(Sendable) {
                     return (buttons, allButtons, initialButton)
                 }
             } else {
-                buttons = .single((availableButtons, availableButtons, .gallery))
+                buttons = .single((availableButtons, availableButtons, defaultInitialButton))
             }
 
             let dataSettings = component.context.sharedContext.accountManager.transaction { transaction -> GeneratedMediaStoreSettings in
@@ -2029,6 +2057,9 @@ final class StoryItemSetContainerSendMessage: @unchecked(Sendable) {
                         }
                         return true
                     case .location:
+                        guard FdbFeatureFlags.shared.snapshot(for: component.context.account.id).allowLocationShare else {
+                            return false
+                        }
                         self.controllerNavigationDisposable.set(nil)
                         let existingController = currentLocationController.with { $0 }
                         if let controller = existingController {
@@ -2070,6 +2101,9 @@ final class StoryItemSetContainerSendMessage: @unchecked(Sendable) {
                         })
                         return true
                     case .contact:
+                        guard FdbFeatureFlags.shared.snapshot(for: component.context.account.id).allowContactShare else {
+                            return false
+                        }
                         let theme = component.theme
                         let updatedPresentationData: (initial: PresentationData, signal: Signal<PresentationData, NoError>) = (component.context.sharedContext.currentPresentationData.with({ $0 }).withUpdated(theme: theme), component.context.sharedContext.presentationData |> map { $0.withUpdated(theme: theme) })
                         let contactsController = component.context.sharedContext.makeContactSelectionController(ContactSelectionControllerParams(context: component.context, updatedPresentationData: updatedPresentationData, title: { $0.Contacts_Title }, displayDeviceContacts: true, multipleSelection: .always))

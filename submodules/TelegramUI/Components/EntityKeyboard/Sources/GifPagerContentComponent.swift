@@ -183,14 +183,14 @@ public final class GifPagerContentComponent: Component {
             var searchInsets: UIEdgeInsets
             var searchHeight: CGFloat
             
-            init(width: CGFloat, containerInsets: UIEdgeInsets, itemCount: Int) {
+            init(width: CGFloat, containerInsets: UIEdgeInsets, itemCount: Int, hasSearch: Bool) {
                 self.width = width
                 self.containerInsets = containerInsets
                 self.itemCount = itemCount
                 self.horizontalSpacing = 1.0
                 self.verticalSpacing = 1.0
                 
-                self.searchHeight = 54.0
+                self.searchHeight = hasSearch ? 54.0 : 0.0
                 self.searchInsets = UIEdgeInsets(top: max(0.0, containerInsets.top + 1.0), left: containerInsets.left, bottom: 0.0, right: containerInsets.right)
                 
                 let defaultItemSize: CGFloat = 120.0
@@ -915,7 +915,8 @@ public final class GifPagerContentComponent: Component {
             let itemLayout = ItemLayout(
                 width: availableSize.width,
                 containerInsets: UIEdgeInsets(top: pagerEnvironment.containerInsets.top, left: pagerEnvironment.containerInsets.left, bottom: pagerEnvironment.containerInsets.bottom, right: pagerEnvironment.containerInsets.right),
-                itemCount: component.items.count
+                itemCount: component.items.count,
+                hasSearch: component.displaySearchWithPlaceholder != nil
             )
             self.itemLayout = itemLayout
             

@@ -68,23 +68,8 @@ extension ChatControllerImpl {
                             return
                         }
                         
-                        if !self.context.isPremium {
+                        if !FdbFeatureFlags.shared.snapshot(for: self.context.account.id).allowTodoLists {
                             f(.default)
-                            let controller = UndoOverlayController(
-                                presentationData: self.presentationData,
-                                content: .premiumPaywall(title: nil, text: self.presentationData.strings.Chat_Todo_PremiumRequired, customUndoText: nil, timeout: nil, linkAction: nil),
-                                action: { [weak self] action in
-                                    guard let self else {
-                                        return false
-                                    }
-                                    if case .info = action {
-                                        let controller = self.context.sharedContext.makePremiumIntroController(context: context, source: .presence, forceDark: false, dismissed: nil)
-                                        self.push(controller)
-                                    }
-                                    return false
-                                }
-                            )
-                            self.present(controller, in: .current)
                         } else {
                             c?.dismiss(completion: {
                                 let _ = self.context.engine.messages.requestUpdateTodoMessageItems(messageId: message.id, completedIds: [], incompletedIds: [todoItemId]).start()
@@ -99,23 +84,8 @@ extension ChatControllerImpl {
                             return
                         }
                         
-                        if !self.context.isPremium {
+                        if !FdbFeatureFlags.shared.snapshot(for: self.context.account.id).allowTodoLists {
                             f(.default)
-                            let controller = UndoOverlayController(
-                                presentationData: self.presentationData,
-                                content: .premiumPaywall(title: nil, text: self.presentationData.strings.Chat_Todo_PremiumRequired, customUndoText: nil, timeout: nil, linkAction: nil),
-                                action: { [weak self] action in
-                                    guard let self else {
-                                        return false
-                                    }
-                                    if case .info = action {
-                                        let controller = self.context.sharedContext.makePremiumIntroController(context: context, source: .presence, forceDark: false, dismissed: nil)
-                                        self.push(controller)
-                                    }
-                                    return false
-                                }
-                            )
-                            self.present(controller, in: .current)
                         } else {
                             c?.dismiss(completion: {
                                 let _ = self.context.engine.messages.requestUpdateTodoMessageItems(messageId: message.id, completedIds: [todoItemId], incompletedIds: []).start()

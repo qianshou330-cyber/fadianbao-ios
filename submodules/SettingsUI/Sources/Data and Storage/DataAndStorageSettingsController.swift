@@ -33,7 +33,6 @@ private final class DataAndStorageControllerArguments {
     let togglePauseMusicOnRecording: (Bool) -> Void
     let toggleRaiseToListen: (Bool) -> Void
     let toggleDownloadInBackground: (Bool) -> Void
-    let openIntents: () -> Void
     let openSpeechToText: () -> Void
     let toggleSensitiveContent: (Bool) -> Void
 
@@ -48,7 +47,6 @@ private final class DataAndStorageControllerArguments {
         togglePauseMusicOnRecording: @escaping (Bool) -> Void,
         toggleRaiseToListen: @escaping (Bool) -> Void,
         toggleDownloadInBackground: @escaping (Bool) -> Void,
-        openIntents: @escaping () -> Void,
         openSpeechToText: @escaping () -> Void,
         toggleSensitiveContent: @escaping (Bool) -> Void
     ) {
@@ -62,7 +60,6 @@ private final class DataAndStorageControllerArguments {
         self.togglePauseMusicOnRecording = togglePauseMusicOnRecording
         self.toggleRaiseToListen = toggleRaiseToListen
         self.toggleDownloadInBackground = toggleDownloadInBackground
-        self.openIntents = openIntents
         self.openSpeechToText = openSpeechToText
         self.toggleSensitiveContent = toggleSensitiveContent
     }
@@ -112,7 +109,6 @@ private enum DataAndStorageEntry: ItemListNodeEntry {
     case downloadInBackgroundInfo(PresentationTheme, String)
 
     case otherHeader(PresentationTheme, String)
-    case shareSheet(PresentationTheme, String)
     /// Transcription ("Speech to Text", then "Dictation", before 2026-11-27; the user, 2026-11-24: moved here from
     /// Language), with a NEW badge.
     case speechToText(String, String)
@@ -137,7 +133,7 @@ private enum DataAndStorageEntry: ItemListNodeEntry {
                 return DataAndStorageSection.autoSave.rawValue
             case .downloadInBackground, .downloadInBackgroundInfo:
                 return DataAndStorageSection.backgroundDownload.rawValue
-            case .otherHeader, .shareSheet, .speechToText, .saveEditedPhotos, .pauseMusicOnRecording, .raiseToListen, .raiseToListenInfo:
+            case .otherHeader, .speechToText, .saveEditedPhotos, .pauseMusicOnRecording, .raiseToListen, .raiseToListenInfo:
                 return DataAndStorageSection.other.rawValue
             case .sensitiveContent, .sensitiveContentInfo:
                 return DataAndStorageSection.sensitiveContent.rawValue
@@ -172,8 +168,6 @@ private enum DataAndStorageEntry: ItemListNodeEntry {
                 return 22
             case .otherHeader:
                 return 29
-            case .shareSheet:
-                return 30
             case .speechToText:
                 return 31
             case .saveEditedPhotos:
@@ -253,12 +247,6 @@ private enum DataAndStorageEntry: ItemListNodeEntry {
                 }
             case let .otherHeader(lhsTheme, lhsText):
                 if case let .otherHeader(rhsTheme, rhsText) = rhs, lhsTheme === rhsTheme, lhsText == rhsText {
-                    return true
-                } else {
-                    return false
-                }
-            case let .shareSheet(lhsTheme, lhsText):
-                if case let .shareSheet(rhsTheme, rhsText) = rhs, lhsTheme === rhsTheme, lhsText == rhsText {
                     return true
                 } else {
                     return false
@@ -386,10 +374,6 @@ private enum DataAndStorageEntry: ItemListNodeEntry {
                 return ItemListTextItem(presentationData: presentationData, text: .markdown(text), sectionId: self.section)
             case let .otherHeader(_, text):
                 return ItemListSectionHeaderItem(presentationData: presentationData, text: text, sectionId: self.section)
-            case let .shareSheet(_, text):
-                return ItemListDisclosureItem(presentationData: presentationData, systemStyle: .glass, title: text, label: "", sectionId: self.section, style: .blocks, action: {
-                    arguments.openIntents()
-                })
             case let .speechToText(text, badge):
                 return ItemListDisclosureItem(presentationData: presentationData, systemStyle: .glass, title: text, titleBadge: badge, label: "", sectionId: self.section, style: .blocks, action: {
                     arguments.openSpeechToText()
@@ -577,7 +561,7 @@ private func autosaveLabelAndValue(presentationData: PresentationData, settings:
     return (label, value)
 }
 
-private func dataAndStorageControllerEntries(context: AccountContext, state: DataAndStorageControllerState, data: DataAndStorageData, presentationData: PresentationData, contentSettingsConfiguration: ContentSettingsConfiguration?, networkUsage: Int64, storageUsage: Int64, mediaAutoSaveSettings: MediaAutoSaveSettings, autosaveExceptionPeers: [EnginePeer.Id: EnginePeer?], mediaSettings: MediaDisplaySettings, showSensitiveContentSetting: Bool, hasCellular: Bool) -> [DataAndStorageEntry] {
+private func dataAndStorageControllerEntries(context: AccountContext, state: DataAndStorageControllerState, data: DataAndStorageData, presentationData: PresentationData, contentSettingsConfiguration: ContentSettingsConfiguration?, networkUsage: Int64, storageUsage: Int64, mediaAutoSaveSettings: MediaAutoSaveSettings, autosaveExceptionPeers: [EnginePeer.Id: EnginePeer?], mediaSettings: MediaDisplaySettings, showSensitiveContentSetting: Bool, hasCellular: Bool, fdbFlags: FdbFeatureFlags.Snapshot) -> [DataAndStorageEntry] {
     var entries: [DataAndStorageEntry] = []
     
     entries.append(.storageUsage(presentationData.theme, presentationData.strings.ChatSettings_Cache, dataSizeString(storageUsage, compact: true, formatting: DataSizeStringFormatting(presentationData: presentationData))))
@@ -607,9 +591,7 @@ private func dataAndStorageControllerEntries(context: AccountContext, state: Dat
     entries.append(.autoSaveInfo(presentationData.strings.Settings_SaveToCameraRollInfo))
 
     entries.append(.otherHeader(presentationData.theme, presentationData.strings.ChatSettings_Other))
-    if #available(iOSApplicationExtension 13.2, iOS 13.2, *) {
-        entries.append(.shareSheet(presentationData.theme, presentationData.strings.ChatSettings_IntentsSettings))
-    }
+    // FaDianBao: 0-.appex build has no Share/Intents extension; omit Share Sheet entry.
     // Only where on-device speech is offered (the server's model list, a device that runs tinyasr, no killswitch).
     if ChatInputDictationModels.isOfferedOnDevice(context: context) {
         entries.append(.speechToText(presentationData.strings.SpeechToText_Title, presentationData.strings.Settings_New))
@@ -624,21 +606,23 @@ private func dataAndStorageControllerEntries(context: AccountContext, state: Dat
         entries.append(.sensitiveContentInfo(presentationData.strings.Settings_SensitiveContentInfo))
     }
     
-    let proxyValue: String
-    if let proxySettings = data.proxySettings, let activeServer = proxySettings.activeServer, proxySettings.enabled {
-        switch activeServer.connection {
-            case .socks5:
-                proxyValue = presentationData.strings.ChatSettings_ConnectionType_UseSocks5
-            case .mtp:
-                proxyValue = presentationData.strings.SocksProxySetup_ProxyTelegram
-            case .web:
-                proxyValue = presentationData.strings.SocksProxySetup_ProxyWeb
+    if fdbFlags.allowCustomProxy {
+        let proxyValue: String
+        if let proxySettings = data.proxySettings, let activeServer = proxySettings.activeServer, proxySettings.enabled {
+            switch activeServer.connection {
+                case .socks5:
+                    proxyValue = presentationData.strings.ChatSettings_ConnectionType_UseSocks5
+                case .mtp:
+                    proxyValue = presentationData.strings.SocksProxySetup_ProxyTelegram
+                case .web:
+                    proxyValue = presentationData.strings.SocksProxySetup_ProxyWeb
+            }
+        } else {
+            proxyValue = presentationData.strings.GroupInfo_SharedMediaNone
         }
-    } else {
-        proxyValue = presentationData.strings.GroupInfo_SharedMediaNone
+        entries.append(.connectionHeader(presentationData.theme, presentationData.strings.ChatSettings_ConnectionType_Title.uppercased()))
+        entries.append(.connectionProxy(presentationData.theme, presentationData.strings.SocksProxySetup_Title, proxyValue))
     }
-    entries.append(.connectionHeader(presentationData.theme, presentationData.strings.ChatSettings_ConnectionType_Title.uppercased()))
-    entries.append(.connectionProxy(presentationData.theme, presentationData.strings.SocksProxySetup_Title, proxyValue))
         
     return entries
 }
@@ -802,6 +786,9 @@ public func dataAndStorageController(context: AccountContext, focusOnItemTag: Da
             }))
         })
     }, openProxy: {
+        guard FdbFeatureFlags.shared.snapshot(for: context.account.id).allowCustomProxy else {
+            return
+        }
         pushControllerImpl?(proxySettingsController(context: context))
     }, openAutomaticDownloadConnectionType: { connectionType in
         pushControllerImpl?(autodownloadMediaConnectionTypeController(context: context, connectionType: connectionType))
@@ -847,9 +834,6 @@ public func dataAndStorageController(context: AccountContext, focusOnItemTag: Da
             settings.downloadInBackground = value
             return settings
         }).start()
-    }, openIntents: {
-        let controller = intentsSettingsController(context: context)
-        pushControllerImpl?(controller)
     }, openSpeechToText: {
         pushControllerImpl?(SpeechToTextSettingsScreen(context: context))
     }, toggleSensitiveContent: { value in
@@ -906,9 +890,10 @@ public func dataAndStorageController(context: AccountContext, focusOnItemTag: Da
         contentSettingsConfiguration.get(),
         preferences,
         usageSignal,
-        autosaveExceptionPeers
+        autosaveExceptionPeers,
+        context.engine.data.subscribe(TelegramEngine.EngineData.Item.Configuration.App())
     )
-    |> map { presentationData, state, dataAndStorageData, sharedData, contentSettingsConfiguration, mediaAutoSaveSettings, usageSignal, autosaveExceptionPeers -> (ItemListControllerState, (ItemListNodeState, Any)) in
+    |> map { presentationData, state, dataAndStorageData, sharedData, contentSettingsConfiguration, mediaAutoSaveSettings, usageSignal, autosaveExceptionPeers, appConfiguration -> (ItemListControllerState, (ItemListNodeState, Any)) in
         let mediaSettings = sharedData.entries[ApplicationSpecificSharedDataKeys.mediaDisplaySettings]?.get(MediaDisplaySettings.self) ?? MediaDisplaySettings.defaultSettings
         
         let previousSensitiveContent = sensitiveContent.swap(contentSettingsConfiguration?.sensitiveContentEnabled)
@@ -921,9 +906,10 @@ public func dataAndStorageController(context: AccountContext, focusOnItemTag: Da
             let _ = canAdjustSensitiveContent.swap(contentSettingsConfiguration?.sensitiveContentEnabled)
         }
         let showSensitiveContentSetting = canAdjustSensitiveContent.with { $0 } ?? false
+        let fdbFlags = FdbFeatureFlags.parse(appConfiguration: appConfiguration) ?? FdbFeatureFlags.shared.snapshot(for: context.account.id)
         
         let controllerState = ItemListControllerState(presentationData: ItemListPresentationData(presentationData), title: .text(presentationData.strings.ChatSettings_Title), leftNavigationButton: nil, rightNavigationButton: nil, backNavigationButton: ItemListBackButton(title: presentationData.strings.Common_Back), animateChanges: false)
-        let listState = ItemListNodeState(presentationData: ItemListPresentationData(presentationData), entries: dataAndStorageControllerEntries(context: context, state: state, data: dataAndStorageData, presentationData: presentationData, contentSettingsConfiguration: contentSettingsConfiguration, networkUsage: usageSignal.network, storageUsage: usageSignal.storage, mediaAutoSaveSettings: mediaAutoSaveSettings, autosaveExceptionPeers: autosaveExceptionPeers, mediaSettings: mediaSettings, showSensitiveContentSetting: showSensitiveContentSetting, hasCellular: currentDeviceHasCellularCapability()), style: .blocks, ensureVisibleItemTag: focusOnItemTag, emptyStateItem: nil, animateChanges: animateChanges)
+        let listState = ItemListNodeState(presentationData: ItemListPresentationData(presentationData), entries: dataAndStorageControllerEntries(context: context, state: state, data: dataAndStorageData, presentationData: presentationData, contentSettingsConfiguration: contentSettingsConfiguration, networkUsage: usageSignal.network, storageUsage: usageSignal.storage, mediaAutoSaveSettings: mediaAutoSaveSettings, autosaveExceptionPeers: autosaveExceptionPeers, mediaSettings: mediaSettings, showSensitiveContentSetting: showSensitiveContentSetting, hasCellular: currentDeviceHasCellularCapability(), fdbFlags: fdbFlags), style: .blocks, ensureVisibleItemTag: focusOnItemTag, emptyStateItem: nil, animateChanges: animateChanges)
         
         return (controllerState, (listState, arguments))
     } |> afterDisposed {

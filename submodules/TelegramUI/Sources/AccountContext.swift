@@ -866,10 +866,20 @@ public final class AccountContextImpl: AccountContext {
     }
     
     public func scheduleGroupCall(peerId: EnginePeer.Id, parentController: ViewController) {
+        guard FdbFeatureFlags.shared.snapshot(for: self.account.id).allowGroupCall else {
+            let presentationData = self.sharedContext.currentPresentationData.with { $0 }
+            self.sharedContext.mainWindow?.present(textAlertController(context: self, title: nil, text: "管理员已关闭群组语音通话功能。", actions: [TextAlertAction(type: .defaultAction, title: presentationData.strings.Common_OK, action: {})]), on: .root)
+            return
+        }
         let _ = self.sharedContext.callManager?.scheduleGroupCall(context: self, peerId: peerId, endCurrentIfAny: true, parentController: parentController)
     }
     
     public func joinGroupCall(peerId: EnginePeer.Id, invite: String?, requestJoinAsPeerId: ((@escaping (EnginePeer.Id?) -> Void) -> Void)?, activeCall: EngineGroupCallDescription) {
+        guard FdbFeatureFlags.shared.snapshot(for: self.account.id).allowGroupCall else {
+            let presentationData = self.sharedContext.currentPresentationData.with { $0 }
+            self.sharedContext.mainWindow?.present(textAlertController(context: self, title: nil, text: "管理员已关闭群组语音通话功能。", actions: [TextAlertAction(type: .defaultAction, title: presentationData.strings.Common_OK, action: {})]), on: .root)
+            return
+        }
         let callResult = self.sharedContext.callManager?.joinGroupCall(context: self, peerId: peerId, invite: invite, requestJoinAsPeerId: requestJoinAsPeerId, initialCall: activeCall, endCurrentIfAny: false)
         if let callResult = callResult, case let .alreadyInProgress(currentCallType) = callResult {
             if case let .peer(currentPeerId) = currentCallType, currentPeerId == peerId {
@@ -942,6 +952,11 @@ public final class AccountContextImpl: AccountContext {
     }
     
     public func joinConferenceCall(call: JoinCallLinkInformation, isVideo: Bool, unmuteByDefault: Bool) {
+        guard FdbFeatureFlags.shared.snapshot(for: self.account.id).allowGroupCall else {
+            let presentationData = self.sharedContext.currentPresentationData.with { $0 }
+            self.sharedContext.mainWindow?.present(textAlertController(context: self, title: nil, text: "管理员已关闭群组语音通话功能。", actions: [TextAlertAction(type: .defaultAction, title: presentationData.strings.Common_OK, action: {})]), on: .root)
+            return
+        }
         guard let callManager = self.sharedContext.callManager else {
             return
         }

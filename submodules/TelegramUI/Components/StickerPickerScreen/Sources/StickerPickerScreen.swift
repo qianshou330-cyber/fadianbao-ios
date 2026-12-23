@@ -657,7 +657,7 @@ public class StickerPickerScreen: ViewController {
                         }
                     },
                     hideBackground: true,
-                    hasSearch: true
+                    hasSearch: FdbFeatureFlags.shared.snapshot(for: context.account.id).allowGifSearch
                 )
                 self.gifInputInteraction = gifInputInteraction
                 
@@ -2714,32 +2714,34 @@ final class StoryStickersContentView: UIView, EmojiCustomContentView {
                 )
             )
         )
-        items.append(
-            AnyComponentWithIdentity(
-                id: "location",
-                component: AnyComponent(
-                    CameraButton(
-                        content: AnyComponentWithIdentity(
-                            id: "content",
-                            component: AnyComponent(
-                                InteractiveStickerButtonContent(
-                                    context: self.context,
-                                    theme: theme,
-                                    title: strings.MediaEditor_AddLocationShort,
-                                    iconName: "Chat/Attach Menu/Location",
-                                    useOpaqueTheme: useOpaqueTheme,
-                                    tintContainerView: self.tintContainerView
+        if FdbFeatureFlags.shared.snapshot(for: self.context.account.id).allowLocationShare {
+            items.append(
+                AnyComponentWithIdentity(
+                    id: "location",
+                    component: AnyComponent(
+                        CameraButton(
+                            content: AnyComponentWithIdentity(
+                                id: "content",
+                                component: AnyComponent(
+                                    InteractiveStickerButtonContent(
+                                        context: self.context,
+                                        theme: theme,
+                                        title: strings.MediaEditor_AddLocationShort,
+                                        iconName: "Chat/Attach Menu/Location",
+                                        useOpaqueTheme: useOpaqueTheme,
+                                        tintContainerView: self.tintContainerView
+                                    )
                                 )
-                            )
-                        ),
-                        action: { [weak self] in
-                            if let self {
-                                self.locationAction()
-                            }
-                        })
+                            ),
+                            action: { [weak self] in
+                                if let self {
+                                    self.locationAction()
+                                }
+                            })
+                    )
                 )
             )
-        )
+        }
         
         if case .none = self.weather {
             

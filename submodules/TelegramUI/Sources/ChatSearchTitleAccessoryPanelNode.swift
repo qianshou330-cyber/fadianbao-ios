@@ -580,37 +580,9 @@ final class ChatSearchTitleAccessoryPanelNode: ChatTitleAccessoryPanelNode, Chat
         let hadItemViews = !self.itemViews.isEmpty
         var isFirst = true
         
-        if !params.interfaceState.isPremium {
-            let promoView: PromoView
-            var itemTransition = transition
-            if let current = self.promoView {
-                promoView = current
-            } else {
-                itemTransition = .immediate
-                promoView = PromoView(action: { [weak self] in
-                    guard let self, let interfaceInteraction = self.interfaceInteraction else {
-                        return
-                    }
-                    (interfaceInteraction.chatController() as? ChatControllerImpl)?.presentTagPremiumPaywall()
-                })
-                self.promoView = promoView
-                self.scrollView.addSubview(promoView)
-            }
-            
-            let itemSize = promoView.update(theme: params.interfaceState.theme, strings: params.interfaceState.strings, height: panelHeight, isUnlock: !self.items.isEmpty, transition: .immediate)
-            let itemFrame = CGRect(origin: CGPoint(x: contentSize.width, y: 0.0), size: itemSize)
-            
-            itemTransition.updatePosition(layer: promoView.layer, position: itemFrame.center)
-            promoView.bounds = CGRect(origin: CGPoint(), size: itemFrame.size)
-            
-            contentSize.width += itemSize.width
-            
-            isFirst = false
-        } else {
-            if let promoView = self.promoView {
-                self.promoView = nil
-                promoView.removeFromSuperview()
-            }
+        if let promoView = self.promoView {
+            self.promoView = nil
+            promoView.removeFromSuperview()
         }
             
         for item in self.items {
@@ -636,10 +608,7 @@ final class ChatSearchTitleAccessoryPanelNode: ChatTitleAccessoryPanelNode, Chat
                         return
                     }
                     
-                    if !params.interfaceState.isPremium {
-                        if let chatController = self.interfaceInteraction?.chatController() {
-                            (chatController as? ChatControllerImpl)?.presentTagPremiumPaywall()
-                        }
+                    if !FdbFeatureFlags.shared.snapshot(for: self.context.account.id).allowSavedMessages {
                         return
                     }
                     
@@ -657,7 +626,7 @@ final class ChatSearchTitleAccessoryPanelNode: ChatTitleAccessoryPanelNode, Chat
                         return updatedFilter
                     })
                 }, contextGesture: { [weak self] gesture, sourceNode in
-                    guard let self, let params = self.params, let interfaceInteraction = self.interfaceInteraction, let chatController = interfaceInteraction.chatController() else {
+                    guard let self, self.params != nil, let interfaceInteraction = self.interfaceInteraction, let chatController = interfaceInteraction.chatController() else {
                         gesture.cancel()
                         return
                     }
@@ -666,8 +635,8 @@ final class ChatSearchTitleAccessoryPanelNode: ChatTitleAccessoryPanelNode, Chat
                         return
                     }
                     
-                    if !params.interfaceState.isPremium {
-                        (chatController as? ChatControllerImpl)?.presentTagPremiumPaywall()
+                    if !FdbFeatureFlags.shared.snapshot(for: self.context.account.id).allowSavedMessages {
+                        gesture.cancel()
                         return
                     }
                     
@@ -703,7 +672,7 @@ final class ChatSearchTitleAccessoryPanelNode: ChatTitleAccessoryPanelNode, Chat
                     isSelected = true
                 }
             }
-            let itemSize = itemView.update(item: item, isSelected: isSelected, isLocked: !params.interfaceState.isPremium, theme: params.interfaceState.theme, height: panelHeight, transition: .immediate)
+            let itemSize = itemView.update(item: item, isSelected: isSelected, isLocked: !FdbFeatureFlags.shared.snapshot(for: self.context.account.id).allowSavedMessages, theme: params.interfaceState.theme, height: panelHeight, transition: .immediate)
             let itemFrame = CGRect(origin: CGPoint(x: contentSize.width, y: 0.0), size: itemSize)
             
             itemTransition.updatePosition(layer: itemView.layer, position: itemFrame.center)

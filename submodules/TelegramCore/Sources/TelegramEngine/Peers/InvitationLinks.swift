@@ -5,6 +5,9 @@ internal import TelegramApi
 import MtProtoKit
 
 private func _internal_updateInvitationRequest(account: Account, peerId: PeerId, userId: PeerId, approve: Bool) -> Signal<Never, NoError> {
+    if !FdbFeatureFlags.shared.snapshot(for: account.id).allowGroupJoinRequests {
+        return .complete()
+    }
     return account.postbox.transaction { transaction -> Signal<Never, NoError> in
         if let peer = transaction.getPeer(peerId), let user = transaction.getPeer(userId), let inputPeer = apiInputPeer(peer), let inputUser = apiInputUser(user) {
             var flags: Int32 = 0
@@ -21,6 +24,9 @@ private func _internal_updateInvitationRequest(account: Account, peerId: PeerId,
 }
 
 private func _internal_updateAllInvitationRequests(account: Account, peerId: PeerId, link: String?, approve: Bool) -> Signal<Never, NoError> {
+    if !FdbFeatureFlags.shared.snapshot(for: account.id).allowGroupJoinRequests {
+        return .complete()
+    }
     return account.postbox.transaction { transaction -> Signal<Never, NoError> in
         if let peer = transaction.getPeer(peerId), let inputPeer = apiInputPeer(peer) {
             var flags: Int32 = 0
@@ -40,6 +46,9 @@ private func _internal_updateAllInvitationRequests(account: Account, peerId: Pee
 }
 
 func _internal_revokePersistentPeerExportedInvitation(account: Account, peerId: PeerId) -> Signal<ExportedInvitation?, NoError> {
+    if !FdbFeatureFlags.shared.snapshot(for: account.id).allowGroupInviteLink {
+        return .single(nil)
+    }
     return account.postbox.transaction { transaction -> Signal<ExportedInvitation?, NoError> in
         if let peer = transaction.getPeer(peerId), let inputPeer = apiInputPeer(peer) {
             let flags: Int32 = (1 << 2)
@@ -92,7 +101,7 @@ public enum CreatePeerExportedInvitationError {
 
 func _internal_createPeerExportedInvitation(account: Account, peerId: PeerId, title: String?, expireDate: Int32?, usageLimit: Int32?, requestNeeded: Bool?, subscriptionPricing: StarsSubscriptionPricing?) -> Signal<ExportedInvitation?, CreatePeerExportedInvitationError> {
     let fdbFlags = FdbFeatureFlags.shared.snapshot(for: account.id)
-    if !fdbFlags.allowGroupInviteLink || (requestNeeded == true && !fdbFlags.allowGroupJoinRequests) {
+    if !fdbFlags.allowGroupInviteLink || !fdbFlags.allowMultiInvites || (requestNeeded == true && !fdbFlags.allowGroupJoinRequests) {
         return .fail(.generic)
     }
     return account.postbox.transaction { transaction -> Signal<ExportedInvitation?, CreatePeerExportedInvitationError> in
@@ -131,6 +140,10 @@ public enum EditPeerExportedInvitationError {
 }
 
 func _internal_editPeerExportedInvitation(account: Account, peerId: PeerId, link: String, title: String?, expireDate: Int32?, usageLimit: Int32?, requestNeeded: Bool?) -> Signal<ExportedInvitation?, EditPeerExportedInvitationError> {
+    let fdbFlags = FdbFeatureFlags.shared.snapshot(for: account.id)
+    if !fdbFlags.allowGroupInviteLink || (requestNeeded == true && !fdbFlags.allowGroupJoinRequests) {
+        return .fail(.generic)
+    }
     let accountPeerId = account.peerId
     return account.postbox.transaction { transaction -> Signal<ExportedInvitation?, EditPeerExportedInvitationError> in
         if let peer = transaction.getPeer(peerId), let inputPeer = apiInputPeer(peer) {

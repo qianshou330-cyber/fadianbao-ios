@@ -175,6 +175,9 @@ public protocol ChatMessageItem: ListViewItem, ChatHistoryItemWithHeaders {
 }
 
 public func hasCommentButton(item: ChatMessageItem) -> Bool {
+    if !FdbFeatureFlags.shared.snapshot(for: item.context.account.id).allowChannelComments {
+        return false
+    }
     let firstMessage = item.content.firstMessage
     
     var hasDiscussion = false

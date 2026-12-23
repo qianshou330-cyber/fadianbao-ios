@@ -4,13 +4,13 @@ on:
   workflow_dispatch:
     inputs:
       version:
-        description: "Release version (e.g. 4.0.25)"
+        description: "Release version (e.g. 4.0.26)"
         required: false
-        default: "4.0.25"
+        default: "4.0.26"
       build_number:
-        description: "Numeric build number (e.g. 4000025)"
+        description: "Numeric build number (e.g. 4000026)"
         required: false
-        default: "4000025"
+        default: "4000026"
       publish_release:
         description: "Publish GitHub Release with unsigned arm64 IPA and SHA256SUMS"
         type: boolean
@@ -70,8 +70,8 @@ jobs:
           FDB_MTPROTO_PORT: ${{ secrets.FDB_MTPROTO_PORT }}
           FDB_PUBLIC_BASE_URL: ${{ secrets.FDB_PUBLIC_BASE_URL }}
           FDB_RSA_PUBKEY_PEM: ${{ secrets.FDB_RSA_PUBKEY_PEM }}
-          FDB_APP_VERSION: ${{ inputs.version || '4.0.25' }}
-          FDB_VERSION_CODE: ${{ inputs.build_number || '4000025' }}
+          FDB_APP_VERSION: ${{ inputs.version || '4.0.26' }}
+          FDB_VERSION_CODE: ${{ inputs.build_number || '4000026' }}
         run: |
           set -e
           cd /Users/Shared/fadianbao-ios
@@ -593,10 +593,10 @@ jobs:
             "- **应用标识**：\`com.fadianbao.im\`（发电报 · 仅注册 \`fdb://\` 协议，与官方 Telegram 零冲突共存）" \
             "- **架构**：原生 Swift/ObjC \`arm64\`（\`${FDB_IPA_SUFFIX}\` 纯净单主包 IPA，已彻底清除主程序与 6 个 Framework 的 Mach-O \`LC_CODE_SIGNATURE\`、\`_CodeSignature\` 与占位 \`embedded.mobileprovision\`，并通过 CI \`com.resign.gate.test\` 7/7 递归重签名严格验签门禁）" \
             "- **核心升级特性 (${TAG})**：" \
-            "  - **59 项企业级特性开关全量对齐与 UI+引擎双层收口 (Round 26)**：\`FdbFeatureFlags.Snapshot\` 新增 10 项全新开关（\`fdb_allow_voice_transcription\` 全局非豁免默认关、\`fdb_allow_mini_apps\`、\`fdb_allow_message_effects\`、\`fdb_allow_scheduled_messages\`、\`fdb_allow_video_avatar\`、\`fdb_allow_video_notes\`、\`fdb_allow_dice_games\`、\`fdb_allow_chat_folders\`、\`fdb_allow_chat_themes\`、\`fdb_allow_qr_login\`）及 \`fdb_require_invite_code\`，补齐 \`fdb_allow_user_register\` / \`fdb_sms_register_enabled\` / \`fdb_require_invite_code\` / \`fdb_story_daily_limit\` 接入，并将回应、清空历史、建群/频道、贴纸动图、添加联系人、已读回执升级为前端入口隐藏 + 底层引擎双守卫" \
-            "  - **多账号快照彻底隔离与实时热更新闭环**：消除 \`ChatControllerContentData\` 与 \`MediaEditorScreen\` 4 处全局单例泄漏，修复 \`PrivacyAndSecurityController\` 订阅 \`AppConfiguration\` 时的快照竞态；为 \`ChatController\`、\`GalleryController\`、\`StoryItemSetContainerComponent\` 接入 \`FdbFeatureFlags.didUpdateNotification\` 实时订阅，后台切换防截屏/通话/分享/输入权限时已打开页面免重启即时生效" \
-            "  - **0 .appex 屏幕共享优雅隐藏**：通话更多菜单与摄像头预览选择器在非 ScreenCaptureKit 路径下隐藏 ReplayKit \`BroadcastUploadExtension\` 触发入口，杜绝无扩展场景弹出无效系统录屏面板" \
-            "  - **商业红线全绿坚守**：保持单主包 \`0 .appex\`、\`0 Info.plist / entitlements / PrivacyInfo\` 改动、\`NSAllowsArbitraryLoads=false\`、Swift 6 严格并发与 \`-warnings-as-errors\` 零告警与 7/7 重签名门禁" \
+            "  - **64 项企业级特性开关全闭环与 10 处边角绕过封堵 (Round 27)**：\`FdbFeatureFlags\` 扩容至 64 项布尔总控（新增 \`fdb_allow_location_share\`、\`fdb_allow_contact_share\`、\`fdb_allow_custom_proxy\` 全局非豁免、\`fdb_allow_cloud_drafts\`、\`fdb_allow_channel_comments\`）；封堵群通话直入（\`GroupCalls\` / \`PeerInfoScreenCallActions\` / \`ProfileGroupCallHandler\`）、附件音频标签、资料页自动删除与举报菜单，以及群邀请链接、入群审批、多条邀请链接、查看群成员、共享文件夹、GIF 搜索 6 大场景 UI 提前隐藏" \
+            "  - **全部 6 项官方核心能力解除 \`isPremium\` 死锁 + 彻底熔断 \`PremiumIntroScreen\`**：整聊自动翻译、收藏夹标签、待办事项勾选/编辑、快捷回复 \`/shortcut\`、1v1 精确已读时间、语音与圆形短视频转文字免 2 次试用锁、文件夹彩色标签全部改挂对应企业总控开关，零付费墙死链" \
+            "  - **原生 Apple \`MKMapView\` 位置与名片分享受控恢复 + 0 \`.appex\` 死入口与中文化精修**：在 \`allow_location_share\` / \`allow_contact_share\` 开关管控下恢复原生 \`MKMapView\` 选点与联系人名片分享；移除 0-\`.appex\` 失效的「分享菜单 / Siri」与「开始加密对话」入口；中文化群通话字幕菜单、通讯录「发电报」标签匹配、\`aiwl2027.com/\` 内部链接卡片与 150 条 \`zh-Hans\` 词条（彻底清除 \`cocoon.org\` 与英文复数残留），无缝对齐 SFU 固定 PT / \`video.endpoint\` / 多 SSRC 协议" \
+            "  - **商业红线全绿坚守**：保持单主包 \`0 .appex\`、\`0 Info.plist / entitlements / PrivacyInfo / BUILD\` 改动、\`NSAllowsArbitraryLoads=false\`、4 类 \`PrivacyInfo.xcprivacy\` 完整声明、Swift 6 严格并发 \`-warnings-as-errors\` 零告警与 7/7 重签名门禁" \
             "- **安装包体积**：${SIZE}" \
             "- **SHA-256**：\`${SHA}\`" \
             > /tmp/ios_release_notes.md
@@ -661,8 +661,8 @@ jobs:
           FDB_MTPROTO_PORT: ${{ secrets.FDB_MTPROTO_PORT }}
           FDB_PUBLIC_BASE_URL: ${{ secrets.FDB_PUBLIC_BASE_URL }}
           FDB_RSA_PUBKEY_PEM: ${{ secrets.FDB_RSA_PUBKEY_PEM }}
-          FDB_APP_VERSION: ${{ inputs.version || '4.0.25' }}
-          FDB_VERSION_CODE: ${{ inputs.build_number || '4000025' }}
+          FDB_APP_VERSION: ${{ inputs.version || '4.0.26' }}
+          FDB_VERSION_CODE: ${{ inputs.build_number || '4000026' }}
         run: |
           set -e
           cd /Users/Shared/fadianbao-ios-sim
@@ -1302,7 +1302,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: ios-v${{ env.APP_VERSION || inputs.version || '4.0.25' }}-screenshots
+          name: ios-v${{ env.APP_VERSION || inputs.version || '4.0.26' }}-screenshots
           path: /Users/Shared/fdb-ios-screenshots/*.png
           retention-days: 30
           if-no-files-found: warn

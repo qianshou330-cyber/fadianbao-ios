@@ -6,6 +6,9 @@ import MtProtoKit
 
 
 func _internal_reportPeer(account: Account, peerId: PeerId, sourceMessageId: MessageId? = nil) -> Signal<Void, NoError> {
+    if !FdbFeatureFlags.shared.snapshot(for: account.id).allowUserReports {
+        return .complete()
+    }
     return account.postbox.transaction { transaction -> Signal<Void, NoError> in
         if let peer = transaction.getPeer(peerId) {
             if let peer = peer as? TelegramSecretChat {
@@ -76,6 +79,9 @@ func _internal_reportPeer(account: Account, peerId: PeerId, sourceMessageId: Mes
 }
 
 func _internal_reportBotInvitationSpam(account: Account, botPeerId: PeerId) -> Signal<Bool, NoError> {
+    if !FdbFeatureFlags.shared.snapshot(for: account.id).allowUserReports {
+        return .single(false)
+    }
     return account.postbox.transaction { transaction -> Api.InputPeer? in
         guard let bot = transaction.getPeer(botPeerId) as? TelegramUser, bot.botInfo != nil,
               let cached = transaction.getPeerCachedData(peerId: botPeerId) as? CachedUserData,
@@ -156,6 +162,9 @@ private extension ReportReason {
 }
 
 func _internal_reportPeer(account: Account, peerId: PeerId, reason: ReportReason, message: String, sourceMessageId: MessageId? = nil) -> Signal<Void, NoError> {
+    if !FdbFeatureFlags.shared.snapshot(for: account.id).allowUserReports {
+        return .complete()
+    }
     return account.postbox.transaction { transaction -> Signal<Void, NoError> in
         if let peer = transaction.getPeer(peerId), let inputPeer = apiInputPeer(peer, sourceMessageId: sourceMessageId, transaction: transaction) {
             return account.network.request(Api.functions.account.reportPeer(peer: inputPeer, reason: reason.apiReason, message: message))
@@ -172,6 +181,9 @@ func _internal_reportPeer(account: Account, peerId: PeerId, reason: ReportReason
 }
 
 func _internal_reportPeerPhoto(account: Account, peerId: PeerId, reason: ReportReason, message: String, sourceMessageId: MessageId? = nil) -> Signal<Void, NoError> {
+    if !FdbFeatureFlags.shared.snapshot(for: account.id).allowUserReports {
+        return .complete()
+    }
     return account.postbox.transaction { transaction -> Signal<Void, NoError> in
         if let peer = transaction.getPeer(peerId), let inputPeer = apiInputPeer(peer, sourceMessageId: sourceMessageId, transaction: transaction) {
             return account.network.request(Api.functions.account.reportProfilePhoto(peer: inputPeer, photoId: .inputPhotoEmpty, reason: reason.apiReason, message: message))
@@ -229,6 +241,9 @@ func _internal_reportPeerStory(account: Account, peerId: PeerId, storyId: Int32,
 }
 
 func _internal_reportPeerReaction(account: Account, authorId: PeerId, messageId: MessageId) -> Signal<Never, NoError> {
+    if !FdbFeatureFlags.shared.snapshot(for: account.id).allowUserReports {
+        return .complete()
+    }
     return account.postbox.transaction { transaction -> (Api.InputPeer, Api.InputPeer)? in
         guard let peer = transaction.getPeer(messageId.peerId).flatMap(apiInputPeer) else {
             return nil

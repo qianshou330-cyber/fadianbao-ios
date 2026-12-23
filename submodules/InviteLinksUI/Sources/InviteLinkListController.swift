@@ -269,7 +269,7 @@ private enum InviteLinksListEntry: ItemListNodeEntry {
     }
 }
 
-private func inviteLinkListControllerEntries(presentationData: PresentationData, exportedInvitation: EngineExportedPeerInvitation?, peer: EnginePeer?, invites: [ExportedInvitation]?, revokedInvites: [ExportedInvitation]?, importers: PeerInvitationImportersState?, creators: [ExportedInvitationCreator], admin: ExportedInvitationCreator?, tick: Int32) -> [InviteLinksListEntry] {
+private func inviteLinkListControllerEntries(presentationData: PresentationData, exportedInvitation: EngineExportedPeerInvitation?, peer: EnginePeer?, invites: [ExportedInvitation]?, revokedInvites: [ExportedInvitation]?, importers: PeerInvitationImportersState?, creators: [ExportedInvitationCreator], admin: ExportedInvitationCreator?, tick: Int32, allowMultiInvites: Bool) -> [InviteLinksListEntry] {
     var entries: [InviteLinksListEntry] = []
     
     if admin == nil {
@@ -324,10 +324,10 @@ private func inviteLinkListControllerEntries(presentationData: PresentationData,
         hasLinks = true
     }
     
-    if hasLinks || admin == nil {
+    if hasLinks || (admin == nil && allowMultiInvites) {
         entries.append(.linksHeader(presentationData.theme, presentationData.strings.InviteLink_AdditionalLinks.uppercased()))
     }
-    if admin == nil {
+    if admin == nil && allowMultiInvites {
         entries.append(.linksCreate(presentationData.theme, presentationData.strings.InviteLink_Create))
     }
     
@@ -351,7 +351,7 @@ private func inviteLinkListControllerEntries(presentationData: PresentationData,
             index += 1
         }
     }
-    if admin == nil {
+    if admin == nil && allowMultiInvites {
         entries.append(.linksInfo(presentationData.theme, presentationData.strings.InviteLink_CreateNewInfo))
     }
     
@@ -633,6 +633,12 @@ public func inviteLinkListController(context: AccountContext, updatedPresentatio
             presentInGlobalOverlayImpl?(contextController)
         })
     }, createLink: {
+        let fdbFlags = FdbFeatureFlags.shared.snapshot(for: context.account.id)
+        if !fdbFlags.allowGroupInviteLink || !fdbFlags.allowMultiInvites {
+            let presentationData = context.sharedContext.currentPresentationData.with { $0 }
+            presentControllerImpl?(UndoOverlayController(presentationData: presentationData, content: .banned(text: !fdbFlags.allowGroupInviteLink ? "管理员已关闭群邀请链接功能。" : "管理员已关闭创建多条邀请链接功能。"), elevatedLayout: false, animateInAsReplacement: false, action: { _ in return false }), nil)
+            return
+        }
         let controller = inviteLinkEditController(context: context, updatedPresentationData: updatedPresentationData, peerId: peerId, invite: nil, completion: { invite in
             if let invite = invite {
                 invitesContext.add(invite)
@@ -954,7 +960,7 @@ public func inviteLinkListController(context: AccountContext, updatedPresentatio
         }
         
         let controllerState = ItemListControllerState(presentationData: ItemListPresentationData(presentationData), title: title, leftNavigationButton: nil, rightNavigationButton: nil, backNavigationButton: ItemListBackButton(title: presentationData.strings.Common_Back), animateChanges: true)
-        let listState = ItemListNodeState(presentationData: ItemListPresentationData(presentationData), entries: inviteLinkListControllerEntries(presentationData: presentationData, exportedInvitation: exportedInvitation, peer: peer, invites: invites.hasLoadedOnce ? invites.invitations : nil, revokedInvites: revokedInvites.hasLoadedOnce ? revokedInvites.invitations : nil, importers: importers, creators: creators, admin: admin, tick: tick), style: .blocks, emptyStateItem: nil, crossfadeState: crossfade, animateChanges: animateChanges)
+        let listState = ItemListNodeState(presentationData: ItemListPresentationData(presentationData), entries: inviteLinkListControllerEntries(presentationData: presentationData, exportedInvitation: exportedInvitation, peer: peer, invites: invites.hasLoadedOnce ? invites.invitations : nil, revokedInvites: revokedInvites.hasLoadedOnce ? revokedInvites.invitations : nil, importers: importers, creators: creators, admin: admin, tick: tick, allowMultiInvites: FdbFeatureFlags.shared.snapshot(for: context.account.id).allowMultiInvites), style: .blocks, emptyStateItem: nil, crossfadeState: crossfade, animateChanges: animateChanges)
         
         return (controllerState, (listState, arguments))
     }

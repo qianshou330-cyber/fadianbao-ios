@@ -359,7 +359,7 @@ extension VideoChatScreenComponent.View {
         
         if let captionsController = self.captionsController {
             let isCaptionsEnabled = captionsController.isEnabled
-            items.append(.action(ContextMenuActionItem(text: "Captions", textColor: .primary, textLayout: .secondLineWithValue(isCaptionsEnabled ? "On" : "Off"), icon: { theme in
+            items.append(.action(ContextMenuActionItem(text: "字幕", textColor: .primary, textLayout: .secondLineWithValue(isCaptionsEnabled ? "开" : "关"), icon: { theme in
                 return generateTintedImage(image: UIImage(bundleImageName: "Chat/Context Menu/Caption"), color: theme.actionSheet.primaryTextColor)
             }, action: { [weak self] _, f in
                 f(.default)
@@ -371,7 +371,7 @@ extension VideoChatScreenComponent.View {
             })))
 
             let languageTitle = captionsController.localeIdentifier.flatMap { captionsController.languageTitle(for: $0) } ?? ""
-            items.append(.action(ContextMenuActionItem(text: "Captions language", textColor: .primary, textLayout: .secondLineWithValue(languageTitle), icon: { theme in
+            items.append(.action(ContextMenuActionItem(text: "字幕语言", textColor: .primary, textLayout: .secondLineWithValue(languageTitle), icon: { theme in
                 return generateTintedImage(image: UIImage(bundleImageName: "Chat/Context Menu/Translate"), color: theme.actionSheet.primaryTextColor)
             }, action: { [weak self] c, _ in
                 guard let self else {
@@ -730,7 +730,7 @@ extension VideoChatScreenComponent.View {
     /// The languages the captions' recogniser offers, loaded asynchronously; picking one switches captions to it
     /// (downloading it first if needed).
     private func contextMenuCaptionsLanguageItems() -> Signal<ContextController.Items, NoError> {
-        let backTitle = self.environment?.strings.Common_Back ?? "Back"
+        let backTitle = self.environment?.strings.Common_Back ?? "返回"
         let captionsController = self.captionsController
         let languages = Signal<[CaptionLanguageEntry], NoError> { subscriber in
             guard let captionsController else {
@@ -758,7 +758,7 @@ extension VideoChatScreenComponent.View {
             let currentIdentifier = self?.captionsController?.localeIdentifier
             for entry in entries {
                 let isSelected = entry.identifier == currentIdentifier
-                let title = entry.isInstalled ? entry.title : "\(entry.title) (download)"
+                let title = entry.isInstalled ? entry.title : "\(entry.title)（下载）"
                 items.append(.action(ContextMenuActionItem(text: title, icon: { _ in
                     if isSelected {
                         return generateTintedImage(image: UIImage(bundleImageName: "Chat/Context Menu/Check"), color: .white)

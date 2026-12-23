@@ -443,6 +443,10 @@ extension PeerInfoScreenNode {
                         canSetupAutoremoveTimeout = true
                     }
                 }
+                let fdbFlags = FdbFeatureFlags.shared.snapshot(for: strongSelf.context.account.id)
+                if !fdbFlags.allowAutoDelete {
+                    canSetupAutoremoveTimeout = false
+                }
                 
                 if filteredButtons.contains(.call) {
                     items.append(.action(ContextMenuActionItem(text: presentationData.strings.PeerInfo_ButtonCall, icon: { theme in
@@ -465,7 +469,7 @@ extension PeerInfoScreenNode {
                 if case let .channel(channel) = chatPeer {
                     switch channel.info {
                     case let .broadcast(info):
-                        hasDiscussion = info.flags.contains(.hasDiscussionGroup)
+                        hasDiscussion = fdbFlags.allowChannelComments && info.flags.contains(.hasDiscussionGroup)
                     case .group:
                         hasDiscussion = false
                     }
@@ -480,7 +484,7 @@ extension PeerInfoScreenNode {
                 }
                 
                 if case let .user(user) = peer {
-                    if FdbFeatureFlags.shared.snapshot(for: strongSelf.context.account.id).allowChatThemes && user.botInfo == nil && strongSelf.data?.encryptionKeyFingerprint == nil && !user.isDeleted {
+                    if fdbFlags.allowChatThemes && user.botInfo == nil && strongSelf.data?.encryptionKeyFingerprint == nil && !user.isDeleted {
                         items.append(.action(ContextMenuActionItem(text: presentationData.strings.UserInfo_ChangeWallpaper, icon: { theme in
                             generateTintedImage(image: UIImage(bundleImageName: "Chat/Context Menu/ApplyTheme"), color: theme.contextMenu.primaryColor)
                         }, action: { _, f in
@@ -554,7 +558,7 @@ extension PeerInfoScreenNode {
                     
                     // FaDianBao: hide unsupported Start Secret Chat entry.
                     
-                    if user.botInfo == nil && data.isContact, case let .user(peer) = strongSelf.data?.peer, let phone = peer.phone {
+                    if fdbFlags.allowContactShare && user.botInfo == nil && data.isContact, case let .user(peer) = strongSelf.data?.peer, let phone = peer.phone {
                         items.append(.action(ContextMenuActionItem(text: presentationData.strings.Profile_ShareContactButton, icon: { theme in
                             generateTintedImage(image: UIImage(bundleImageName: "Chat/Context Menu/Forward"), color: theme.contextMenu.primaryColor)
                         }, action: { [weak self] _, f in
@@ -834,7 +838,7 @@ extension PeerInfoScreenNode {
                         })))
                     }
                     
-                    if peerInfoCanReportUser(user, accountPeerId: strongSelf.context.account.peerId) {
+                    if fdbFlags.allowUserReports && peerInfoCanReportUser(user, accountPeerId: strongSelf.context.account.peerId) {
                         // On a secret chat's profile this reports the user: the secret chat itself cannot be reported.
                         items.append(strongSelf.reportContextMenuItem())
                     }
@@ -924,7 +928,7 @@ extension PeerInfoScreenNode {
                         }
                     }
                     
-                    var canReport = true
+                    var canReport = fdbFlags.allowUserReports
                     if channel.adminRights != nil {
                         canReport = false
                     }
@@ -1174,7 +1178,7 @@ extension PeerInfoScreenNode {
                         })))
                     }
                     
-                    var canReport = true
+                    var canReport = fdbFlags.allowUserReports
                     if case .creator = group.role {
                         canReport = false
                     }

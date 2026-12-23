@@ -32,8 +32,17 @@ final class ProfileSafetyHandler: ProfileActionHandler {
         case .unblock:
             self.updateBlocked(false)
         case .report:
+            guard FdbFeatureFlags.shared.snapshot(for: self.environment.context.account.id).allowUserReports else {
+                return true
+            }
             self.openReport()
         case .reportProfilePhoto:
+            guard FdbFeatureFlags.shared.snapshot(for: self.environment.context.account.id).allowUserReports else {
+                if case let .menu(contextController) = source {
+                    contextController?.dismiss(completion: nil)
+                }
+                return true
+            }
             if case let .menu(contextController) = source {
                 self.openReportProfilePhoto(contextController: contextController)
             } else {
@@ -48,6 +57,9 @@ final class ProfileSafetyHandler: ProfileActionHandler {
         case .deleteReaction:
             self.openDeleteReaction()
         case .reportReaction:
+            guard FdbFeatureFlags.shared.snapshot(for: self.environment.context.account.id).allowUserReports else {
+                return true
+            }
             self.openReportReaction()
         default:
             return false

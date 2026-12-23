@@ -457,7 +457,7 @@ private func channelMembersControllerEntries(context: AccountContext, presentati
         
         if canAddMember {
             entries.append(.addMember(presentationData.theme, isGroup ? presentationData.strings.Group_Members_AddMembers : presentationData.strings.Channel_Members_AddMembers))
-            if let peer = view.peers[view.peerId] as? TelegramChannel, peer.addressName == nil {
+            if FdbFeatureFlags.shared.snapshot(for: context.account.id).allowGroupInviteLink, let peer = view.peers[view.peerId] as? TelegramChannel, peer.addressName == nil {
                 entries.append(.inviteLink(presentationData.theme, presentationData.strings.Channel_Members_InviteLink))
             }
             if let peer = view.peers[view.peerId] as? TelegramChannel {
@@ -718,6 +718,9 @@ public func channelMembersController(context: AccountContext, updatedPresentatio
             }
         }
     }, inviteViaLink: {
+        guard FdbFeatureFlags.shared.snapshot(for: context.account.id).allowGroupInviteLink else {
+            return
+        }
         if let controller = getControllerImpl?() {
             dismissInputImpl?()
             presentControllerImpl?(InviteLinkInviteController(context: context, updatedPresentationData: updatedPresentationData, mode: .groupOrChannel(peerId: peerId), initialInvite: nil, parentNavigationController: controller.navigationController as? NavigationController), nil)

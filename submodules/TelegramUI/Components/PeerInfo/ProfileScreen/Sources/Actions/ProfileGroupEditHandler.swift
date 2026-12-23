@@ -84,9 +84,15 @@ final class ProfileGroupEditHandler: ProfileActionHandler {
             }
         case .openGroupInviteLinks:
             // `editingOpenInviteLinksSetup` (`:4181-4183`).
+            guard FdbFeatureFlags.shared.snapshot(for: context.account.id).allowGroupInviteLink else {
+                return true
+            }
             environment.push(inviteLinkListController(context: context, updatedPresentationData: updatedPresentationData, peerId: peer.id, admin: nil))
         case .openGroupLinkedChannel:
             // `editingOpenDiscussionGroupSetup` (`:4185-4190`).
+            guard FdbFeatureFlags.shared.snapshot(for: context.account.id).allowChannelComments else {
+                return true
+            }
             environment.push(channelDiscussionGroupSetupController(context: context, updatedPresentationData: updatedPresentationData, peerId: peer.id))
         case .openGroupReactions:
             // `editingOpenReactionsSetup`'s group branch (`:4289-4305`).
@@ -119,12 +125,18 @@ final class ProfileGroupEditHandler: ProfileActionHandler {
             environment.present(UndoOverlayController(presentationData: presentationData, content: .universal(animation: "anim_topics", scale: 0.066, colors: [:], title: nil, text: text, customUndoText: nil, timeout: nil), elevatedLayout: false, animateInAsReplacement: false, action: { _ in return false }), in: .current)
         case .openGroupMembersList:
             // `openParticipantsSection(.members)` (`:4412-4428`).
+            guard FdbFeatureFlags.shared.snapshot(for: context.account.id).allowViewGroupMembers else {
+                return true
+            }
             environment.push(channelMembersController(context: context, updatedPresentationData: updatedPresentationData, peerId: peer.id))
         case .openGroupAdmins:
             environment.push(channelAdminsController(context: context, updatedPresentationData: updatedPresentationData, peerId: peer.id))
         case .openGroupRemovedUsers:
             environment.push(channelBlacklistController(context: context, updatedPresentationData: updatedPresentationData, peerId: peer.id))
         case .openGroupMemberRequests:
+            guard FdbFeatureFlags.shared.snapshot(for: context.account.id).allowGroupJoinRequests else {
+                return true
+            }
             environment.push(inviteRequestsController(context: context, updatedPresentationData: updatedPresentationData, peerId: peer.id, existingContext: environment.data?.requestsContext))
         case .openGroupPermissions:
             // `openPermissions` (`:4459-4464`).

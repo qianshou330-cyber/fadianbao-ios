@@ -862,7 +862,7 @@ extension ChatControllerImpl {
                         } else {
                             peerGeoLocation = cachedData.peerGeoLocation
                         }
-                        if case let .known(value) = cachedData.linkedDiscussionPeerId {
+                        if FdbFeatureFlags.shared.snapshot(for: context.account.id).allowChannelComments, case let .known(value) = cachedData.linkedDiscussionPeerId {
                             peerDiscussionId = value
                         }
                         if !peer.isMonoForum {
@@ -1745,7 +1745,7 @@ extension ChatControllerImpl {
                                 if case .group = peer.info {
                                     peerGeoLocation = cachedData.peerGeoLocation
                                 }
-                                if case let .known(value) = cachedData.linkedDiscussionPeerId {
+                                if FdbFeatureFlags.shared.snapshot(for: context.account.id).allowChannelComments, case let .known(value) = cachedData.linkedDiscussionPeerId {
                                     peerDiscussionId = value
                                 }
                             }
@@ -2232,30 +2232,21 @@ extension ChatControllerImpl {
                     if baseLanguageCode.contains("-") {
                         baseLanguageCode = baseLanguageCode.components(separatedBy: "-").first ?? baseLanguageCode
                     }
-                    let isPremium = context.engine.data.subscribe(TelegramEngine.EngineData.Item.Peer.Peer(id: context.account.peerId))
-                    |> map { peer -> Bool in
-                        return peer?.isPremium ?? false
+                    let allowMessageTranslate = context.engine.data.subscribe(TelegramEngine.EngineData.Item.Configuration.App())
+                    |> map { appConfiguration -> Bool in
+                        return (FdbFeatureFlags.parse(appConfiguration: appConfiguration) ?? FdbFeatureFlags.shared.snapshot(for: context.account.id)).allowMessageTranslate
                     } |> distinctUntilChanged
                     
                     let isHidden = context.engine.data.subscribe(TelegramEngine.EngineData.Item.Peer.TranslationHidden(id: peerId))
                     |> distinctUntilChanged
                     
-                    let hasAutoTranslate = context.engine.data.subscribe(TelegramEngine.EngineData.Item.Peer.AutoTranslateEnabled(id: peerId))
-                    |> distinctUntilChanged
-                    
                     self.translationStateDisposable?.dispose()
                     self.translationStateDisposable = (combineLatest(
                         queue: .concurrentDefaultQueue(),
-                        isPremium,
-                        isHidden,
-                        hasAutoTranslate,
-                        ApplicationSpecificNotice.translationSuggestion(accountManager: context.sharedContext.accountManager)
-                    ) |> mapToSignal { isPremium, isHidden, hasAutoTranslate, counterAndTimestamp -> Signal<ChatPresentationTranslationState?, NoError> in
-                        var maybeSuggestPremium = false
-                        if counterAndTimestamp.0 >= 3 {
-                            maybeSuggestPremium = true
-                        }
-                        if (isPremium || maybeSuggestPremium || hasAutoTranslate) && !isHidden {
+                        allowMessageTranslate,
+                        isHidden
+                    ) |> mapToSignal { allowMessageTranslate, isHidden -> Signal<ChatPresentationTranslationState?, NoError> in
+                        if allowMessageTranslate && !isHidden {
                             return chatTranslationState(context: context, peerId: peerId, threadId: chatLocation.threadId)
                             |> map { translationState -> ChatPresentationTranslationState? in
                                 if let translationState, !translationState.fromLang.isEmpty && (translationState.fromLang != baseLanguageCode || translationState.isEnabled) {
@@ -2514,7 +2505,7 @@ extension ChatControllerImpl {
                         }
                     }
                     
-                    if canManageInvitations, let inviteRequestsPending = inviteRequestsPending, inviteRequestsPending >= 0 {
+                    if canManageInvitations && FdbFeatureFlags.shared.snapshot(for: context.account.id).allowGroupJoinRequests, let inviteRequestsPending = inviteRequestsPending, inviteRequestsPending >= 0 {
                         if strongSelf.inviteRequestsContext == nil {
                             let inviteRequestsContext = context.engine.peers.peerInvitationImporters(peerId: peerId, subject: .requests(query: nil))
                             strongSelf.inviteRequestsContext = inviteRequestsContext

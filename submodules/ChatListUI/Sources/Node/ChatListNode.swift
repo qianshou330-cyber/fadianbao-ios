@@ -500,7 +500,7 @@ private func chatListPeerSelectionRowItem(context: AccountContext, nodeInteracti
             storyState: nil,
             requiresPremiumForMessaging: peerEntry.requiresPremiumForMessaging,
             displayAsTopicList: false,
-            tags: chatListItemTags(location: location, accountPeerId: context.account.peerId, isPremium: isPremium, peer: peer.chatMainPeer, isUnread: combinedReadState?.isUnread ?? false, isMuted: peerEntry.isRemovedFromTotalUnreadCount, isContact: peerEntry.isContact, hasUnseenMentions: peerEntry.hasUnseenMentions, chatListFilters: chatListFilters),
+            tags: chatListItemTags(location: location, accountPeerId: context.account.peerId, isPremium: FdbFeatureFlags.shared.snapshot(for: context.account.id).allowChatFolders, peer: peer.chatMainPeer, isUnread: combinedReadState?.isUnread ?? false, isMuted: peerEntry.isRemovedFromTotalUnreadCount, isContact: peerEntry.isContact, hasUnseenMentions: peerEntry.hasUnseenMentions, chatListFilters: chatListFilters),
             isSideListAllThreadsItem: false
         )),
         editing: peerEntry.editing,
@@ -622,7 +622,7 @@ private func mappedInsertEntries(context: AccountContext, nodeInteraction: ChatL
                             },
                             requiresPremiumForMessaging: peerEntry.requiresPremiumForMessaging,
                             displayAsTopicList: peerEntry.displayAsTopicList,
-                            tags: chatListItemTags(location: location, accountPeerId: context.account.peerId, isPremium: isPremium, peer: peer.chatMainPeer, isUnread: combinedReadState?.isUnread ?? false, isMuted: isRemovedFromTotalUnreadCount, isContact: isContact, hasUnseenMentions: hasUnseenMentions, chatListFilters: chatListFilters),
+                            tags: chatListItemTags(location: location, accountPeerId: context.account.peerId, isPremium: FdbFeatureFlags.shared.snapshot(for: context.account.id).allowChatFolders, peer: peer.chatMainPeer, isUnread: combinedReadState?.isUnread ?? false, isMuted: isRemovedFromTotalUnreadCount, isContact: isContact, hasUnseenMentions: hasUnseenMentions, chatListFilters: chatListFilters),
                             isSideListAllThreadsItem: peerEntry.isSideListAllThreadsItem,
                             isSpam: peerEntry.isSpam
                         )),
@@ -1003,7 +1003,7 @@ private func mappedUpdateEntries(context: AccountContext, nodeInteraction: ChatL
                                 },
                                 requiresPremiumForMessaging: peerEntry.requiresPremiumForMessaging,
                                 displayAsTopicList: peerEntry.displayAsTopicList,
-                                tags: chatListItemTags(location: location, accountPeerId: context.account.peerId, isPremium: isPremium, peer: peer.chatMainPeer, isUnread: combinedReadState?.isUnread ?? false, isMuted: isRemovedFromTotalUnreadCount, isContact: isContact, hasUnseenMentions: hasUnseenMentions, chatListFilters: chatListFilters),
+                                tags: chatListItemTags(location: location, accountPeerId: context.account.peerId, isPremium: FdbFeatureFlags.shared.snapshot(for: context.account.id).allowChatFolders, peer: peer.chatMainPeer, isUnread: combinedReadState?.isUnread ?? false, isMuted: isRemovedFromTotalUnreadCount, isContact: isContact, hasUnseenMentions: hasUnseenMentions, chatListFilters: chatListFilters),
                                 isSideListAllThreadsItem: peerEntry.isSideListAllThreadsItem,
                                 isSpam: peerEntry.isSpam
                             )),

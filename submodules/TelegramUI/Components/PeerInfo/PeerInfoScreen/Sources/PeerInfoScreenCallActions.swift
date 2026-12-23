@@ -37,9 +37,17 @@ extension PeerInfoScreenNode {
         }
         
         if let cachedChannelData = self.data?.cachedData as? CachedChannelData {
+            guard FdbFeatureFlags.shared.snapshot(for: self.context.account.id).allowGroupCall else {
+                gesture?.cancel()
+                return
+            }
             requestCall(cachedChannelData.callJoinPeerId, cachedChannelData.activeCall.flatMap(EngineGroupCallDescription.init))
             return
         } else if let cachedGroupData = self.data?.cachedData as? CachedGroupData {
+            guard FdbFeatureFlags.shared.snapshot(for: self.context.account.id).allowGroupCall else {
+                gesture?.cancel()
+                return
+            }
             requestCall(cachedGroupData.callJoinPeerId, cachedGroupData.activeCall.flatMap(EngineGroupCallDescription.init))
             return
         }
@@ -64,6 +72,9 @@ extension PeerInfoScreenNode {
     }
     
     func scheduleGroupCall() {
+        guard FdbFeatureFlags.shared.snapshot(for: self.context.account.id).allowGroupCall else {
+            return
+        }
         guard let controller = self.controller, !controller.presentAccountFrozenInfoIfNeeded() else {
             return
         }
@@ -71,6 +82,9 @@ extension PeerInfoScreenNode {
     }
     
     func createExternalStream(credentialsPromise: Promise<GroupCallStreamCredentials>?) {
+        guard FdbFeatureFlags.shared.snapshot(for: self.context.account.id).allowGroupCall else {
+            return
+        }
         guard let controller = self.controller, !controller.presentAccountFrozenInfoIfNeeded() else {
             return
         }
@@ -78,6 +92,9 @@ extension PeerInfoScreenNode {
     }
     
     func createAndJoinGroupCall(peerId: EnginePeer.Id, joinAsPeerId: EnginePeer.Id?) {
+        guard FdbFeatureFlags.shared.snapshot(for: self.context.account.id).allowGroupCall else {
+            return
+        }
         guard let controller = self.controller, !controller.presentAccountFrozenInfoIfNeeded() else {
             return
         }

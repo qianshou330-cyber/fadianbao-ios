@@ -124,8 +124,14 @@ extension ProfileScreenComponent {
             // A channel's (slice 6a, `PeerInfoProfileItems.swift:783-804`): today's icons and labels.
             return (ProfileScreenComponent.disclosureRow(id: "channelAdmins", icon: PresentationResourcesSettings.admins, title: strings.GroupInfo_Administrators, value: .text(count.map { ProfileScreenComponent.formattedCount($0, rowsContext: c) } ?? ""), rowsContext: c, contents: &contents), interaction)
         case let .channelSubscribers(count):
+            guard FdbFeatureFlags.shared.snapshot(for: c.context.account.id).allowViewGroupMembers else {
+                return nil
+            }
             return (ProfileScreenComponent.disclosureRow(id: "channelSubscribers", icon: PresentationResourcesSettings.subscribers, title: strings.Channel_Info_Subscribers, value: .text(count.map { ProfileScreenComponent.formattedCount($0, rowsContext: c) } ?? ""), rowsContext: c, contents: &contents), interaction)
         case let .memberRequests(count):
+            guard FdbFeatureFlags.shared.snapshot(for: c.context.account.id).allowGroupJoinRequests else {
+                return nil
+            }
             return (ProfileScreenComponent.disclosureRow(id: "memberRequests", icon: PresentationResourcesSettings.groupRequests, title: strings.GroupInfo_MemberRequests, value: .roundBadge(ProfileScreenComponent.formattedCount(count, rowsContext: c), c.theme.list.itemAccentColor), rowsContext: c, contents: &contents), interaction)
         case .channelSettings:
             return (ProfileScreenComponent.disclosureRow(id: "channelSettings", icon: PresentationResourcesSettings.settings, title: strings.Channel_Info_Settings, value: .none, rowsContext: c, contents: &contents), interaction)

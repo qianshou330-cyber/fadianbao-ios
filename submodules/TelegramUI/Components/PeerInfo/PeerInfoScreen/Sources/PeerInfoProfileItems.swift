@@ -458,9 +458,11 @@ func infoItems(
                         interaction.openDeleteReaction(reactionSourceMessageId)
                     }))
                 }
-                items[currentPeerInfoSection]!.append(PeerInfoScreenActionItem(id: ItemReport, text: presentationData.strings.ReportPeer_BanAndReport, color: .destructive, action: {
-                    interaction.openReport(.reaction(reactionSourceMessageId))
-                }))
+                if fdbFlags.allowUserReports {
+                    items[currentPeerInfoSection]!.append(PeerInfoScreenActionItem(id: ItemReport, text: presentationData.strings.ReportPeer_BanAndReport, color: .destructive, action: {
+                        interaction.openReport(.reaction(reactionSourceMessageId))
+                    }))
+                }
             } else {
                 var isBlocked = false
                 if let cachedData = data.cachedData as? CachedUserData, cachedData.isBlocked {
@@ -488,7 +490,7 @@ func infoItems(
                 if let chatPeer = data.chatPeer, case .secretChat = chatPeer {
                     isSecretChat = true
                 }
-                if !peerInfoUserHeaderHasMore(user, isSecretChat: isSecretChat, isContact: data.isContact) && peerInfoCanReportUser(user, accountPeerId: context.account.peerId) {
+                if fdbFlags.allowUserReports && !peerInfoUserHeaderHasMore(user, isSecretChat: isSecretChat, isContact: data.isContact) && peerInfoCanReportUser(user, accountPeerId: context.account.peerId) {
                     items[currentPeerInfoSection]!.append(PeerInfoScreenActionItem(id: ItemReport, text: presentationData.strings.ReportPeer_Report, action: {
                         interaction.openReport(.default)
                     }))
@@ -613,7 +615,7 @@ func infoItems(
                     }))
                 }
                 
-                if let botInfo = user.botInfo, !botInfo.flags.contains(.canEdit) {
+                if fdbFlags.allowUserReports, let botInfo = user.botInfo, !botInfo.flags.contains(.canEdit) {
                     items[currentPeerInfoSection]!.append(PeerInfoScreenActionItem(id: ItemBotReport, text: presentationData.strings.ReportPeer_Report, action: {
                         interaction.openReport(.default)
                     }))
@@ -807,11 +809,13 @@ func infoItems(
                             items[.peerMembers]!.append(PeerInfoScreenDisclosureItem(id: ItemAdmins, label: .text("\(adminCount == 0 ? "" : "\(presentationStringsFormattedNumber(adminCount, presentationData.dateTimeFormat.groupingSeparator))")"), text: presentationData.strings.GroupInfo_Administrators, icon: PresentationResourcesSettings.admins, action: {
                                 interaction.openParticipantsSection(.admins)
                             }))
-                            items[.peerMembers]!.append(PeerInfoScreenDisclosureItem(id: ItemMembers, label: .text("\(memberCount == 0 ? "" : "\(presentationStringsFormattedNumber(memberCount, presentationData.dateTimeFormat.groupingSeparator))")"), text: presentationData.strings.Channel_Info_Subscribers, icon: PresentationResourcesSettings.subscribers, action: {
-                                interaction.openParticipantsSection(.members)
-                            }))
+                            if FdbFeatureFlags.shared.snapshot(for: context.account.id).allowViewGroupMembers {
+                                items[.peerMembers]!.append(PeerInfoScreenDisclosureItem(id: ItemMembers, label: .text("\(memberCount == 0 ? "" : "\(presentationStringsFormattedNumber(memberCount, presentationData.dateTimeFormat.groupingSeparator))")"), text: presentationData.strings.Channel_Info_Subscribers, icon: PresentationResourcesSettings.subscribers, action: {
+                                    interaction.openParticipantsSection(.members)
+                                }))
+                            }
                             
-                            if let count = data.requests?.count, count > 0 {
+                            if FdbFeatureFlags.shared.snapshot(for: context.account.id).allowGroupJoinRequests, let count = data.requests?.count, count > 0 {
                                 items[.peerMembers]!.append(PeerInfoScreenDisclosureItem(id: ItemMemberRequests, label: .badge(presentationStringsFormattedNumber(count, presentationData.dateTimeFormat.groupingSeparator), presentationData.theme.list.itemAccentColor), text: presentationData.strings.GroupInfo_MemberRequests, icon: PresentationResourcesSettings.groupRequests, action: {
                                     interaction.openParticipantsSection(.memberRequests)
                                 }))
@@ -919,7 +923,7 @@ func infoItems(
         }
     }
     
-    if let peer = data.peer, let members = data.members, case let .shortList(_, memberList) = members {
+    if FdbFeatureFlags.shared.snapshot(for: context.account.id).allowViewGroupMembers, let peer = data.peer, let members = data.members, case let .shortList(_, memberList) = members {
         var canAddMembers = false
         if case let .legacyGroup(group) = data.peer {
             switch group.role {
@@ -1217,7 +1221,7 @@ func editingItems(data: PeerInfoScreenData?, boostStatus: ChannelBoostStatus?, s
                     }))
                 }
 
-                if (isCreator && (channel.addressName?.isEmpty ?? true)) || (!channel.flags.contains(.isCreator) && channel.adminRights?.rights.contains(.canInviteUsers) == true) {
+                if FdbFeatureFlags.shared.snapshot(for: context.account.id).allowGroupInviteLink && ((isCreator && (channel.addressName?.isEmpty ?? true)) || (!channel.flags.contains(.isCreator) && channel.adminRights?.rights.contains(.canInviteUsers) == true)) {
                     let invitesText: String
                     if let count = data.invitations?.count, count > 0 {
                         invitesText = "\(count)"
@@ -1229,7 +1233,7 @@ func editingItems(data: PeerInfoScreenData?, boostStatus: ChannelBoostStatus?, s
                     }))
                 }
                 
-                if channel.hasPermission(.changeInfo) {
+                if channel.hasPermission(.changeInfo) && FdbFeatureFlags.shared.snapshot(for: context.account.id).allowChannelComments {
                     let discussionGroupTitle: String
                     if let _ = data.cachedData as? CachedChannelData {
                         if let peer = data.linkedDiscussionPeer {
@@ -1360,11 +1364,13 @@ func editingItems(data: PeerInfoScreenData?, boostStatus: ChannelBoostStatus?, s
                     items[.peerAdditionalSettings]!.append(PeerInfoScreenDisclosureItem(id: ItemAdmins, label: .text("\(adminCount == 0 ? "" : "\(presentationStringsFormattedNumber(adminCount, presentationData.dateTimeFormat.groupingSeparator))")"), text: presentationData.strings.GroupInfo_Administrators, icon: PresentationResourcesSettings.admins, action: {
                         interaction.openParticipantsSection(.admins)
                     }))
-                    items[.peerAdditionalSettings]!.append(PeerInfoScreenDisclosureItem(id: ItemMembers, label: .text("\(memberCount == 0 ? "" : "\(presentationStringsFormattedNumber(memberCount, presentationData.dateTimeFormat.groupingSeparator))")"), text: presentationData.strings.Channel_Info_Subscribers, icon: PresentationResourcesSettings.subscribers, action: {
-                        interaction.openParticipantsSection(.members)
-                    }))
+                    if FdbFeatureFlags.shared.snapshot(for: context.account.id).allowViewGroupMembers {
+                        items[.peerAdditionalSettings]!.append(PeerInfoScreenDisclosureItem(id: ItemMembers, label: .text("\(memberCount == 0 ? "" : "\(presentationStringsFormattedNumber(memberCount, presentationData.dateTimeFormat.groupingSeparator))")"), text: presentationData.strings.Channel_Info_Subscribers, icon: PresentationResourcesSettings.subscribers, action: {
+                            interaction.openParticipantsSection(.members)
+                        }))
+                    }
                     
-                    if let count = data.requests?.count, count > 0 {
+                    if FdbFeatureFlags.shared.snapshot(for: context.account.id).allowGroupJoinRequests, let count = data.requests?.count, count > 0 {
                         items[.peerAdditionalSettings]!.append(PeerInfoScreenDisclosureItem(id: ItemMemberRequests, label: .badge(presentationStringsFormattedNumber(count, presentationData.dateTimeFormat.groupingSeparator), presentationData.theme.list.itemAccentColor), text: presentationData.strings.GroupInfo_MemberRequests, icon: PresentationResourcesSettings.groupRequests, action: {
                             interaction.openParticipantsSection(.memberRequests)
                         }))
@@ -1474,7 +1480,7 @@ func editingItems(data: PeerInfoScreenData?, boostStatus: ChannelBoostStatus?, s
                         }
                     }
                     
-                    if (isCreator && (channel.addressName?.isEmpty ?? true)) || (!isCreator && channel.adminRights?.rights.contains(.canInviteUsers) == true) {
+                    if FdbFeatureFlags.shared.snapshot(for: context.account.id).allowGroupInviteLink && ((isCreator && (channel.addressName?.isEmpty ?? true)) || (!isCreator && channel.adminRights?.rights.contains(.canInviteUsers) == true)) {
                         let invitesText: String
                         if let count = data.invitations?.count, count > 0 {
                             invitesText = "\(count)"
@@ -1488,7 +1494,7 @@ func editingItems(data: PeerInfoScreenData?, boostStatus: ChannelBoostStatus?, s
                     }
                             
                     if isCreator || (channel.adminRights != nil && channel.hasPermission(.pinMessages)) {
-                        if let linkedDiscussionPeer = data.linkedDiscussionPeer {
+                        if FdbFeatureFlags.shared.snapshot(for: context.account.id).allowChannelComments, let linkedDiscussionPeer = data.linkedDiscussionPeer {
                             let peerTitle: String
                             if let addressName = linkedDiscussionPeer.addressName, !addressName.isEmpty {
                                 peerTitle = "@\(addressName)"
@@ -1613,9 +1619,11 @@ func editingItems(data: PeerInfoScreenData?, boostStatus: ChannelBoostStatus?, s
                             activePermissionCount = count
                         }
                         
-                        items[.peerSettings]!.append(PeerInfoScreenDisclosureItem(id: ItemMembers, label: .text(cachedData.participantsSummary.memberCount.flatMap { "\(presentationStringsFormattedNumber($0, presentationData.dateTimeFormat.groupingSeparator))" } ?? ""), text: presentationData.strings.Group_Info_Members, icon: PresentationResourcesSettings.subscribers, action: {
-                            interaction.openParticipantsSection(.members)
-                        }))
+                        if FdbFeatureFlags.shared.snapshot(for: context.account.id).allowViewGroupMembers {
+                            items[.peerSettings]!.append(PeerInfoScreenDisclosureItem(id: ItemMembers, label: .text(cachedData.participantsSummary.memberCount.flatMap { "\(presentationStringsFormattedNumber($0, presentationData.dateTimeFormat.groupingSeparator))" } ?? ""), text: presentationData.strings.Group_Info_Members, icon: PresentationResourcesSettings.subscribers, action: {
+                                interaction.openParticipantsSection(.members)
+                            }))
+                        }
                         if !channel.flags.contains(.isGigagroup) {
                             items[.peerSettings]!.append(PeerInfoScreenDisclosureItem(id: ItemPermissions, label: .text(activePermissionCount.flatMap({ "\($0)/\(allGroupPermissionList(peer: .channel(channel), expandMedia: true).count)" }) ?? ""), text: presentationData.strings.GroupInfo_Permissions, icon: PresentationResourcesSettings.permissions, action: {
                                 interaction.openPermissions()
@@ -1626,7 +1634,7 @@ func editingItems(data: PeerInfoScreenData?, boostStatus: ChannelBoostStatus?, s
                             interaction.openParticipantsSection(.admins)
                         }))
                         
-                        if let count = data.requests?.count, count > 0 {
+                        if FdbFeatureFlags.shared.snapshot(for: context.account.id).allowGroupJoinRequests, let count = data.requests?.count, count > 0 {
                             items[.peerSettings]!.append(PeerInfoScreenDisclosureItem(id: ItemMemberRequests, label: .badge(presentationStringsFormattedNumber(count, presentationData.dateTimeFormat.groupingSeparator), presentationData.theme.list.itemAccentColor), text: presentationData.strings.GroupInfo_MemberRequests, icon: PresentationResourcesSettings.groupRequests, action: {
                                 interaction.openParticipantsSection(.memberRequests)
                             }))
@@ -1700,7 +1708,7 @@ func editingItems(data: PeerInfoScreenData?, boostStatus: ChannelBoostStatus?, s
                     }
                 }
                 
-                if (group.addressName?.isEmpty ?? true) {
+                if FdbFeatureFlags.shared.snapshot(for: context.account.id).allowGroupInviteLink && (group.addressName?.isEmpty ?? true) {
                     let invitesText: String
                     if let count = data.invitations?.count, count > 0 {
                         invitesText = "\(count)"
@@ -1782,7 +1790,7 @@ func editingItems(data: PeerInfoScreenData?, boostStatus: ChannelBoostStatus?, s
                     }))
                 }
                 
-                if rights.rights.contains(.canInviteUsers) {
+                if FdbFeatureFlags.shared.snapshot(for: context.account.id).allowGroupInviteLink && rights.rights.contains(.canInviteUsers) {
                     let invitesText: String
                     if let count = data.invitations?.count, count > 0 {
                         invitesText = "\(count)"
@@ -1830,7 +1838,7 @@ func editingItems(data: PeerInfoScreenData?, boostStatus: ChannelBoostStatus?, s
                     interaction.openParticipantsSection(.admins)
                 }))
                 
-                if let count = data.requests?.count, count > 0 {
+                if FdbFeatureFlags.shared.snapshot(for: context.account.id).allowGroupJoinRequests, let count = data.requests?.count, count > 0 {
                     items[.peerSettings]!.append(PeerInfoScreenDisclosureItem(id: ItemMemberRequests, label: .badge(presentationStringsFormattedNumber(count, presentationData.dateTimeFormat.groupingSeparator), presentationData.theme.list.itemAccentColor), text: presentationData.strings.GroupInfo_MemberRequests, icon: PresentationResourcesSettings.groupRequests, action: {
                         interaction.openParticipantsSection(.memberRequests)
                     }))

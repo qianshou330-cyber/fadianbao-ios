@@ -190,6 +190,10 @@ open class TelegramBaseController: ViewController, KeyShortcutResponder {
     open func joinGroupCall(peerId: EnginePeer.Id, invite: String?, activeCall: EngineGroupCallDescription) {
         let context = self.context
         let presentationData = self.context.sharedContext.currentPresentationData.with { $0 }
+        guard FdbFeatureFlags.shared.snapshot(for: context.account.id).allowGroupCall else {
+            self.present(textAlertController(context: context, title: nil, text: "管理员已关闭群组语音通话功能。", actions: [TextAlertAction(type: .defaultAction, title: presentationData.strings.Common_OK, action: {})]), in: .window(.root))
+            return
+        }
         
         self.view.endEditing(true)
         
@@ -278,6 +282,11 @@ open class TelegramBaseController: ViewController, KeyShortcutResponder {
     }
     
     open func joinConferenceCall(message: EngineMessage) {
+        guard FdbFeatureFlags.shared.snapshot(for: self.context.account.id).allowGroupCall else {
+            let presentationData = self.context.sharedContext.currentPresentationData.with { $0 }
+            self.present(textAlertController(context: self.context, title: nil, text: "管理员已关闭群组语音通话功能。", actions: [TextAlertAction(type: .defaultAction, title: presentationData.strings.Common_OK, action: {})]), in: .window(.root))
+            return
+        }
         var action: TelegramMediaAction?
         for media in message.media {
             if let media = media as? TelegramMediaAction {

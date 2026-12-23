@@ -3307,6 +3307,27 @@ final class ProfileScreenComponent: Component {
         /// An own bot's disclosure rows in edit mode (slice 4b): Username (`"@name"`, a bare "@" without one) and the
         /// affiliate program (its commission's badge, or Off), as today's disclosure items.
         private func editDisclosureRow(_ row: ProfileEditRow, rowsContext c: ProfileBotRowsContext) -> ProfileInfoCardView.Row? {
+            let fdbFlags = FdbFeatureFlags.shared.snapshot(for: c.context.account.id)
+            switch row {
+            case .groupInviteLinks:
+                if !fdbFlags.allowGroupInviteLink {
+                    return nil
+                }
+            case .groupMembers, .channelSubscribers:
+                if !fdbFlags.allowViewGroupMembers {
+                    return nil
+                }
+            case .groupMemberRequests:
+                if !fdbFlags.allowGroupJoinRequests {
+                    return nil
+                }
+            case .channelDiscussion, .groupLinkedChannel:
+                if !fdbFlags.allowChannelComments {
+                    return nil
+                }
+            default:
+                break
+            }
             switch row {
             case let .botUsername(name):
                 return ProfileScreenComponent.disclosureRow(id: View.editRowId(row), icon: PresentationResourcesSettings.bot, title: c.strings.PeerInfo_Bot_Username, value: .text("@\(name ?? "")"), rowsContext: c, contents: &self.editRowContents)

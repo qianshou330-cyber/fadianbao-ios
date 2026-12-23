@@ -52,6 +52,7 @@ extension ChatListV2Screen {
             let emissionToken = self.folderEmissionTokens.take()
             let isPremium = accountPeer?.isPremium
             self.isPremium = isPremium ?? false
+            let canReorderFolders = FdbFeatureFlags.shared.snapshot(for: self.context.account.id).allowChatFolders
 
             var tabEntries: [ChatListFilterTabEntry] = []
             var items: [ChatListV2FolderId] = []
@@ -59,7 +60,7 @@ extension ChatListV2Screen {
             for (filter, unreadCount, hasUnmutedUnread) in countAndFilterItems.1 {
                 switch filter {
                 case .allChats:
-                    if let isPremium, !isPremium && tabEntries.count > 0 {
+                    if !canReorderFolders && tabEntries.count > 0 {
                         tabEntries.insert(.all(unreadCount: 0), at: 0)
                     } else {
                         tabEntries.append(.all(unreadCount: 0))
@@ -71,7 +72,7 @@ extension ChatListV2Screen {
                     filters[id] = filter
                 }
             }
-            let order = chatListV2FolderOrder(items: items, isPremium: isPremium)
+            let order = chatListV2FolderOrder(items: items, isPremium: canReorderFolders)
             let first: ChatListV2FolderId
             switch countAndFilterItems.1.first?.0 ?? .allChats {
             case .allChats:
@@ -83,7 +84,7 @@ extension ChatListV2Screen {
             let wasInitialized = self.shared.folders != nil
             let selected = chatListV2ResolvedFolderSelection(selected: wasInitialized ? self.shared.selectedFolder : nil, previousOrder: previousOrder, order: order, first: first)
             let selectionChanged = selected != self.shared.selectedFolder
-            let filtersLimit = isPremium == false ? limits.maxFoldersCount : nil
+            let filtersLimit = !canReorderFolders ? limits.maxFoldersCount : nil
             let folders = ChatListV2FolderState(order: order, filters: filters, tabEntries: tabEntries, limit: filtersLimit)
 
             if selectionChanged && wasInitialized {
@@ -274,7 +275,7 @@ extension ChatListV2Screen {
                         guard let self, let folders = self.shared.folders else {
                             return
                         }
-                        if folders.isLocked(folderId, isPremium: self.context.isPremium) {
+                        if folders.isLocked(folderId, isPremium: FdbFeatureFlags.shared.snapshot(for: self.context.account.id).allowChatFolders) {
                             self.displayFolderLimit()
                         } else {
                             self.selectTab(id: entry.id)
@@ -284,7 +285,7 @@ extension ChatListV2Screen {
                         guard let self, let folders = self.shared.folders else {
                             return
                         }
-                        self.tabContextGesture(id: folderId.filterId, sourceView: sourceView, gesture: gesture, keepInPlace: false, isDisabled: folders.isLocked(folderId, isPremium: self.context.isPremium))
+                        self.tabContextGesture(id: folderId.filterId, sourceView: sourceView, gesture: gesture, keepInPlace: false, isDisabled: folders.isLocked(folderId, isPremium: FdbFeatureFlags.shared.snapshot(for: self.context.account.id).allowChatFolders))
                     },
                     deleteAction: (!isEditing || isMainTab) ? nil : { [weak self] in
                         if let filterId = folderId.filterId {

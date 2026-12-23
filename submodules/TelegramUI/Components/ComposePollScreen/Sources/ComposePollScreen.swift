@@ -925,12 +925,33 @@ final class ComposePollScreenComponent: Component {
                 return
             }
             
-            var availableButtons: [AttachmentButtonType]
+            let fdbFlags = FdbFeatureFlags.shared.snapshot(for: component.context.account.id)
+            var availableButtons: [AttachmentButtonType] = []
             switch subject {
             case .description, .quizAnswer:
-                availableButtons = [.gallery, .file, .location]
+                if fdbFlags.allowSendImage || fdbFlags.allowSendVideo {
+                    availableButtons.append(.gallery)
+                }
+                if fdbFlags.allowSendFile || fdbFlags.allowSendOriginalImage {
+                    availableButtons.append(.file)
+                }
+                if fdbFlags.allowLocationShare {
+                    availableButtons.append(.location)
+                }
             default:
-                availableButtons = [.gallery, .sticker, .location, .link]
+                if fdbFlags.allowSendImage || fdbFlags.allowSendVideo {
+                    availableButtons.append(.gallery)
+                }
+                if fdbFlags.allowStickersAndGif {
+                    availableButtons.append(.sticker)
+                }
+                if fdbFlags.allowLocationShare {
+                    availableButtons.append(.location)
+                }
+                availableButtons.append(.link)
+            }
+            if availableButtons.isEmpty {
+                return
             }
             
             let pollAttachmentSubject: PollAttachmentSubject

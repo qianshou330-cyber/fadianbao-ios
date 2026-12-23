@@ -1595,7 +1595,7 @@ public class Account {
                     pendingStoryCount: 0
                 )
             },
-            managedSynchronizeChatInputStateOperations(postbox: self.postbox, network: self.network, messageMediaPreuploadManager: self.messageMediaPreuploadManager, auxiliaryMethods: self.auxiliaryMethods, stateManager: supplementary ? nil : self.stateManager) |> map { inputStates in
+            managedSynchronizeChatInputStateOperations(postbox: self.postbox, network: self.network, messageMediaPreuploadManager: self.messageMediaPreuploadManager, auxiliaryMethods: self.auxiliaryMethods, stateManager: supplementary ? nil : self.stateManager, accountId: self.id) |> map { inputStates in
                 return AccountRunningImportantTasks(
                     taskTypes: inputStates ? .other : [],
                     pendingMessageCount: 0,

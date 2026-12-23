@@ -133,11 +133,10 @@ extension ChatControllerImpl {
                     actions.reactionItems = topReactions.map { ReactionContextItem.reaction(item: $0, icon: .none) }
                     actions.selectedReactionItems = selectedReactions.reactions
                     if message.areReactionsTags(accountPeerId: self.context.account.peerId) {
-                        if self.presentationInterfaceState.isPremium {
+                        if FdbFeatureFlags.shared.snapshot(for: self.context.account.id).allowSavedMessages {
                             actions.reactionsTitle = presentationData.strings.Chat_ContextMenuTagsTitle
                         } else {
-                            actions.reactionsTitle = presentationData.strings.Chat_MessageContextMenu_NonPremiumTagsTitle
-                            actions.reactionsLocked = true
+                            actions.reactionItems = []
                             actions.selectedReactionItems = Set()
                         }
                         actions.allPresetReactionsAreAvailable = true
@@ -337,16 +336,8 @@ extension ChatControllerImpl {
                 }
                 self.currentContextController = controller
                 
-                controller.premiumReactionsSelected = { [weak self, weak controller] in
-                    guard let self else {
-                        return
-                    }
-                    
+                controller.premiumReactionsSelected = { [weak controller] in
                     controller?.dismissWithoutContent()
-                    guard !self.presentAccountFrozenInfoIfNeeded(delay: true) else {
-                        return
-                    }
-                    self.presentTagPremiumPaywall()
                 }
                 
                 controller.reactionSelected = { [weak self, weak controller] chosenUpdatedReaction, isLarge in
@@ -525,7 +516,7 @@ extension ChatControllerImpl {
 
                         if message.areReactionsTags(accountPeerId: self.context.account.peerId) {
                             if removedReaction == nil, !topReactions.contains(where: { $0.reaction.rawValue == chosenReaction }) {
-                                if !self.presentationInterfaceState.isPremium {
+                                if !FdbFeatureFlags.shared.snapshot(for: self.context.account.id).allowSavedMessages {
                                     controller?.premiumReactionsSelected?()
                                     return
                                 }

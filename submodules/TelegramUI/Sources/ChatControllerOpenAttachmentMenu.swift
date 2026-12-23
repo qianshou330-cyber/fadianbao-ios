@@ -289,7 +289,14 @@ extension ChatControllerImpl {
                 if fdbFlags.allowSendFile || fdbFlags.allowSendOriginalImage {
                     availableButtons.append(.file)
                 }
-                // FaDianBao: hide unsupported Location and Contact attachment tabs.
+                if banSendText == nil {
+                    if fdbFlags.allowLocationShare {
+                        availableButtons.append(.location)
+                    }
+                    if fdbFlags.allowContactShare {
+                        availableButtons.append(.contact)
+                    }
+                }
 
                 if canSendPolls {
                     availableButtons.append(.poll)
@@ -298,14 +305,13 @@ extension ChatControllerImpl {
                 if canSendTodos {
                     availableButtons.append(.todo)
                 }
+                if fdbFlags.allowSendFile {
+                    availableButtons.append(.audio)
+                }
                 if availableButtons.isEmpty {
                     let presentationData = self.context.sharedContext.currentPresentationData.with { $0 }
                     self.present(UndoOverlayController(presentationData: presentationData, content: .banned(text: "管理员已关闭附件发送功能。"), elevatedLayout: false, animateInAsReplacement: false, action: { _ in return false }), in: .window(.root))
                     return
-                }
-
-                if "".isEmpty {
-                    availableButtons.append(.audio)
                 }
             }
             
@@ -372,7 +378,7 @@ extension ChatControllerImpl {
                     }
                     
                     if !isPaidMessages {
-                        if context.isPremium, shortcutMessageList.items.count > 0, let user = peer as? TelegramUser, user.botInfo == nil {
+                        if FdbFeatureFlags.shared.snapshot(for: context.account.id).allowQuickReplies, shortcutMessageList.items.count > 0, let user = peer as? TelegramUser, user.botInfo == nil {
                             if let index = buttons.firstIndex(where: { $0 == .location }) {
                                 buttons.insert(.quickReply, at: index + 1)
                             } else {
@@ -1324,20 +1330,24 @@ extension ChatControllerImpl {
         // The gallery tab is inherently photos/videos only; audio + location are the only tabs that surface
         // non-photo/video media, so restricting to just `.gallery` yields a photo/video-only picker (used when
         // creating or extending a mosaic group).
+        let fdbFlags = FdbFeatureFlags.shared.snapshot(for: self.context.account.id)
         var availableButtons: [AttachmentButtonType] = []
         var photoVideoSelectionLimit = 1
-        if let imageOrVideo = request.imageOrVideo {
+        if let imageOrVideo = request.imageOrVideo, fdbFlags.allowSendImage || fdbFlags.allowSendVideo {
             photoVideoSelectionLimit = imageOrVideo.limit
             availableButtons.append(.gallery)
         }
-        if request.music {
+        if request.music && fdbFlags.allowSendFile {
             availableButtons.append(.audio)
         }
-        if request.file {
+        if request.file && (fdbFlags.allowSendFile || fdbFlags.allowSendOriginalImage) {
             availableButtons.append(.file)
         }
-        if request.location {
+        if request.location && fdbFlags.allowLocationShare {
             availableButtons.append(.location)
+        }
+        if availableButtons.isEmpty {
+            return
         }
         presentPollAttachmentScreen(context: self.context, updatedPresentationData: self.updatedPresentationData, subject: .richText(PollAttachmentSubject.RichText(photoVideoSelectionLimit: photoVideoSelectionLimit)), availableButtons: availableButtons, inputMediaNodeData: nil, present: { [weak self] c, push in
             guard let self else {
@@ -2210,12 +2220,14 @@ extension ChatControllerImpl {
                 guard let strongSelf = self else {
                     return false
                 }
-                if let webSettings = parseWebProxySettingsLink(code), case let .web(secret, path) = webSettings.connection {
-                    strongSelf.openResolved(result: ResolvedUrl.webProxy(host: webSettings.host, path: path, secret: secret), sourceMessageId: nil)
-                    return true
-                } else if let (host, port, username, password, secret) = parseProxyUrl(sharedContext: strongSelf.context.sharedContext, url: code) {
-                    strongSelf.openResolved(result: ResolvedUrl.proxy(host: host, port: port, username: username, password: password, secret: secret), sourceMessageId: nil)
-                    return true
+                if FdbFeatureFlags.shared.snapshot(for: strongSelf.context.account.id).allowCustomProxy {
+                    if let webSettings = parseWebProxySettingsLink(code), case let .web(secret, path) = webSettings.connection {
+                        strongSelf.openResolved(result: ResolvedUrl.webProxy(host: webSettings.host, path: path, secret: secret), sourceMessageId: nil)
+                        return true
+                    } else if let (host, port, username, password, secret) = parseProxyUrl(sharedContext: strongSelf.context.sharedContext, url: code) {
+                        strongSelf.openResolved(result: ResolvedUrl.proxy(host: host, port: port, username: username, password: password, secret: secret), sourceMessageId: nil)
+                        return true
+                    }
                 }
                 return false
             }
@@ -2588,6 +2600,9 @@ extension ChatControllerImpl {
     }
 
     func openTodoEditing(messageId: EngineMessage.Id, itemId: Int32?, append: Bool) {
+        guard FdbFeatureFlags.shared.snapshot(for: self.context.account.id).allowTodoLists else {
+            return
+        }
         guard let message = self.chatDisplayNode.historyNode.messageInCurrentHistoryView(messageId)?._asMessage(), let peer = self.presentationInterfaceState.renderedPeer?.peer else {
             return
         }

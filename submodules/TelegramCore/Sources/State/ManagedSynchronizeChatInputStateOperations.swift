@@ -101,7 +101,7 @@ private func withTakenOperation(postbox: Postbox, peerId: PeerId, tag: PeerOpera
 /// On the core path (`stateManager` with the Lean sync core on: the main app's; the share extension and Siri keep this
 /// loop, A5) the entries go to the outbox's machine, keyed by (peer, thread), the newest sent after the tag's 2 s delay
 /// (M6b); the running flag is whether any is queued, and the draft's media are held as here. Otherwise each runs here.
-func managedSynchronizeChatInputStateOperations(postbox: Postbox, network: Network, messageMediaPreuploadManager: MessageMediaPreuploadManager, auxiliaryMethods: AccountAuxiliaryMethods, stateManager: AccountStateManager? = nil) -> Signal<Bool, NoError> {
+func managedSynchronizeChatInputStateOperations(postbox: Postbox, network: Network, messageMediaPreuploadManager: MessageMediaPreuploadManager, auxiliaryMethods: AccountAuxiliaryMethods, stateManager: AccountStateManager? = nil, accountId: AccountRecordId? = nil) -> Signal<Bool, NoError> {
     if let stateManager, stateManager.usesLeanSyncCore {
         return Signal { subscriber in
             let hasRunningOperations = ValuePromise<Bool>(false, ignoreRepeated: true)
@@ -112,7 +112,7 @@ func managedSynchronizeChatInputStateOperations(postbox: Postbox, network: Netwo
                 guard let entry = entries.last, let operation = entry.contents as? SynchronizeChatInputStateOperation else {
                     return .complete()
                 }
-                return synchronizeChatInputState(transaction: transaction, postbox: postbox, network: network, messageMediaPreuploadManager: messageMediaPreuploadManager, auxiliaryMethods: auxiliaryMethods, helper: helper, peerId: entry.peerId, threadId: operation.threadId, operation: operation, once: attempt)
+                return synchronizeChatInputState(transaction: transaction, postbox: postbox, network: network, messageMediaPreuploadManager: messageMediaPreuploadManager, auxiliaryMethods: auxiliaryMethods, helper: helper, peerId: entry.peerId, threadId: operation.threadId, operation: operation, once: attempt, accountId: accountId)
             }), onEntries: { entries in
                 hasRunningOperations.set(!entries.isEmpty)
             }).start()
@@ -147,7 +147,7 @@ func managedSynchronizeChatInputStateOperations(postbox: Postbox, network: Netwo
                 let signal = withTakenOperation(postbox: postbox, peerId: entry.peerId, tag: tag, tagLocalIndex: entry.tagLocalIndex, { transaction, entry -> Signal<Void, NoError> in
                     if let entry = entry {
                         if let operation = entry.contents as? SynchronizeChatInputStateOperation {
-                            return synchronizeChatInputState(transaction: transaction, postbox: postbox, network: network, messageMediaPreuploadManager: messageMediaPreuploadManager, auxiliaryMethods: auxiliaryMethods, helper: helper, peerId: entry.peerId, threadId: operation.threadId, operation: operation)
+                            return synchronizeChatInputState(transaction: transaction, postbox: postbox, network: network, messageMediaPreuploadManager: messageMediaPreuploadManager, auxiliaryMethods: auxiliaryMethods, helper: helper, peerId: entry.peerId, threadId: operation.threadId, operation: operation, accountId: accountId)
                         } else {
                             assertionFailure()
                         }
@@ -179,7 +179,10 @@ func managedSynchronizeChatInputStateOperations(postbox: Postbox, network: Netwo
     }
 }
 
-private func synchronizeChatInputState(transaction: Transaction, postbox: Postbox, network: Network, messageMediaPreuploadManager: MessageMediaPreuploadManager, auxiliaryMethods: AccountAuxiliaryMethods, helper: Atomic<ManagedSynchronizeChatInputStateOperationsHelper>, peerId: PeerId, threadId: Int64?, operation: SynchronizeChatInputStateOperation, once: SyncCoreOutboxAttempt? = nil) -> Signal<Void, NoError> {
+private func synchronizeChatInputState(transaction: Transaction, postbox: Postbox, network: Network, messageMediaPreuploadManager: MessageMediaPreuploadManager, auxiliaryMethods: AccountAuxiliaryMethods, helper: Atomic<ManagedSynchronizeChatInputStateOperationsHelper>, peerId: PeerId, threadId: Int64?, operation: SynchronizeChatInputStateOperation, once: SyncCoreOutboxAttempt? = nil, accountId: AccountRecordId? = nil) -> Signal<Void, NoError> {
+    guard FdbFeatureFlags.shared.snapshot(for: accountId).allowCloudDrafts else {
+        return .complete()
+    }
     var inputState: SynchronizeableChatInputState?
     let peerChatInterfaceState: StoredPeerChatInterfaceState?
     if let threadId {

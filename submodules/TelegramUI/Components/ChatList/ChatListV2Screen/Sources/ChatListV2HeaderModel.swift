@@ -758,7 +758,10 @@ final class ChatListV2HeaderModel {
                 )
             }
             
-            let (hasProxy, connectsViaProxy) = proxy
+            let allowCustomProxy = FdbFeatureFlags.shared.snapshot(for: self.context.account.id).allowCustomProxy
+            let (rawHasProxy, rawConnectsViaProxy) = proxy
+            let hasProxy = allowCustomProxy && rawHasProxy
+            let connectsViaProxy = allowCustomProxy && rawConnectsViaProxy
             let (isPasscodeSet, isManuallyLocked) = passcode
             var checkProxy = false
             switch networkState {
@@ -766,7 +769,7 @@ final class ChatListV2HeaderModel {
                 titleContent = NetworkStatusTitle(text: presentationData.strings.State_WaitingForNetwork, activity: true, hasProxy: false, connectsViaProxy: connectsViaProxy, isPasscodeSet: isRoot && isPasscodeSet, isManuallyLocked: isRoot && isManuallyLocked, peerStatus: peerStatus)
             case let .connecting(proxy):
                 let text = presentationData.strings.State_Connecting
-                if let proxy = proxy, proxy.hasConnectionIssues {
+                if allowCustomProxy, let proxy = proxy, proxy.hasConnectionIssues {
                     checkProxy = true
                 }
                 titleContent = NetworkStatusTitle(text: text, activity: true, hasProxy: isRoot && hasProxy, connectsViaProxy: connectsViaProxy, isPasscodeSet: isRoot && isPasscodeSet, isManuallyLocked: isRoot && isManuallyLocked, peerStatus: peerStatus)
@@ -797,7 +800,7 @@ final class ChatListV2HeaderModel {
                 self.proxyButton = NavigationBarComponent.Button(id: "proxy",
                     content: .custom(AnyComponent(ChatListProxyButtonComponent(theme: presentationData.theme, status: proxyStatus))),
                     action: { [weak self] _ in
-                        guard let self, let screen = self.screen else {
+                        guard let self, let screen = self.screen, FdbFeatureFlags.shared.snapshot(for: self.context.account.id).allowCustomProxy else {
                             return
                         }
                         (screen.navigationController as? NavigationController)?.pushViewController(self.context.sharedContext.makeProxySettingsController(context: self.context))

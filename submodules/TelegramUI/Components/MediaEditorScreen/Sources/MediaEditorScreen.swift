@@ -5074,6 +5074,10 @@ public final class MediaEditorScreenImpl: ViewController, MediaEditorScreen, UID
         private var didSetupStaticEmojiPack = false
         
         func presentLocationPicker(_ existingEntity: DrawingLocationEntity? = nil) {
+            guard FdbFeatureFlags.shared.snapshot(for: self.context.account.id).allowLocationShare else {
+                self.mediaEditor?.maybeUnpauseVideo()
+                return
+            }
             guard let controller = self.controller else {
                 return
             }
@@ -7381,13 +7385,15 @@ public final class MediaEditorScreenImpl: ViewController, MediaEditorScreen, UID
             
             self?.node.addOrEditLink()
         })))
-        items.append(.action(ContextMenuActionItem(text: presentationData.strings.MediaEditor_Shortcut_Location, icon: { theme in
-            return generateTintedImage(image: UIImage(bundleImageName: "Media Editor/LocationSmall"), color: theme.contextMenu.primaryColor)
-        }, action: { [weak self] _, a in
-            a(.default)
-            
-            self?.node.presentLocationPicker()
-        })))
+        if FdbFeatureFlags.shared.snapshot(for: self.context.account.id).allowLocationShare {
+            items.append(.action(ContextMenuActionItem(text: presentationData.strings.MediaEditor_Shortcut_Location, icon: { theme in
+                return generateTintedImage(image: UIImage(bundleImageName: "Media Editor/LocationSmall"), color: theme.contextMenu.primaryColor)
+            }, action: { [weak self] _, a in
+                a(.default)
+                
+                self?.node.presentLocationPicker()
+            })))
+        }
         items.append(.action(ContextMenuActionItem(text: presentationData.strings.MediaEditor_Shortcut_Reaction, icon: { theme in
             return generateTintedImage(image: UIImage(bundleImageName: "Chat/Context Menu/Reactions"), color: theme.contextMenu.primaryColor)
         }, action: { [weak self] _, a in

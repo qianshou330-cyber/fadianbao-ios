@@ -10,6 +10,9 @@ public enum SearchPeerMembersScope {
 }
 
 public func searchPeerMembers(context: AccountContext, peerId: EnginePeer.Id, chatLocation: ChatLocation, query: String, scope: SearchPeerMembersScope) -> Signal<[EnginePeer], NoError> {
+    if !FdbFeatureFlags.shared.snapshot(for: context.account.id).allowViewGroupMembers {
+        return .single([])
+    }
     let normalizedQuery = query.lowercased()
     let transformedQuery = postboxTransformedString(normalizedQuery as NSString, true, false) ?? normalizedQuery
     

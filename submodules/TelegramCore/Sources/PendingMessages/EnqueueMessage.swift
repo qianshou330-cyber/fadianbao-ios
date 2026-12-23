@@ -980,6 +980,12 @@ func enqueueMessages(transaction: Transaction, account: Account, peerId: PeerId,
             if !fdbFlags.allowVideoNotes, let file = mediaReference?.media as? TelegramMediaFile, file.isInstantVideo {
                 continue outer
             }
+            if !fdbFlags.allowLocationShare, mediaReference?.media is TelegramMediaMap {
+                continue outer
+            }
+            if !fdbFlags.allowContactShare, mediaReference?.media is TelegramMediaContact {
+                continue outer
+            }
         }
         if transformGroupingKeysWithPeerId {
             updatedMessage = updatedMessage.withUpdatedGroupingKey { groupingKey -> Int64? in

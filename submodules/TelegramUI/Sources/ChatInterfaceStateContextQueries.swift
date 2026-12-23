@@ -159,7 +159,11 @@ private func updatedContextQueryResultStateForQuery(context: AccountContext, pee
                     searchPeerMembers(context: context, peerId: peer.id, chatLocation: chatLocation, query: query, scope: .mention)
                 )
                 |> map { inlineBots, peers -> (ChatPresentationInputQueryResult?) -> ChatPresentationInputQueryResult? in
+                    let allowGifSearch = FdbFeatureFlags.shared.snapshot(for: context.account.id).allowGifSearch
                     let filteredInlineBots = inlineBots.sorted(by: { $0.1 > $1.1 }).filter { peer, rating in
+                        if !allowGifSearch, let username = peer.addressName?.lowercased(), (username == "gif" || username == "tenor") {
+                            return false
+                        }
                         if rating < 0.14 {
                             return false
                         }
@@ -234,7 +238,7 @@ private func updatedContextQueryResultStateForQuery(context: AccountContext, pee
             }
         
             var shortcuts: Signal<[ShortcutMessageList.Item], NoError> = .single([])
-            if chatSubjectOffersQuickReplies(subject), let user = peer as? TelegramUser, user.botInfo == nil {
+            if FdbFeatureFlags.shared.snapshot(for: context.account.id).allowQuickReplies, chatSubjectOffersQuickReplies(subject), let user = peer as? TelegramUser, user.botInfo == nil {
                 context.account.viewTracker.keepQuickRepliesApproximatelyUpdated()
                 
                 shortcuts = context.engine.accountData.shortcutMessageList(onlyRemote: true)
@@ -275,6 +279,12 @@ private func updatedContextQueryResultStateForQuery(context: AccountContext, pee
             |> castError(ChatContextQueryError.self)
             return signal |> then(commands)
         case let .contextRequest(addressName, query):
+            if !FdbFeatureFlags.shared.snapshot(for: context.account.id).allowGifSearch {
+                let normalizedBotName = addressName.lowercased()
+                if normalizedBotName == "gif" || normalizedBotName == "tenor" {
+                    return .single({ _ in return nil })
+                }
+            }
             guard let chatPeerId = chatLocation.peerId else {
                 return .single({ _ in return .contextRequestResult(nil, nil) })
             }

@@ -1177,17 +1177,7 @@ final class ComposeTodoScreenComponent: Component {
                             return nil
                         }
                     },
-                    tapAction: { [weak self] _, _ in
-                        guard let self, let component = self.component else {
-                            return
-                        }
-                        let controller = component.context.sharedContext.makePremiumIntroController(
-                            context: component.context,
-                            source: .chatsPerFolder,
-                            forceDark: false,
-                            dismissed: nil
-                        )
-                        (self.environment?.controller() as? AttachmentContainable)?.parentController()?.push(controller)
+                    tapAction: { _, _ in
                     }
                 ))
             } else {

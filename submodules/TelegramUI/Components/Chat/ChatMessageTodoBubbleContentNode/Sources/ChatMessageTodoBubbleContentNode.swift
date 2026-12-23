@@ -805,7 +805,7 @@ private final class ChatMessageTodoItemNode: ASDisplayNode {
                     node.presentationContext = presentationContext
                     
                     node.canMark = canMark
-                    node.isPremium = context.isPremium
+                    node.isPremium = FdbFeatureFlags.shared.snapshot(for: context.account.id).allowTodoLists
                     
                     node.highlightedBackgroundNode.backgroundColor = incoming ? presentationData.theme.theme.chat.message.incoming.polls.highlight : presentationData.theme.theme.chat.message.outgoing.polls.highlight
                     

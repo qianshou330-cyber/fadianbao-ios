@@ -2574,9 +2574,7 @@ extension ChatControllerImpl {
                 $0.updatedInterfaceState { $0.withUpdatedReplyMessageSubject(nil).withUpdatedSendMessageEffect(nil).withUpdatedPostSuggestionState(nil).withUpdatedComposeInputState(ChatTextInputState(inputText: NSAttributedString(string: ""))).withUpdatedComposeDisableUrlPreviews([]) }
             })
             
-            if !self.presentationInterfaceState.isPremium {
-                let controller = PremiumIntroScreen(context: self.context, source: .settings)
-                self.push(controller)
+            guard FdbFeatureFlags.shared.snapshot(for: self.context.account.id).allowQuickReplies else {
                 return
             }
             
@@ -4190,7 +4188,7 @@ extension ChatControllerImpl {
                 })
             }
         }, openInviteRequests: { [weak self] in
-            if let strongSelf = self, let peer = strongSelf.presentationInterfaceState.renderedPeer?.peer {
+            if let strongSelf = self, FdbFeatureFlags.shared.snapshot(for: strongSelf.context.account.id).allowGroupJoinRequests, let peer = strongSelf.presentationInterfaceState.renderedPeer?.peer {
                 let controller = inviteRequestsController(context: strongSelf.context, updatedPresentationData: strongSelf.updatedPresentationData, peerId: peer.id, existingContext: strongSelf.contentData?.inviteRequestsContext)
                 controller.navigationPresentation = .modal
                 strongSelf.push(controller)

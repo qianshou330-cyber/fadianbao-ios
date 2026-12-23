@@ -2490,6 +2490,7 @@ public class ChatMessagePollBubbleContentNode: ChatMessageBubbleContentNode {
         
         item.controllerInteraction.dismissTextInput()
         
+        // FaDianBao: presentPollAttachmentScreen filters availableButtons against FdbFeatureFlags (gallery/sticker/location) without requiring AttachmentUI here.
         presentPollAttachmentScreen(
             context: item.context,
             updatedPresentationData: item.controllerInteraction.updatedPresentationData,

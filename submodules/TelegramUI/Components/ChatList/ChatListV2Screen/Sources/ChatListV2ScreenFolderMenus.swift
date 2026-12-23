@@ -249,7 +249,7 @@ extension ChatListV2Screen {
                                             items.append(self.showUnreadContextMenuItem(id: filterEntry.id))
                                         }
                                         
-                                        if !data.includePeers.peers.isEmpty && data.categories.isEmpty && !data.excludeRead && !data.excludeMuted && !data.excludeArchived && data.excludePeers.isEmpty {
+                                        if FdbFeatureFlags.shared.snapshot(for: self.context.account.id).allowSharedFolders && !data.includePeers.peers.isEmpty && data.categories.isEmpty && !data.excludeRead && !data.excludeMuted && !data.excludeArchived && data.excludePeers.isEmpty {
                                             items.append(.action(ContextMenuActionItem(text: self.presentationData.strings.ChatList_ContextMenuShare, textColor: .primary, badge: nil, icon: { theme in
                                                 return generateTintedImage(image: UIImage(bundleImageName: "Chat/Context Menu/Link"), color: theme.contextMenu.primaryColor)
                                             }, action: { [weak self] c, f in
@@ -339,6 +339,10 @@ extension ChatListV2Screen {
     }
 
     func shareFolder(filterId: Int32, data: ChatListFilterData, title: ChatFolderTitle) {
+        guard FdbFeatureFlags.shared.snapshot(for: self.context.account.id).allowSharedFolders else {
+            self.present(UndoOverlayController(presentationData: self.presentationData, content: .banned(text: "管理员已关闭共享文件夹功能。"), elevatedLayout: false, animateInAsReplacement: false, action: { _ in return false }), in: .current)
+            return
+        }
         let presentationData = self.presentationData
         let progressSignal = Signal<Never, NoError> { [weak self] subscriber in
             let controller = OverlayStatusController(theme: presentationData.theme, type: .loading(cancelled: nil))

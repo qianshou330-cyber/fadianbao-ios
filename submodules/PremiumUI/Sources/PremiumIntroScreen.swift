@@ -3265,188 +3265,7 @@ private final class PremiumIntroScreenComponent: CombinedComponent {
         }
 
         func buy() {
-            guard !self.inProgress && !self.purchaseInFlight else {
-                return
-            }
-            
-            let presentationData = self.screenContext.presentationData
-            
-            if case let .gift(_, _, _, giftCode) = self.source, let giftCode, giftCode.usedDate == nil {
-                guard let context = self.screenContext.context else {
-                    return
-                }
-                self.inProgress = true
-                self.updateInProgress(true)
-                self.updated(transition: .immediate)
-                
-                self.paymentDisposable.set((context.engine.payments.applyPremiumGiftCode(slug: giftCode.slug)
-                |> deliverOnMainQueue).start(error: { [weak self] error in
-                    guard let self else {
-                        return
-                    }
-                    
-                    self.inProgress = false
-                    self.updateInProgress(false)
-                    self.updated(transition: .immediate)
-                    
-                    if case let .waitForExpiration(date) = error {
-                        let dateText = stringForMediumDate(timestamp: date, strings: presentationData.strings, dateTimeFormat: presentationData.dateTimeFormat)
-                        self.present(UndoOverlayController(presentationData: presentationData, content: .info(title: presentationData.strings.Premium_Gift_ApplyLink_AlreadyHasPremium_Title, text: presentationData.strings.Premium_Gift_ApplyLink_AlreadyHasPremium_Text(dateText).string, timeout: nil, customUndoText: nil), elevatedLayout: true, position: .bottom, action: { _ in return true }))
-                    }
-                }, completed: { [weak self] in
-                    guard let self else {
-                        return
-                    }
-                    
-                    self.inProgress = false
-                    self.justBought = true
-                    self.updateInProgress(false)
-                    self.updated(transition: .easeInOut(duration: 0.25))
-                    self.completion()
-                }))
-                return
-            }
-            
-            guard let inAppPurchaseManager = self.screenContext.inAppPurchaseManager,
-                  let premiumProduct = self.products?.first(where: { $0.id == self.selectedProductId }) else {
-                return
-            }
-            
-            let isUpgrade = self.products?.first(where: { $0.isCurrent }) != nil
-            
-            var hasActiveSubsciption = false
-            if let context = self.screenContext.context, let data = context.currentAppConfiguration.with({ $0 }).data, let _ = data["ios_killswitch_disable_receipt_check"] {
-                
-            } else if !self.validPurchases.isEmpty && !isUpgrade {
-                let now = Date()
-                for purchase in self.validPurchases.reversed() {
-                    if (purchase.productId.hasSuffix(".monthly") || purchase.productId.hasSuffix(".annual")) && purchase.expirationDate > now {
-                        hasActiveSubsciption = true
-                    }
-                }
-            }
-            
-            if hasActiveSubsciption {
-                let errorText = presentationData.strings.Premium_Purchase_OnlyOneSubscriptionAllowed
-                let alertController = textAlertController(sharedContext: self.screenContext.sharedContext, title: nil, text: errorText, actions: [TextAlertAction(type: .defaultAction, title: presentationData.strings.Common_OK, action: {})])
-                self.present(alertController)
-                return
-            }
-                        
-            if let context = self.screenContext.context {
-                context.engine.accountData.addAppLogEvent(type: "premium.promo_screen_accept")
-            }
-            
-            guard let storeProduct = premiumProduct.storeProduct else {
-                guard case let .accountContext(context) = self.screenContext,
-                      let navigationController = self.navigationController?(),
-                      !premiumProduct.option.botUrl.isEmpty else {
-                    self.handlePurchaseError(.generic)
-                    return
-                }
-                self.inProgress = true
-                self.updateInProgress(true)
-                self.updated(transition: .immediate)
-                context.sharedContext.openExternalUrl(context: context, urlContext: .generic, url: premiumProduct.option.botUrl, forceExternal: false, presentationData: presentationData, navigationController: navigationController, dismissInput: {})
-                Queue.mainQueue().after(3.0) { [weak self] in
-                    guard let self else {
-                        return
-                    }
-                    self.resetPurchaseProgress()
-                    self.updated(transition: .immediate)
-                }
-                return
-            }
-
-            self.purchaseInFlight = true
-            self.purchasePending = false
-            self.inProgress = true
-            self.updateInProgress(true)
-            self.updated(transition: .immediate)
-
-            let purpose: AppStoreTransactionPurpose = isUpgrade ? .upgrade : .subscription
-            let canPurchasePremium: Signal<Bool, NoError>
-            switch self.screenContext {
-            case let .accountContext(context):
-                canPurchasePremium = context.engine.payments.canPurchasePremium(purpose: purpose)
-            case let .sharedContext(_, engine, _):
-                canPurchasePremium = engine.payments.canPurchasePremium(purpose: purpose)
-            }
-            Logger.shared.log("PremiumIntroScreen", "Checking purchase availability")
-            self.paymentDisposable.set((canPurchasePremium
-            |> castError(InAppPurchaseManager.PurchaseError.self)
-            |> take(1)
-            |> timeout(15.0, queue: Queue.mainQueue(), alternate: .fail(.network))
-            |> deliverOnMainQueue
-            |> mapToSignal { available -> Signal<InAppPurchaseManager.PurchaseState, InAppPurchaseManager.PurchaseError> in
-                Logger.shared.log("PremiumIntroScreen", "Purchase availability: \(available)")
-                guard available else {
-                    return .fail(.generic)
-                }
-                return inAppPurchaseManager.buyProduct(storeProduct, purpose: purpose, reportPending: true)
-            }
-            |> deliverOnMainQueue).start(next: { [weak self] status in
-                guard let self else {
-                    return
-                }
-                switch status {
-                case .waiting:
-                    Logger.shared.log("PremiumIntroScreen", "Still waiting for purchase; allowing dismissal without a notification")
-                    self.inProgress = false
-                    self.updateInProgress(false)
-                    self.updated(transition: .immediate)
-                case .pending:
-                    guard !self.purchasePending else {
-                        return
-                    }
-                    Logger.shared.log("PremiumIntroScreen", "Purchase pending; allowing dismissal")
-                    self.purchasePending = true
-                    self.inProgress = false
-                    self.updateInProgress(false)
-                    self.updated(transition: .immediate)
-                    self.present(UndoOverlayController(presentationData: presentationData, content: .info(title: nil, text: presentationData.strings.Premium_Purchase_PendingInfo, timeout: nil, customUndoText: nil), elevatedLayout: true, position: .bottom, action: { _ in return true }))
-                case .purchased:
-                    Logger.shared.log("PremiumIntroScreen", "Purchase completed; waiting for activation")
-                    let activation: Signal<Never, AssignAppStoreTransactionError>
-                    if let context = self.screenContext.context {
-                        activation = context.account.postbox.peerView(id: context.account.peerId)
-                        |> castError(AssignAppStoreTransactionError.self)
-                        |> take(until: { view in
-                            if let peer = view.peers[view.peerId], peer.isPremium {
-                                return SignalTakeAction(passthrough: false, complete: true)
-                            } else {
-                                return SignalTakeAction(passthrough: false, complete: false)
-                            }
-                        })
-                        |> mapToSignal { _ -> Signal<Never, AssignAppStoreTransactionError> in
-                            return .never()
-                        }
-                        |> timeout(15.0, queue: Queue.mainQueue(), alternate: .fail(.timeout))
-                    } else {
-                        activation = .complete()
-                    }
-
-                    self.activationDisposable.set((activation
-                    |> deliverOnMainQueue).start(error: { [weak self] _ in
-                        self?.handlePurchaseError(.generic)
-                    }, completed: { [weak self] in
-                        guard let self else {
-                            return
-                        }
-                        Logger.shared.log("PremiumIntroScreen", "Premium activated")
-                        if let context = self.screenContext.context {
-                            let _ = updatePremiumPromoConfigurationOnce(account: context.account).start()
-                        }
-                        self.resetPurchaseProgress()
-                        self.isPremium = true
-                        self.justBought = true
-                        self.updated(transition: .easeInOut(duration: 0.25))
-                        self.completion()
-                    }))
-                }
-            }, error: { [weak self] error in
-                self?.handlePurchaseError(error)
-            }))
+            // FaDianBao: Premium IAP purchase flow disabled.
         }
 
         func updateIsFocused(_ isFocused: Bool) {
@@ -4100,6 +3919,7 @@ public final class PremiumIntroScreen: ViewControllerComponentContainer {
     private let focusOnItemTag: PremiumIntroEntryTag?
     
     private var didSetReady = false
+    private var fdbDidAutoDismiss = false
     private let _ready = Promise<Bool>()
     public override var ready: Promise<Bool> {
         return self._ready
@@ -4252,6 +4072,8 @@ public final class PremiumIntroScreen: ViewControllerComponentContainer {
     
     override public func viewDidLoad() {
         super.viewDidLoad()
+        self.didSetReady = true
+        self._ready.set(.single(true))
 
         if let focusOnItemTag = self.focusOnItemTag {
             Queue.mainQueue().after(0.1, {
@@ -4266,6 +4088,16 @@ public final class PremiumIntroScreen: ViewControllerComponentContainer {
                 }
             })
         }
+    }
+    
+    override public func viewDidAppear(_ animated: Bool) {
+        super.viewDidAppear(animated)
+        guard !self.fdbDidAutoDismiss else {
+            return
+        }
+        self.fdbDidAutoDismiss = true
+        self.dismiss(animated: false, completion: nil)
+        self.wasDismissed?()
     }
     
     public override func viewWillDisappear(_ animated: Bool) {

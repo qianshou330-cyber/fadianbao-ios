@@ -43,6 +43,9 @@ final class ProfileSharingHandler: ProfileActionHandler {
                 environment.context.sharedContext.openExternalUrl(context: environment.context, urlContext: .generic, url: url, forceExternal: false, presentationData: environment.presentationData, navigationController: navigationController, dismissInput: {})
             }
         case .shareContact:
+            guard FdbFeatureFlags.shared.snapshot(for: self.environment.context.account.id).allowContactShare else {
+                return true
+            }
             self.shareContact()
         case .openPhoneCollectible:
             self.openPhoneCollectible()
@@ -108,6 +111,9 @@ final class ProfileSharingHandler: ProfileActionHandler {
     private func shareContact() {
         let environment = self.environment
         let context = environment.context
+        guard FdbFeatureFlags.shared.snapshot(for: context.account.id).allowContactShare else {
+            return
+        }
         guard case let .user(user) = environment.userPeer, let phone = user.phone else {
             return
         }

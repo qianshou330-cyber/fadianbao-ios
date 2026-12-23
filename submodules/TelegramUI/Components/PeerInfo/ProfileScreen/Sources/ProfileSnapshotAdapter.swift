@@ -160,6 +160,7 @@ extension ProfileSnapshot {
             birthday = ProfileBirthday(text: stringForCompactBirthday(value, strings: strings, showAge: true), isToday: hasBirthdayToday(birthday: value))
         }
 
+        let canReportUser = FdbFeatureFlags.shared.snapshot(for: context.account.id).allowUserReports && peerInfoCanReportUser(user, accountPeerId: context.account.peerId)
         self.init(
             title: title,
             statusText: statusText,
@@ -180,7 +181,7 @@ extension ProfileSnapshot {
             about: cachedUserData?.about,
             note: cachedUserData?.note?.text,
             headerHasMore: peerInfoUserHeaderHasMore(user, isSecretChat: isSecretChat, isContact: data.isContact),
-            canReport: peerInfoCanReportUser(user, accountPeerId: context.account.peerId),
+            canReport: canReportUser,
             hasEncryptionKey: data.encryptionKeyFingerprint != nil,
             isSecretChat: isSecretChat,
             isUnofficialRisk: cachedUserData?.flags.contains(.unofficialSecurityRisk) ?? false,
@@ -201,7 +202,7 @@ extension ProfileSnapshot {
                 canTranslateChat: canTranslateChats(context: context) && (cachedUserData?.flags.contains(.translationHidden) ?? false),
                 autoDeleteSeconds: autoDeleteSeconds,
                 sharingDisabled: sharingDisabled,
-                canReport: peerInfoCanReportUser(user, accountPeerId: context.account.peerId)
+                canReport: canReportUser
             ),
             rowContext: ProfileRowContext(
                 accountIsFromUS: accountIsFromUS,

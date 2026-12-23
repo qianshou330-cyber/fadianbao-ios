@@ -898,7 +898,7 @@ private struct ChannelVisibilityControllerState: Equatable {
     }
 }
 
-private func channelVisibilityControllerEntries(presentationData: PresentationData, mode: ChannelVisibilityControllerMode, view: EngineRawPeerView, publicChannelsToRevoke: [EnginePeer]?, importers: PeerInvitationImportersState?, state: ChannelVisibilityControllerState, limits: EngineConfiguration.UserLimits, premiumLimits: EngineConfiguration.UserLimits, isPremium: Bool, isPremiumDisabled: Bool, temporaryOrder: [String]?) -> [ChannelVisibilityEntry] {
+private func channelVisibilityControllerEntries(presentationData: PresentationData, mode: ChannelVisibilityControllerMode, view: EngineRawPeerView, publicChannelsToRevoke: [EnginePeer]?, importers: PeerInvitationImportersState?, state: ChannelVisibilityControllerState, limits: EngineConfiguration.UserLimits, premiumLimits: EngineConfiguration.UserLimits, isPremium: Bool, isPremiumDisabled: Bool, temporaryOrder: [String]?, allowGroupInviteLink: Bool, allowGroupJoinRequests: Bool) -> [ChannelVisibilityEntry] {
     var entries: [ChannelVisibilityEntry] = []
     
     let isInitialSetup: Bool
@@ -1140,24 +1140,28 @@ private func channelVisibilityControllerEntries(presentationData: PresentationDa
                         case .initialSetup, .revokeNames:
                             break
                         case .generic, .privateLink:
-                            entries.append(.privateLinkManage(presentationData.theme, presentationData.strings.InviteLink_Manage))
-                            entries.append(.privateLinkManageInfo(presentationData.theme, presentationData.strings.InviteLink_CreateInfo))
+                            if allowGroupInviteLink {
+                                entries.append(.privateLinkManage(presentationData.theme, presentationData.strings.InviteLink_Manage))
+                                entries.append(.privateLinkManageInfo(presentationData.theme, presentationData.strings.InviteLink_CreateInfo))
+                            }
                     }
                 case .privateChannel:
-                    let invite = (view.cachedData as? CachedChannelData)?.exportedInvitation
-                    entries.append(.privateLinkHeader(presentationData.theme, presentationData.strings.InviteLink_InviteLink.uppercased()))
-                    entries.append(.privateLink(presentationData.theme, invite, importers?.importers.prefix(3).compactMap { $0.peer.peer.flatMap(EnginePeer.init) } ?? [], importers?.count ?? 0, !isInitialSetup))
-                    if isGroup {
-                        entries.append(.privateLinkInfo(presentationData.theme, presentationData.strings.Group_Username_CreatePrivateLinkHelp))
-                    } else {
-                        entries.append(.privateLinkInfo(presentationData.theme, presentationData.strings.Channel_Username_CreatePrivateLinkHelp))
-                    }
-                    switch mode {
-                        case .initialSetup, .revokeNames:
-                            break
-                        case .generic, .privateLink:
-                            entries.append(.privateLinkManage(presentationData.theme, presentationData.strings.InviteLink_Manage))
-                            entries.append(.privateLinkManageInfo(presentationData.theme, presentationData.strings.InviteLink_CreateInfo))
+                    if allowGroupInviteLink {
+                        let invite = (view.cachedData as? CachedChannelData)?.exportedInvitation
+                        entries.append(.privateLinkHeader(presentationData.theme, presentationData.strings.InviteLink_InviteLink.uppercased()))
+                        entries.append(.privateLink(presentationData.theme, invite, importers?.importers.prefix(3).compactMap { $0.peer.peer.flatMap(EnginePeer.init) } ?? [], importers?.count ?? 0, !isInitialSetup))
+                        if isGroup {
+                            entries.append(.privateLinkInfo(presentationData.theme, presentationData.strings.Group_Username_CreatePrivateLinkHelp))
+                        } else {
+                            entries.append(.privateLinkInfo(presentationData.theme, presentationData.strings.Channel_Username_CreatePrivateLinkHelp))
+                        }
+                        switch mode {
+                            case .initialSetup, .revokeNames:
+                                break
+                            case .generic, .privateLink:
+                                entries.append(.privateLinkManage(presentationData.theme, presentationData.strings.InviteLink_Manage))
+                                entries.append(.privateLinkManageInfo(presentationData.theme, presentationData.strings.InviteLink_CreateInfo))
+                        }
                     }
             }
                         
@@ -1182,7 +1186,7 @@ private func channelVisibilityControllerEntries(presentationData: PresentationDa
                 approveMembersInfo += " " + presentationData.strings.Group_Setup_ApproveNewMembersManagedBy("[@\(guardBotUsername)](guardbot)").string
             }
             
-            if !isGroup && selectedType == .publicChannel {
+            if !allowGroupJoinRequests || (!isGroup && selectedType == .publicChannel) {
             } else {
                 entries.append(.approveMembers(presentationData.theme, approveMembersTitle, approveMembers))
                 entries.append(.approveMembersInfo(presentationData.theme, approveMembersInfo, guardBotId))
@@ -1231,16 +1235,18 @@ private func channelVisibilityControllerEntries(presentationData: PresentationDa
                 case .revokeNames:
                     break
                 case .privateLink:
-                    let invite = (view.cachedData as? CachedGroupData)?.exportedInvitation
-                    entries.append(.privateLinkHeader(presentationData.theme, presentationData.strings.InviteLink_InviteLink.uppercased()))
-                    entries.append(.privateLink(presentationData.theme, invite, importers?.importers.prefix(3).compactMap { $0.peer.peer.flatMap(EnginePeer.init) } ?? [], importers?.count ?? 0, !isInitialSetup))
-                    entries.append(.privateLinkInfo(presentationData.theme, presentationData.strings.GroupInfo_InviteLink_Help))
-                    switch mode {
-                        case .initialSetup, .revokeNames:
-                            break
-                        case .generic, .privateLink:
-                            entries.append(.privateLinkManage(presentationData.theme, presentationData.strings.InviteLink_Manage))
-                            entries.append(.privateLinkManageInfo(presentationData.theme, presentationData.strings.InviteLink_CreateInfo))
+                    if allowGroupInviteLink {
+                        let invite = (view.cachedData as? CachedGroupData)?.exportedInvitation
+                        entries.append(.privateLinkHeader(presentationData.theme, presentationData.strings.InviteLink_InviteLink.uppercased()))
+                        entries.append(.privateLink(presentationData.theme, invite, importers?.importers.prefix(3).compactMap { $0.peer.peer.flatMap(EnginePeer.init) } ?? [], importers?.count ?? 0, !isInitialSetup))
+                        entries.append(.privateLinkInfo(presentationData.theme, presentationData.strings.GroupInfo_InviteLink_Help))
+                        switch mode {
+                            case .initialSetup, .revokeNames:
+                                break
+                            case .generic, .privateLink:
+                                entries.append(.privateLinkManage(presentationData.theme, presentationData.strings.InviteLink_Manage))
+                                entries.append(.privateLinkManageInfo(presentationData.theme, presentationData.strings.InviteLink_CreateInfo))
+                        }
                     }
                 case .generic, .initialSetup:
                     let selectedType: CurrentChannelType
@@ -1315,16 +1321,18 @@ private func channelVisibilityControllerEntries(presentationData: PresentationDa
                             
                             entries.append(.publicLinkInfo(presentationData.theme, presentationData.strings.Group_Username_CreatePublicLinkHelp))
                         case .privateChannel:
-                            let invite = (view.cachedData as? CachedGroupData)?.exportedInvitation
-                            entries.append(.privateLinkHeader(presentationData.theme, presentationData.strings.InviteLink_InviteLink.uppercased()))
-                            entries.append(.privateLink(presentationData.theme, invite, importers?.importers.prefix(3).compactMap { $0.peer.peer.flatMap(EnginePeer.init) } ?? [], importers?.count ?? 0, !isInitialSetup))
-                            entries.append(.privateLinkInfo(presentationData.theme, presentationData.strings.Group_Username_CreatePrivateLinkHelp))
-                            switch mode {
-                                case .initialSetup, .revokeNames:
-                                    break
-                                case .generic, .privateLink:
-                                    entries.append(.privateLinkManage(presentationData.theme, presentationData.strings.InviteLink_Manage))
-                                    entries.append(.privateLinkManageInfo(presentationData.theme, presentationData.strings.InviteLink_CreateInfo))
+                            if allowGroupInviteLink {
+                                let invite = (view.cachedData as? CachedGroupData)?.exportedInvitation
+                                entries.append(.privateLinkHeader(presentationData.theme, presentationData.strings.InviteLink_InviteLink.uppercased()))
+                                entries.append(.privateLink(presentationData.theme, invite, importers?.importers.prefix(3).compactMap { $0.peer.peer.flatMap(EnginePeer.init) } ?? [], importers?.count ?? 0, !isInitialSetup))
+                                entries.append(.privateLinkInfo(presentationData.theme, presentationData.strings.Group_Username_CreatePrivateLinkHelp))
+                                switch mode {
+                                    case .initialSetup, .revokeNames:
+                                        break
+                                    case .generic, .privateLink:
+                                        entries.append(.privateLinkManage(presentationData.theme, presentationData.strings.InviteLink_Manage))
+                                        entries.append(.privateLinkManageInfo(presentationData.theme, presentationData.strings.InviteLink_CreateInfo))
+                                }
                             }
                 }
             }
@@ -1587,6 +1595,9 @@ public func channelVisibilityController(context: AccountContext, updatedPresenta
             dismissImpl?()
         }))
     }, copyLink: { invite in
+        guard FdbFeatureFlags.shared.snapshot(for: context.account.id).allowGroupInviteLink else {
+            return
+        }
         UIPasteboard.general.string = invite.link
        
         dismissTooltipsImpl?()
@@ -1594,6 +1605,9 @@ public func channelVisibilityController(context: AccountContext, updatedPresenta
         let presentationData = context.sharedContext.currentPresentationData.with { $0 }
         presentControllerImpl?(UndoOverlayController(presentationData: presentationData, content: .linkCopied(title: nil, text: presentationData.strings.InviteLink_InviteLinkCopiedText), elevatedLayout: false, animateInAsReplacement: false, action: { _ in return false }), nil)
     }, shareLink: { invite in
+        guard FdbFeatureFlags.shared.snapshot(for: context.account.id).allowGroupInviteLink else {
+            return
+        }
         guard let inviteLink = invite.link else {
             return
         }
@@ -1714,6 +1728,9 @@ public func channelVisibilityController(context: AccountContext, updatedPresenta
         let contextController = makeContextController(presentationData: presentationData, source: .reference(InviteLinkContextReferenceContentSource(controller: controller, sourceNode: node)), items: .single(ContextController.Items(content: .list(items))), gesture: gesture)
         presentInGlobalOverlayImpl?(contextController)
     }, manageInviteLinks: {
+        guard FdbFeatureFlags.shared.snapshot(for: context.account.id).allowGroupInviteLink else {
+            return
+        }
         let controller = inviteLinkListController(context: context, updatedPresentationData: updatedPresentationData, peerId: peerId, admin: nil)
         pushControllerImpl?(controller)
     }, openLink: { invite in
@@ -1957,7 +1974,7 @@ public func channelVisibilityController(context: AccountContext, updatedPresenta
                             toggleJoinToSendDisposable.set(context.engine.peers.toggleChannelJoinToSend(peerId: peerId, enabled: updatedJoinToSend == .members).start())
                         }
                     
-                        if let updatedApproveMembers = state.approveMembers {
+                        if let updatedApproveMembers = state.approveMembers, (!updatedApproveMembers || FdbFeatureFlags.shared.snapshot(for: context.account.id).allowGroupJoinRequests) {
                             toggleRequestToJoinDisposable.set(context.engine.peers.toggleChannelJoinRequest(peerId: peerId, enabled: updatedApproveMembers, guardBotId: nil, applyToInvites: state.approveMembersApplyToInvites ?? false).start())
                         }
                     
@@ -2210,7 +2227,8 @@ public func channelVisibilityController(context: AccountContext, updatedPresenta
                 title = presentationData.strings.Premium_LimitReached
         }
 
-        let entries = channelVisibilityControllerEntries(presentationData: presentationData, mode: mode, view: view, publicChannelsToRevoke: publicChannelsToRevoke, importers: importers, state: state, limits: limits, premiumLimits: premiumLimits, isPremium: isPremium, isPremiumDisabled: premiumConfiguration.isPremiumDisabled, temporaryOrder: temporaryOrder)
+        let fdbFlags = FdbFeatureFlags.shared.snapshot(for: context.account.id)
+        let entries = channelVisibilityControllerEntries(presentationData: presentationData, mode: mode, view: view, publicChannelsToRevoke: publicChannelsToRevoke, importers: importers, state: state, limits: limits, premiumLimits: premiumLimits, isPremium: isPremium, isPremiumDisabled: premiumConfiguration.isPremiumDisabled, temporaryOrder: temporaryOrder, allowGroupInviteLink: fdbFlags.allowGroupInviteLink, allowGroupJoinRequests: fdbFlags.allowGroupJoinRequests)
         
         var focusItemTag: ItemListItemTag?
         if entries.count > 1, let cachedChannelData = view.cachedData as? CachedChannelData, cachedChannelData.peerGeoLocation != nil {

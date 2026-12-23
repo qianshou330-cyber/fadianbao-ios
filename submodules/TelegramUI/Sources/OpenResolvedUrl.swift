@@ -558,6 +558,11 @@ func openResolvedUrlImpl(
                 }
             }
         case let .joinCall(link):
+            if !FdbFeatureFlags.shared.snapshot(for: context.account.id).allowGroupCall {
+                present(UndoOverlayController(presentationData: presentationData, content: .banned(text: "管理员已关闭群组语音通话功能。"), elevatedLayout: false, animateInAsReplacement: false, action: { _ in return false }), nil)
+                dismissInput()
+                break
+            }
             dismissInput()
         
             let progressSignal = Signal<Never, NoError> { subscriber in
@@ -617,24 +622,24 @@ func openResolvedUrlImpl(
                 present(controller, nil)
             })
         case let .proxy(host, port, username, password, secret):
-            let server: ProxyServerSettings
-            if let secret = secret {
-                server = ProxyServerSettings(host: host, port: abs(port), connection: .mtp(secret: secret))
-            } else {
-                server = ProxyServerSettings(host: host, port: abs(port), connection: .socks5(username: username, password: password))
+            dismissInput()
+            if FdbFeatureFlags.shared.snapshot(for: context.account.id).allowCustomProxy {
+                let server: ProxyServerSettings
+                if let secret = secret {
+                    server = ProxyServerSettings(host: host, port: abs(port), connection: .mtp(secret: secret))
+                } else {
+                    server = ProxyServerSettings(host: host, port: abs(port), connection: .socks5(username: username, password: password))
+                }
+                let controller = ProxyServerPreviewScreen(context: context, server: server)
+                navigationController?.pushViewController(controller)
             }
-
-            dismissInput()
-        
-            let controller = ProxyServerPreviewScreen(context: context, server: server)
-            navigationController?.pushViewController(controller)
         case let .webProxy(host, path, secret):
-            let server = ProxyServerSettings(host: host, port: 443, connection: .web(secret: secret, path: path))
-
             dismissInput()
-
-            let controller = ProxyServerPreviewScreen(context: context, server: server)
-            navigationController?.pushViewController(controller)
+            if FdbFeatureFlags.shared.snapshot(for: context.account.id).allowCustomProxy {
+                let server = ProxyServerSettings(host: host, port: 443, connection: .web(secret: secret, path: path))
+                let controller = ProxyServerPreviewScreen(context: context, server: server)
+                navigationController?.pushViewController(controller)
+            }
         case let .confirmationCode(code):
             if let topController = navigationController?.topViewController as? AuthorizationSequenceCodeEntryController {
                 topController.applyConfirmationCode(code)
@@ -1143,6 +1148,11 @@ func openResolvedUrlImpl(
             dismissInput()
             present(UndoOverlayController(presentationData: presentationData, content: .info(title: nil, text: "发电报暂未开放该功能。", timeout: nil, customUndoText: nil), elevatedLayout: false, animateInAsReplacement: false, action: { _ in return false }), nil)
         case let .joinVoiceChat(peerId, invite):
+            if !FdbFeatureFlags.shared.snapshot(for: context.account.id).allowGroupCall {
+                present(UndoOverlayController(presentationData: presentationData, content: .banned(text: "管理员已关闭群组语音通话功能。"), elevatedLayout: false, animateInAsReplacement: false, action: { _ in return false }), nil)
+                dismissInput()
+                break
+            }
             let _ = (context.engine.data.get(TelegramEngine.EngineData.Item.Peer.Peer(id: peerId))
             |> deliverOnMainQueue).start(next: { peer in
                 guard let peer = peer else {
@@ -1463,6 +1473,11 @@ func openResolvedUrlImpl(
                 present(textAlertController(context: context, updatedPresentationData: updatedPresentationData, title: nil, text: presentationData.strings.Chat_ErrorInvoiceNotFound, actions: [TextAlertAction(type: .defaultAction, title: presentationData.strings.Common_OK, action: {})]), nil)
             }
         case let .chatFolder(slug):
+            if !FdbFeatureFlags.shared.snapshot(for: context.account.id).allowSharedFolders {
+                present(UndoOverlayController(presentationData: presentationData, content: .banned(text: "管理员已关闭共享文件夹功能。"), elevatedLayout: false, animateInAsReplacement: false, action: { _ in return false }), nil)
+                dismissInput()
+                break
+            }
             if let navigationController = navigationController {
                 let signal = context.engine.peers.checkChatFolderLink(slug: slug)
                 

@@ -942,6 +942,9 @@ public final class PresentationCallManagerImpl: PresentationCallManager {
     }
     
     public func scheduleGroupCall(context: AccountContext, peerId: EnginePeer.Id, endCurrentIfAny: Bool, parentController: ViewController) -> RequestScheduleGroupCallResult {
+        if !FdbFeatureFlags.shared.snapshot(for: context.account.id).allowGroupCall {
+            return .success
+        }
         let begin: () -> Void = { [weak self, weak parentController] in
             self?.cancelPendingGroupCallJoin()
             guard let parentController else {
@@ -998,6 +1001,9 @@ public final class PresentationCallManagerImpl: PresentationCallManager {
     }
     
     public func joinGroupCall(context: AccountContext, peerId: EnginePeer.Id, invite: String?, requestJoinAsPeerId: ((@escaping (EnginePeer.Id?) -> Void) -> Void)?, initialCall: EngineGroupCallDescription, endCurrentIfAny: Bool) -> JoinGroupCallManagerResult {
+        if !FdbFeatureFlags.shared.snapshot(for: context.account.id).allowGroupCall {
+            return .joined
+        }
         let begin: () -> Void = { [weak self] in
             guard let self else {
                 return
@@ -1168,6 +1174,9 @@ public final class PresentationCallManagerImpl: PresentationCallManager {
         endCurrentIfAny: Bool,
         unmuteByDefault: Bool
     ) -> JoinGroupCallManagerResult {
+        if !FdbFeatureFlags.shared.snapshot(for: accountContext.account.id).allowGroupCall {
+            return .joined
+        }
         let createCall: (Bool) -> Void = { [weak self] unmuteByDefault in
             guard let self else {
                 return

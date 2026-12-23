@@ -1139,6 +1139,10 @@ public final class ChatControllerImpl: TelegramBaseController, ChatController, G
                         case let .photoUpdated(image):
                             openMessageByAction = image != nil
                         case .groupPhoneCall, .inviteToGroupPhoneCall:
+                            guard FdbFeatureFlags.shared.snapshot(for: self.context.account.id).allowGroupCall else {
+                                self.present(UndoOverlayController(presentationData: self.presentationData, content: .banned(text: "管理员已关闭群组语音通话功能。"), elevatedLayout: false, animateInAsReplacement: false, action: { _ in return false }), in: .window(.root))
+                                return true
+                            }
                             if let activeCall = self.presentationInterfaceState.activeGroupCallInfo?.activeCall {
                                 self.joinGroupCall(peerId: message.id.peerId, invite: nil, activeCall: EngineGroupCallDescription(id: activeCall.id, accessHash: activeCall.accessHash, title: activeCall.title, scheduleTimestamp: activeCall.scheduleTimestamp, subscribedToScheduled: activeCall.subscribedToScheduled, isStream: activeCall.isStream))
                             } else {
@@ -2016,8 +2020,7 @@ public final class ChatControllerImpl: TelegramBaseController, ChatController, G
                     return
                 }
                 
-                if !strongSelf.presentationInterfaceState.isPremium {
-                    strongSelf.presentTagPremiumPaywall()
+                if !FdbFeatureFlags.shared.snapshot(for: strongSelf.context.account.id).allowSavedMessages {
                     return
                 }
                 
@@ -3673,6 +3676,9 @@ public final class ChatControllerImpl: TelegramBaseController, ChatController, G
             })
         }, shareCurrentLocation: { [weak self] sourceMessageId in
             if let strongSelf = self {
+                guard FdbFeatureFlags.shared.snapshot(for: strongSelf.context.account.id).allowLocationShare else {
+                    return
+                }
                 if case .pinnedMessages = strongSelf.presentationInterfaceState.subject {
                     return
                 }
@@ -3700,6 +3706,9 @@ public final class ChatControllerImpl: TelegramBaseController, ChatController, G
             }
         }, shareAccountContact: { [weak self] sourceMessageId in
             if let strongSelf = self {
+                guard FdbFeatureFlags.shared.snapshot(for: strongSelf.context.account.id).allowContactShare else {
+                    return
+                }
                 if case .pinnedMessages = strongSelf.presentationInterfaceState.subject {
                     return
                 }
@@ -5814,7 +5823,7 @@ public final class ChatControllerImpl: TelegramBaseController, ChatController, G
             }
             self.updateChatLocationThread(threadId: threadId, animationDirection: animationDirection ?? defaultDirection)
         }, requestToggleTodoMessageItem: { [weak self] messageId, itemId, value in
-            guard let self else {
+            guard let self, FdbFeatureFlags.shared.snapshot(for: self.context.account.id).allowTodoLists else {
                 return
             }
 
@@ -5871,18 +5880,11 @@ public final class ChatControllerImpl: TelegramBaseController, ChatController, G
                 self.present(textAlertController(context: self.context, updatedPresentationData: self.updatedPresentationData, title: nil, text: self.presentationData.strings.ScheduledMessages_TodoUnavailable, actions: [TextAlertAction(type: .defaultAction, title: self.presentationData.strings.Common_OK, action: {})]), in: .window(.root))
                 return
             }
-            if !self.context.isPremium {
+            if !FdbFeatureFlags.shared.snapshot(for: self.context.account.id).allowTodoLists {
                 let controller = UndoOverlayController(
                     presentationData: self.presentationData,
-                    content: .premiumPaywall(title: nil, text: self.presentationData.strings.Chat_Todo_PremiumRequired, customUndoText: nil, timeout: nil, linkAction: nil),
-                    action: { [weak self] action in
-                        guard let self else {
-                            return false
-                        }
-                        if case .info = action {
-                            let controller = self.context.sharedContext.makePremiumIntroController(context: context, source: .presence, forceDark: false, dismissed: nil)
-                            self.push(controller)
-                        }
+                    content: .banned(text: "管理员已关闭待办清单功能。"),
+                    action: { _ in
                         return false
                     }
                 )
@@ -10907,6 +10909,10 @@ public final class ChatControllerImpl: TelegramBaseController, ChatController, G
     }
     
     public override func joinGroupCall(peerId: PeerId, invite: String?, activeCall: EngineGroupCallDescription) {
+        guard FdbFeatureFlags.shared.snapshot(for: self.context.account.id).allowGroupCall else {
+            self.present(UndoOverlayController(presentationData: self.presentationData, content: .banned(text: "管理员已关闭群组语音通话功能。"), elevatedLayout: false, animateInAsReplacement: false, action: { _ in return false }), in: .window(.root))
+            return
+        }
         let proceed = {
             super.joinGroupCall(peerId: peerId, invite: invite, activeCall: activeCall)
         }

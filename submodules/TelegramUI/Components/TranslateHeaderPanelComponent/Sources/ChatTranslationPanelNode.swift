@@ -208,50 +208,20 @@ final class ChatTranslationPanelNode: ASDisplayNode {
     }
     
     @objc private func closePressed() {
-        guard let info = self.currentInfo else {
+        guard self.currentInfo != nil else {
             return
         }
-        let isPremium = info.isPremium
-        
-        var translationAvailable = isPremium
-        if case let .channel(channel) = info.peer, channel.flags.contains(.autoTranslateEnabled) {
-            translationAvailable = true
-        }
-        
-        if translationAvailable {
+        if FdbFeatureFlags.shared.snapshot(for: self.context.account.id).allowMessageTranslate {
             self.close()
-        } else if !isPremium {
-            let _ = ApplicationSpecificNotice.incrementTranslationSuggestion(accountManager: self.context.sharedContext.accountManager, count: -100, timestamp: Int32(Date().timeIntervalSince1970) + 60 * 60 * 24 * 7).startStandalone()
         }
     }
     
     @objc private func buttonPressed() {
-        guard let info = self.currentInfo else {
+        guard self.currentInfo != nil else {
             return
         }
-        
-        let isPremium = info.isPremium
-        
-        var translationAvailable = isPremium
-        if case let .channel(channel) = info.peer, channel.flags.contains(.autoTranslateEnabled) {
-            translationAvailable = true
-        }
-        
-        if translationAvailable {
+        if FdbFeatureFlags.shared.snapshot(for: self.context.account.id).allowMessageTranslate {
             self.toggle()
-        } else if !info.isActive {
-            if !isPremium {
-                let context = self.context
-                var replaceImpl: ((ViewController) -> Void)?
-                let controller = PremiumDemoScreen(context: context, subject: .translation, action: {
-                    let controller = PremiumIntroScreen(context: context, source: .translation)
-                    replaceImpl?(controller)
-                })
-                replaceImpl = { [weak controller] c in
-                    controller?.replace(with: c)
-                }
-                self.controller()?.push(controller)
-            }
         }
     }
     

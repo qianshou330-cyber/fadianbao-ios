@@ -132,6 +132,9 @@ extension SettingsScreen {
         case .edit:
             self.activateEdit()
         case .proxy:
+            guard fdbFlags.allowCustomProxy else {
+                return
+            }
             self.push(proxySettingsController(context: context))
         case .profile:
             guard let peer = self.currentData?.peer else {

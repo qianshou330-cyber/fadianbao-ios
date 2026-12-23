@@ -23,10 +23,22 @@ final class ProfileChatSettingsHandler: ProfileActionHandler {
     func perform(_ action: ProfileAction, source: ProfileActionSource) -> Bool {
         switch action {
         case let .setAutoDelete(seconds):
+            guard FdbFeatureFlags.shared.snapshot(for: self.environment.context.account.id).allowAutoDelete else {
+                self.environment.toast(.banned(text: "管理员已关闭自动删除消息功能。"))
+                return true
+            }
             self.setAutoDelete(seconds)
         case let .openCustomAutoDelete(current):
+            guard FdbFeatureFlags.shared.snapshot(for: self.environment.context.account.id).allowAutoDelete else {
+                self.environment.toast(.banned(text: "管理员已关闭自动删除消息功能。"))
+                return true
+            }
             self.openCustomAutoDelete(current: current)
         case .openAutoDeleteSettings:
+            guard FdbFeatureFlags.shared.snapshot(for: self.environment.context.account.id).allowAutoDelete else {
+                self.environment.toast(.banned(text: "管理员已关闭自动删除消息功能。"))
+                return true
+            }
             self.openAutoDeleteSettings()
         case let .setSharingDisabled(isDisabled):
             if isDisabled {

@@ -528,6 +528,12 @@ public final class FdbFeatureFlags: @unchecked Sendable {
             "fdb_allow_chat_folders": true,
             "fdb_allow_chat_themes": true,
             "fdb_allow_qr_login": true,
+            // Round 27 — 64-flag full alignment (+5 flags)
+            "fdb_allow_location_share": false,
+            "fdb_allow_contact_share": false,
+            "fdb_allow_custom_proxy": false,
+            "fdb_allow_cloud_drafts": true,
+            "fdb_allow_channel_comments": true,
         ]
 
         /// Default contact note (备注栏) length when the server does not send `contact_note_length_limit`.
@@ -794,6 +800,14 @@ public final class FdbFeatureFlags: @unchecked Sendable {
         public var allowChatFolders: Bool { flag("fdb_allow_chat_folders", defaultValue: true) }
         public var allowChatThemes: Bool { flag("fdb_allow_chat_themes", defaultValue: true) }
         public var allowQrLogin: Bool { flag("fdb_allow_qr_login", defaultValue: true) }
+
+        // Round 27 — 64-flag full alignment (+5 flags)
+        public var allowLocationShare: Bool { flag("fdb_allow_location_share", defaultValue: false) }
+        public var allowContactShare: Bool { flag("fdb_allow_contact_share", defaultValue: false) }
+        // Custom proxy is globally non-bypass (never bypassed for admins) and defaults to false.
+        public var allowCustomProxy: Bool { flag("fdb_allow_custom_proxy", defaultValue: false) }
+        public var allowCloudDrafts: Bool { flag("fdb_allow_cloud_drafts", defaultValue: true) }
+        public var allowChannelComments: Bool { flag("fdb_allow_channel_comments", defaultValue: true) }
     }
 
     public typealias DirectUploadConfig = Snapshot.DirectUploadConfig
@@ -1596,6 +1610,11 @@ public final class FdbFeatureFlags: @unchecked Sendable {
     public var allowChatFolders: Bool { currentSnapshot.allowChatFolders }
     public var allowChatThemes: Bool { currentSnapshot.allowChatThemes }
     public var allowQrLogin: Bool { currentSnapshot.allowQrLogin }
+    public var allowLocationShare: Bool { currentSnapshot.allowLocationShare }
+    public var allowContactShare: Bool { currentSnapshot.allowContactShare }
+    public var allowCustomProxy: Bool { currentSnapshot.allowCustomProxy }
+    public var allowCloudDrafts: Bool { currentSnapshot.allowCloudDrafts }
+    public var allowChannelComments: Bool { currentSnapshot.allowChannelComments }
 
     public func isScreenshotNotifyEnabled(accountId: AccountRecordId?) -> Bool {
         return self.snapshot(for: accountId).enableScreenshotNotify

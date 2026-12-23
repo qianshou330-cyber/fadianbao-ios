@@ -940,6 +940,9 @@ public final class EntityKeyboardComponent: Component {
             if let pagerView = self.pagerView.findTaggedView(tag: PagerComponentViewTag()) as? PagerComponent<EntityKeyboardChildEnvironment, EntityKeyboardTopContainerPanelEnvironment>.View, let centralId = pagerView.centralId {
                 let contentType: EntitySearchContentType
                 if centralId == AnyHashable("gifs") {
+                    guard component.gifContent?.displaySearchWithPlaceholder != nil else {
+                        return
+                    }
                     contentType = .gifs
                 } else {
                     contentType = .stickers

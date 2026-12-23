@@ -57,6 +57,9 @@ extension PeerInfoScreenNode {
         case .edit:
             self.performNavigationButtonAction?(.edit, nil, nil)
         case .proxy:
+            guard FdbFeatureFlags.shared.snapshot(for: self.context.account.id).allowCustomProxy else {
+                return
+            }
             self.controller?.push(proxySettingsController(context: self.context))
         case .profile:
             // My Profile through the profile factory like every other entry (Profile v2, slice 7b): it no longer reuses

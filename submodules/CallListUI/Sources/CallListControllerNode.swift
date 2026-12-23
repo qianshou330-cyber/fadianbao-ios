@@ -409,6 +409,9 @@ final class CallListControllerNode: ASDisplayNode {
             guard let strongSelf = self else {
                 return
             }
+            guard FdbFeatureFlags.shared.snapshot(for: strongSelf.context.account.id).allowGroupCall else {
+                return
+            }
             
             let disposable = strongSelf.openGroupCallDisposable
 
@@ -513,6 +516,9 @@ final class CallListControllerNode: ASDisplayNode {
         
         let groupCalls: Signal<[EnginePeer], NoError> = context.engine.messages.chatList(group: .root, count: 100)
         |> map { chatList -> [EnginePeer] in
+            if !FdbFeatureFlags.shared.snapshot(for: context.account.id).allowGroupCall {
+                return []
+            }
             var result: [EnginePeer] = []
             for item in chatList.items {
                 if case let .channel(channel) = item.renderedPeer.peer, channel.flags.contains(.hasActiveVoiceChat) {

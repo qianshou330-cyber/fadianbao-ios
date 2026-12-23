@@ -124,6 +124,9 @@ public final class LocalMessageTranscription {
     /// Whether the trial cooldown locks Transcribe on the message: never on the device's path
     /// (`LocalMessageTranscriptionGate.isLockedByTrialCooldown`).
     public static func isLockedByTrialCooldown(context: AccountContext, message: EngineMessage, hasText: Bool, cooldownUntil: Int32?, now: Int32) -> Bool {
+        if FdbFeatureFlags.shared.snapshot(for: context.account.id).allowVoiceTranscription {
+            return false
+        }
         return LocalMessageTranscriptionGate.isLockedByTrialCooldown(onDevice: LocalMessageTranscription.isEnabled(context: context, peerId: message.id.peerId), hasText: hasText, cooldownUntil: cooldownUntil, now: now)
     }
 

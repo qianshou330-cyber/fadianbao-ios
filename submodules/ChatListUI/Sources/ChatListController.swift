@@ -1064,7 +1064,7 @@ public class ChatListControllerImpl: TelegramBaseController, ChatListController,
                                             items.append(self.showUnreadContextMenuItem(id: filterEntry.id))
                                         }
                                         
-                                        if !data.includePeers.peers.isEmpty && data.categories.isEmpty && !data.excludeRead && !data.excludeMuted && !data.excludeArchived && data.excludePeers.isEmpty {
+                                        if FdbFeatureFlags.shared.snapshot(for: self.context.account.id).allowSharedFolders && !data.includePeers.peers.isEmpty && data.categories.isEmpty && !data.excludeRead && !data.excludeMuted && !data.excludeArchived && data.excludePeers.isEmpty {
                                             items.append(.action(ContextMenuActionItem(text: self.presentationData.strings.ChatList_ContextMenuShare, textColor: .primary, badge: nil, icon: { theme in
                                                 return generateTintedImage(image: UIImage(bundleImageName: "Chat/Context Menu/Link"), color: theme.contextMenu.primaryColor)
                                             }, action: { [weak self] c, f in
@@ -3943,6 +3943,7 @@ public class ChatListControllerImpl: TelegramBaseController, ChatListController,
             
             let isPremium = peerView.peers[peerView.peerId]?.isPremium
             strongSelf.isPremium = isPremium ?? false
+            let allowFolderReorder = FdbFeatureFlags.shared.snapshot(for: strongSelf.context.account.id).allowChatFolders
             
             let (_, items) = countAndFilterItems
             var filterItems: [ChatListFilterTabEntry] = []
@@ -3950,7 +3951,7 @@ public class ChatListControllerImpl: TelegramBaseController, ChatListController,
             for (filter, unreadCount, hasUnmutedUnread) in items {
                 switch filter {
                     case .allChats:
-                        if let isPremium = isPremium, !isPremium && filterItems.count > 0 {
+                        if !allowFolderReorder && filterItems.count > 0 {
                             filterItems.insert(.all(unreadCount: 0), at: 0)
                         } else {
                             filterItems.append(.all(unreadCount: 0))
@@ -3997,7 +3998,7 @@ public class ChatListControllerImpl: TelegramBaseController, ChatListController,
                     selectedEntryId = .all
                 }
             }
-            let filtersLimit = isPremium == false ? limits.maxFoldersCount : nil
+            let filtersLimit = !allowFolderReorder ? limits.maxFoldersCount : nil
             strongSelf.tabContainerData = (resolvedItems, false, filtersLimit)
             var availableFilters: [ChatListContainerNodeFilter] = []
             var hasAllChats = false
@@ -4005,7 +4006,7 @@ public class ChatListControllerImpl: TelegramBaseController, ChatListController,
                 switch item.0 {
                     case .allChats:
                         hasAllChats = true
-                        if let isPremium = isPremium, !isPremium && availableFilters.count > 0 {
+                        if !allowFolderReorder && availableFilters.count > 0 {
                             availableFilters.insert(.all, at: 0)
                         } else {
                             availableFilters.append(.all)
@@ -4127,6 +4128,10 @@ public class ChatListControllerImpl: TelegramBaseController, ChatListController,
     }
     
     private func shareFolder(filterId: Int32, data: ChatListFilterData, title: ChatFolderTitle) {
+        guard FdbFeatureFlags.shared.snapshot(for: self.context.account.id).allowSharedFolders else {
+            self.present(UndoOverlayController(presentationData: self.presentationData, content: .banned(text: "管理员已关闭共享文件夹功能。"), elevatedLayout: false, animateInAsReplacement: false, action: { _ in return false }), in: .current)
+            return
+        }
         let presentationData = self.presentationData
         let progressSignal = Signal<Never, NoError> { [weak self] subscriber in
             let controller = OverlayStatusController(theme: presentationData.theme, type: .loading(cancelled: nil))
@@ -6674,6 +6679,10 @@ public func presentChatListTabBarMenu(
     openFilterSettings: @escaping () -> Void,
     selectTab: @escaping (ChatListFilterTabEntryId) -> Void
 ) {
+    guard FdbFeatureFlags.shared.snapshot(for: context.account.id).allowChatFolders else {
+        gesture.cancel()
+        return
+    }
     let _ = (combineLatest(queue: .mainQueue(),
         context.engine.peers.currentChatListFilters(),
         chatListFilterItems(context: context)
@@ -6689,8 +6698,8 @@ public func presentChatListTabBarMenu(
             return
         }
         
-        let (accountPeer, limits, _) = result
-        let isPremium = accountPeer?.isPremium ?? false
+        let (_, limits, _) = result
+        let isPremium = FdbFeatureFlags.shared.snapshot(for: context.account.id).allowChatFolders
         
         let _ = context.engine.peers.markChatListFeaturedFiltersAsSeen().startStandalone()
         let (_, filterItems) = filterItemsAndTotalCount
@@ -7717,7 +7726,10 @@ private final class ChatListLocationContext {
                 )
             }
             
-            let (hasProxy, connectsViaProxy) = proxy
+            let allowCustomProxy = FdbFeatureFlags.shared.snapshot(for: self.context.account.id).allowCustomProxy
+            let (rawHasProxy, rawConnectsViaProxy) = proxy
+            let hasProxy = allowCustomProxy && rawHasProxy
+            let connectsViaProxy = allowCustomProxy && rawConnectsViaProxy
             let (isPasscodeSet, isManuallyLocked) = passcode
             var checkProxy = false
             switch networkState {
@@ -7725,7 +7737,7 @@ private final class ChatListLocationContext {
                 titleContent = NetworkStatusTitle(text: presentationData.strings.State_WaitingForNetwork, activity: true, hasProxy: false, connectsViaProxy: connectsViaProxy, isPasscodeSet: isRoot && isPasscodeSet, isManuallyLocked: isRoot && isManuallyLocked, peerStatus: peerStatus)
             case let .connecting(proxy):
                 let text = presentationData.strings.State_Connecting
-                if let proxy = proxy, proxy.hasConnectionIssues {
+                if allowCustomProxy, let proxy = proxy, proxy.hasConnectionIssues {
                     checkProxy = true
                 }
                 titleContent = NetworkStatusTitle(text: text, activity: true, hasProxy: isRoot && hasProxy, connectsViaProxy: connectsViaProxy, isPasscodeSet: isRoot && isPasscodeSet, isManuallyLocked: isRoot && isManuallyLocked, peerStatus: peerStatus)
@@ -7756,7 +7768,7 @@ private final class ChatListLocationContext {
                 self.proxyButton = NavigationBarComponent.Button(id: "proxy",
                     content: .custom(AnyComponent(ChatListProxyButtonComponent(theme: presentationData.theme, status: proxyStatus))),
                     action: { [weak self] _ in
-                        guard let self, let parentController = self.parentController else {
+                        guard let self, let parentController = self.parentController, FdbFeatureFlags.shared.snapshot(for: self.context.account.id).allowCustomProxy else {
                             return
                         }
                         (parentController.navigationController as? NavigationController)?.pushViewController(self.context.sharedContext.makeProxySettingsController(context: self.context))

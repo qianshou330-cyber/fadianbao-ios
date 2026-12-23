@@ -2724,43 +2724,6 @@ private func dataSearchableItems(context: AccountContext) -> [SettingsSearchable
             present: { context, _, present in
                 presentDataSettings(context, present, .sensitiveContent)
             }
-        ),
-        SettingsSearchableItem(
-            id: "data/share-sheet",
-            title: strings.ChatSettings_IntentsSettings,
-            alternate: synonyms(strings.SettingsSearch_Synonyms_ChatSettings_IntentsSettings),
-            icon: icon,
-            breadcrumbs: [strings.Settings_ChatSettings],
-            present: { context, _, present in
-                present(.push, intentsSettingsController(context: context))
-            }
-        ),
-        SettingsSearchableItem(
-            id: "data/share-sheet/suggested-chats",
-            icon: icon,
-            breadcrumbs: [strings.Settings_ChatSettings, strings.ChatSettings_IntentsSettings],
-            isVisible: false,
-            present: { context, _, present in
-                present(.push, intentsSettingsController(context: context, focusOnItemTag: .suggested))
-            }
-        ),
-        SettingsSearchableItem(
-            id: "data/share-sheet/suggest-by",
-            icon: icon,
-            breadcrumbs: [strings.Settings_ChatSettings, strings.ChatSettings_IntentsSettings],
-            isVisible: false,
-            present: { context, _, present in
-                present(.push, intentsSettingsController(context: context, focusOnItemTag: .suggestBy))
-            }
-        ),
-        SettingsSearchableItem(
-            id: "data/share-sheet/reset",
-            icon: icon,
-            breadcrumbs: [strings.Settings_ChatSettings, strings.ChatSettings_IntentsSettings],
-            isVisible: false,
-            present: { context, _, present in
-                present(.push, intentsSettingsController(context: context, focusOnItemTag: .reset))
-            }
         )
     ]
 }
@@ -2770,6 +2733,9 @@ private func proxySearchableItems(context: AccountContext, servers: [ProxyServer
     let strings = context.sharedContext.currentPresentationData.with { $0 }.strings
     
     let presentProxySettings: (AccountContext, (SettingsSearchableItemPresentation, ViewController?) -> Void, ProxySettingsEntryTag?) -> Void = { context, present, itemTag in
+        guard FdbFeatureFlags.shared.snapshot(for: context.account.id).allowCustomProxy else {
+            return
+        }
         present(.push, proxySettingsController(context: context, focusOnItemTag: itemTag))
     }
     
@@ -2814,6 +2780,9 @@ private func proxySearchableItems(context: AccountContext, servers: [ProxyServer
             icon: icon,
             breadcrumbs: [strings.Settings_Proxy],
             present: { context, _, present in
+                guard FdbFeatureFlags.shared.snapshot(for: context.account.id).allowCustomProxy else {
+                    return
+                }
                 present(.modal, proxyServerSettingsController(context: context))
             }
         )
@@ -3418,8 +3387,10 @@ func settingsSearchableItems(
         let dataItems = dataSearchableItems(context: context)
         allItems.append(contentsOf: dataItems)
         
-        let proxyItems = proxySearchableItems(context: context, servers: proxyServers)
-        allItems.append(contentsOf: proxyItems)
+        if fdbFlags.allowCustomProxy {
+            let proxyItems = proxySearchableItems(context: context, servers: proxyServers)
+            allItems.append(contentsOf: proxyItems)
+        }
         
         let appearanceItems = appearanceSearchableItems(context: context)
         allItems.append(contentsOf: appearanceItems)

@@ -239,6 +239,11 @@ public final class CallListController: TelegramBaseController {
 
     private func createGroupCall(peerIds: [EnginePeer.Id], isVideo: Bool, completion: (() -> Void)? = nil) {
         self.view.window?.endEditing(true)
+        guard FdbFeatureFlags.shared.snapshot(for: self.context.account.id).allowGroupCall else {
+            completion?()
+            self.present(UndoOverlayController(presentationData: self.presentationData, content: .banned(text: "管理员已关闭群组语音通话功能。"), elevatedLayout: false, animateInAsReplacement: false, action: { _ in return false }), in: .window(.root))
+            return
+        }
         
         guard !self.presentAccountFrozenInfoIfNeeded() else {
             return
@@ -580,13 +585,13 @@ public final class CallListController: TelegramBaseController {
 
         var dismissSelectionController: (() -> Void)?
         
-        let options = [ContactListAdditionalOption(title: self.presentationData.strings.CallList_NewCallLink, icon: .generic(PresentationResourcesItemList.linkIcon(presentationData.theme)!), action: { [weak self] in
+        let options: [ContactListAdditionalOption] = FdbFeatureFlags.shared.snapshot(for: self.context.account.id).allowGroupCall ? [ContactListAdditionalOption(title: self.presentationData.strings.CallList_NewCallLink, icon: .generic(PresentationResourcesItemList.linkIcon(presentationData.theme)!), action: { [weak self] in
             guard let self else {
                 return
             }
             dismissSelectionController?()
             self.createGroupCall(peerIds: [], isVideo: false)
-        }, clearHighlightAutomatically: true)]
+        }, clearHighlightAutomatically: true)] : []
 
         let controller = self.context.sharedContext.makeContactMultiselectionController(ContactMultiselectionControllerParams(
             context: self.context,
@@ -778,6 +783,10 @@ public final class CallListController: TelegramBaseController {
     }
     
     private func openGroupCall(message: EngineMessage) {
+        guard FdbFeatureFlags.shared.snapshot(for: self.context.account.id).allowGroupCall else {
+            self.present(UndoOverlayController(presentationData: self.presentationData, content: .banned(text: "管理员已关闭群组语音通话功能。"), elevatedLayout: false, animateInAsReplacement: false, action: { _ in return false }), in: .window(.root))
+            return
+        }
         var action: TelegramMediaAction?
         for media in message.media {
             if let media = media as? TelegramMediaAction {

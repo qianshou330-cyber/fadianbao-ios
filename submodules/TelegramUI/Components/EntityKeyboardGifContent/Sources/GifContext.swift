@@ -50,6 +50,9 @@ public class PaneGifSearchForQueryResult {
 }
 
 public func paneGifSearchForQuery(context: AccountContext, query: String, offset: String?, incompleteResults: Bool = false, staleCachedResults: Bool = false, delayRequest: Bool = true, updateActivity: ((Bool) -> Void)?) -> Signal<PaneGifSearchForQueryResult?, NoError> {
+    if !FdbFeatureFlags.shared.snapshot(for: context.account.id).allowGifSearch {
+        return .single(PaneGifSearchForQueryResult(files: [], nextOffset: nil, isComplete: true, isStale: false))
+    }
     let contextBot = context.engine.data.get(TelegramEngine.EngineData.Item.Configuration.SearchBots())
     |> mapToSignal { searchBots -> Signal<EnginePeer?, NoError> in
         let botName = searchBots.gifBotUsername ?? "gif"
@@ -216,7 +219,7 @@ public final class GifContext {
                         items: items,
                         isLoading: false,
                         loadMoreToken: nil,
-                        displaySearchWithPlaceholder: gifInputInteraction.hasSearch ? presentationData.strings.Common_Search : nil,
+                        displaySearchWithPlaceholder: (gifInputInteraction.hasSearch && FdbFeatureFlags.shared.snapshot(for: context.account.id).allowGifSearch) ? presentationData.strings.Common_Search : nil,
                         searchCategories: searchCategories,
                         searchInitiallyHidden: true,
                         searchState: .empty(hasResults: false),
@@ -250,7 +253,7 @@ public final class GifContext {
                         items: items,
                         isLoading: isLoading,
                         loadMoreToken: nil,
-                        displaySearchWithPlaceholder: gifInputInteraction.hasSearch ? presentationData.strings.Common_Search : nil,
+                        displaySearchWithPlaceholder: (gifInputInteraction.hasSearch && FdbFeatureFlags.shared.snapshot(for: context.account.id).allowGifSearch) ? presentationData.strings.Common_Search : nil,
                         searchCategories: searchCategories,
                         searchInitiallyHidden: true,
                         searchState: .empty(hasResults: false),
@@ -290,7 +293,7 @@ public final class GifContext {
                         items: items,
                         isLoading: isLoading,
                         loadMoreToken: loadMoreToken,
-                        displaySearchWithPlaceholder: gifInputInteraction.hasSearch ? presentationData.strings.Common_Search : nil,
+                        displaySearchWithPlaceholder: (gifInputInteraction.hasSearch && FdbFeatureFlags.shared.snapshot(for: context.account.id).allowGifSearch) ? presentationData.strings.Common_Search : nil,
                         searchCategories: searchCategories,
                         searchInitiallyHidden: true,
                         searchState: .active,
@@ -377,7 +380,7 @@ public final class GifContext {
                         items: items,
                         isLoading: isLoading,
                         loadMoreToken: loadMoreToken,
-                        displaySearchWithPlaceholder: gifInputInteraction.hasSearch ? presentationData.strings.Common_Search : nil,
+                        displaySearchWithPlaceholder: (gifInputInteraction.hasSearch && FdbFeatureFlags.shared.snapshot(for: context.account.id).allowGifSearch) ? presentationData.strings.Common_Search : nil,
                         searchCategories: searchCategories,
                         searchInitiallyHidden: true,
                         searchState: .active,

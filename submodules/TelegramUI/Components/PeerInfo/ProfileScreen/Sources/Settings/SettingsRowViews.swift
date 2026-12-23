@@ -419,7 +419,7 @@ func settingsFacts(data: PeerInfoScreenData, context: AccountContext) -> Setting
         f.otherAccounts = settings.accountsAndPeers.map { SettingsAccount(id: $0.0.account.id.int64, unread: $0.2) }
         f.walletAvailable = WalletConfiguration.with(appConfiguration: appConfiguration).isAvailable
         f.walletBalanceNano = settings.walletBalance
-        if !settings.proxySettings.servers.isEmpty {
+        if FdbFeatureFlags.shared.snapshot(for: context.account.id).allowCustomProxy && !settings.proxySettings.servers.isEmpty {
             if settings.proxySettings.enabled, let activeServer = settings.proxySettings.activeServer {
                 switch activeServer.connection {
                 case .mtp:

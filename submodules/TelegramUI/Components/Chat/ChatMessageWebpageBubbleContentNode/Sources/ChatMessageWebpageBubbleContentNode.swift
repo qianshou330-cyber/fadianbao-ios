@@ -434,7 +434,12 @@ public final class ChatMessageWebpageBubbleContentNode: ChatMessageBubbleContent
                 } else if let type = webpage.type {
                     switch type {
                         case "photo":
-                            if webpage.displayUrl.hasPrefix("t.me/") {
+                            let lowerDisplayUrl = webpage.displayUrl.lowercased()
+                            let enterpriseDomain = FdbServerConfig.enterpriseLinkDomain.lowercased()
+                            if lowerDisplayUrl.hasPrefix("aiwl2027.com/")
+                                || lowerDisplayUrl.hasPrefix("www.aiwl2027.com/")
+                                || (!enterpriseDomain.isEmpty && (lowerDisplayUrl.hasPrefix("\(enterpriseDomain)/") || lowerDisplayUrl.hasPrefix("www.\(enterpriseDomain)/")))
+                                || lowerDisplayUrl.hasPrefix("t.me/") {
                                 actionTitle = item.presentationData.strings.Conversation_ViewMessage
                             }
                         case "telegram_user":

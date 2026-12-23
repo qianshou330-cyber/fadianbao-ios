@@ -57,6 +57,10 @@ final class ProfileGroupCallHandler: ProfileActionHandler {
     /// none cancels it.
     private func requestVoiceChat(sourceView: UIView?, gesture: ContextGesture?) {
         let environment = self.environment
+        guard FdbFeatureFlags.shared.snapshot(for: environment.context.account.id).allowGroupCall else {
+            gesture?.cancel()
+            return
+        }
         guard !environment.presentAccountFrozenInfoIfNeeded(), let peerId = self.peerId else {
             gesture?.cancel()
             return
@@ -311,6 +315,9 @@ final class ProfileGroupCallHandler: ProfileActionHandler {
     private func createAndJoin(peerId: EnginePeer.Id, joinAsPeerId: EnginePeer.Id?) {
         let environment = self.environment
         let context = environment.context
+        guard FdbFeatureFlags.shared.snapshot(for: context.account.id).allowGroupCall else {
+            return
+        }
         guard !environment.presentAccountFrozenInfoIfNeeded(), context.sharedContext.callManager != nil else {
             return
         }

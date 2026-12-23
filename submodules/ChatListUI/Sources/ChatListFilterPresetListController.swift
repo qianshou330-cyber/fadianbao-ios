@@ -559,13 +559,13 @@ public func chatListFilterPresetListController(context: AccountContext, mode: Ch
             TelegramEngine.EngineData.Item.ChatList.FiltersDisplayTags()
         )
     )
-    |> map { presentationData, state, filtersWithCountsValue, preferences, updatedFilterOrderValue, suggestedFilters, peer, allLimits, displayTags -> (ItemListControllerState, (ItemListNodeState, Any)) in
+    |> map { presentationData, state, filtersWithCountsValue, preferences, updatedFilterOrderValue, suggestedFilters, _, allLimits, displayTags -> (ItemListControllerState, (ItemListNodeState, Any)) in
         var presentationData = presentationData
 
         let updatedTheme = presentationData.theme.withModalBlocksBackground()
         presentationData = presentationData.withUpdated(theme: updatedTheme)
         
-        let isPremium = peer?.isPremium ?? false
+        let isPremium = FdbFeatureFlags.shared.snapshot(for: context.account.id).allowChatFolders
         let limits = allLimits.0
         let premiumLimits = allLimits.1
         
@@ -738,22 +738,11 @@ public func chatListFilterPresetListController(context: AccountContext, mode: Ch
         }
     })
     controller.setReorderCompleted({ (entries: [ChatListFilterPresetListEntry]) -> Void in
-        let _ = (combineLatest(
-            updatedFilterOrder.get() |> take(1),
-            context.engine.data.get(TelegramEngine.EngineData.Item.Peer.Peer(id: context.account.peerId))
-        )
-        |> deliverOnMainQueue).start(next: { order, peer in
-            let isPremium = peer?.isPremium ?? false
-            if !isPremium, let order = order, order.first != 0 {
+        let _ = (updatedFilterOrder.get()
+        |> take(1)
+        |> deliverOnMainQueue).start(next: { order in
+            if !FdbFeatureFlags.shared.snapshot(for: context.account.id).allowChatFolders, let order = order, order.first != 0 {
                 updatedFilterOrder.set(.single(previousOrder))
-
-                let presentationData = context.sharedContext.currentPresentationData.with { $0 }
-                presentControllerImpl?(UndoOverlayController(presentationData: presentationData, content: .universal(animation: "anim_reorder", scale: 0.05, colors: [:], title: nil, text: presentationData.strings.ChatListFolderSettings_SubscribeToMoveAll, customUndoText: presentationData.strings.ChatListFolderSettings_SubscribeToMoveAllAction, timeout: nil), elevatedLayout: false, animateInAsReplacement: false, action: { action in
-                    if case .undo = action {
-                        pushControllerImpl?(PremiumIntroScreen(context: context, source: .folders))
-                    }
-                    return false })
-                )
             } else {
                 previousOrder = order
             }

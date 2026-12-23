@@ -173,41 +173,18 @@ public func normalizeTranslationLanguage(_ code: String) -> String {
 }
 
 public func canTranslateChats(context: AccountContext) -> Bool {
-    let translationConfiguration = TranslationConfiguration.with(appConfiguration: context.currentAppConfiguration.with { $0 })
-    var chatTranslationAvailable = true
-    switch translationConfiguration.auto {
-    case .system:
-        if #available(iOS 18.0, macCatalyst 26.0, *) {   // TranslationSession's availability
-        } else {
-            chatTranslationAvailable = false
-        }
-    case .alternative, .disabled:
-        chatTranslationAvailable = false
-    default:
-        break
-    }
-    return chatTranslationAvailable
+    return FdbFeatureFlags.shared.snapshot(for: context.account.id).allowMessageTranslate
 }
 
 public func canTranslateText(context: AccountContext, text: String, showTranslate: Bool, showTranslateIfTopical: Bool = false, ignoredLanguages: [String]?) -> (canTranslate: Bool, language: String?) {
+    guard FdbFeatureFlags.shared.snapshot(for: context.account.id).allowMessageTranslate else {
+        return (false, nil)
+    }
     guard showTranslate || showTranslateIfTopical, text.count > 0 else {
         return (false, nil)
     }
 
-    let translationConfiguration = TranslationConfiguration.with(appConfiguration: context.currentAppConfiguration.with { $0 })
-    var translateButtonAvailable = false
-    switch translationConfiguration.manual {
-    case .enabled, .alternative:
-        translateButtonAvailable = true
-    case .system:
-        #if !targetEnvironment(macCatalyst)   // the system Translate sheet (translationPresentation) is unavailable in Mac Catalyst
-        if #available(iOS 18.0, *) {
-            translateButtonAvailable = true
-        }
-        #endif
-    default:
-        break
-    }
+    let translateButtonAvailable = true
         
     if #available(iOS 12.0, *) {
         if context.sharedContext.immediateExperimentalUISettings.disableLanguageRecognition {

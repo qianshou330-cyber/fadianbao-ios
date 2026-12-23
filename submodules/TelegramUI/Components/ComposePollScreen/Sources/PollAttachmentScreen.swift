@@ -69,19 +69,70 @@ public func presentPollAttachmentScreen(
     present: @escaping (ViewController, Bool) -> Void,
     completion: @escaping ([AnyMediaReference]) -> Void
 ) {
+    let fdbFlags = FdbFeatureFlags.shared.snapshot(for: context.account.id)
+    let filteredButtons = availableButtons.filter { button in
+        switch button {
+        case .gallery:
+            return fdbFlags.allowSendImage || fdbFlags.allowSendVideo
+        case .file:
+            return fdbFlags.allowSendFile || fdbFlags.allowSendOriginalImage
+        case .audio:
+            return fdbFlags.allowSendFile
+        case .location:
+            return fdbFlags.allowLocationShare
+        case .contact:
+            return false
+        case .sticker:
+            return fdbFlags.allowStickersAndGif
+        default:
+            return true
+        }
+    }
+    let resolvedInitialButton: AttachmentButtonType? = filteredButtons.contains(.gallery) ? .gallery : (filteredButtons.first(where: { $0 != .link }) ?? filteredButtons.first)
+    guard let initialButton = resolvedInitialButton else {
+        return
+    }
+
+    let presentLinkEditor: () -> Void = {
+        let presentationData = updatedPresentationData?.initial ?? context.sharedContext.currentPresentationData.with { $0 }
+        let controller = chatTextLinkEditController(
+            context: context,
+            updatedPresentationData: updatedPresentationData,
+            text: presentationData.strings.CreatePoll_Link_Description,
+            link: nil,
+            preview: true,
+            apply: { link, webpage in
+                guard let link else {
+                    return
+                }
+                if let webpage {
+                    completion([.standalone(media: webpage)])
+                    return
+                }
+                completion([.standalone(media: makePollAttachmentLinkWebpage(link: link))])
+            }
+        )
+        present(controller, false)
+    }
+
+    if initialButton == .link {
+        presentLinkEditor()
+        return
+    }
+
     let attachmentController = AttachmentController(
         context: context,
         updatedPresentationData: updatedPresentationData,
         style: .glass,
         chatLocation: nil,
         isScheduledMessages: false,
-        buttons: availableButtons,
-        initialButton: .gallery
+        buttons: filteredButtons,
+        initialButton: initialButton
     )
     let inputMediaNodeDataPromise = Promise<ChatEntityKeyboardInputNode.InputData?>(nil)
     if let inputMediaNodeData {
         inputMediaNodeDataPromise.set(inputMediaNodeData)
-    } else if availableButtons.contains(.sticker) || availableButtons.contains(.emoji) {
+    } else if filteredButtons.contains(.sticker) || filteredButtons.contains(.emoji) {
         inputMediaNodeDataPromise.set(.single(nil) |> then(
             ChatEntityKeyboardInputNode.inputData(
                 context: context,
@@ -146,6 +197,10 @@ public func presentPollAttachmentScreen(
 
         switch type {
         case .gallery:
+            let liveFlags = FdbFeatureFlags.shared.snapshot(for: context.account.id)
+            guard liveFlags.allowSendImage || liveFlags.allowSendVideo else {
+                return false
+            }
             let controller = MediaPickerScreenImpl(
                 context: context,
                 updatedPresentationData: updatedPresentationData,
@@ -194,6 +249,16 @@ public func presentPollAttachmentScreen(
             controllerCompletion(controller, controller.mediaPickerContext)
             return true
         case .file, .audio:
+            let liveFlags = FdbFeatureFlags.shared.snapshot(for: context.account.id)
+            if type == .audio {
+                guard liveFlags.allowSendFile else {
+                    return false
+                }
+            } else {
+                guard liveFlags.allowSendFile || liveFlags.allowSendOriginalImage else {
+                    return false
+                }
+            }
             let controller = makeAttachmentFileControllerImpl(
                 context: context,
                 updatedPresentationData: updatedPresentationData,
@@ -267,6 +332,9 @@ public func presentPollAttachmentScreen(
             controllerCompletion(controller, controller.mediaPickerContext)
             return true
         case .location:
+            guard FdbFeatureFlags.shared.snapshot(for: context.account.id).allowLocationShare else {
+                return false
+            }
             let controller = LocationPickerController(
                 context: context,
                 style: .glass,
@@ -279,6 +347,9 @@ public func presentPollAttachmentScreen(
             controllerCompletion(controller, controller.mediaPickerContext)
             return true
         case .sticker:
+            guard FdbFeatureFlags.shared.snapshot(for: context.account.id).allowStickersAndGif else {
+                return false
+            }
             let _ = (inputMediaNodeDataPromise.get()
             |> filter { $0 != nil }
             |> take(1)
@@ -318,26 +389,7 @@ public func presentPollAttachmentScreen(
             return true
         case .link:
             attachmentController?.dismiss(animated: true)
-
-            let presentationData = updatedPresentationData?.initial ?? context.sharedContext.currentPresentationData.with { $0 }
-            let controller = chatTextLinkEditController(
-                context: context,
-                updatedPresentationData: updatedPresentationData,
-                text: presentationData.strings.CreatePoll_Link_Description,
-                link: nil,
-                preview: true,
-                apply: { link, webpage in
-                    guard let link else {
-                        return
-                    }
-                    if let webpage {
-                        completion([.standalone(media: webpage)])
-                        return
-                    }
-                    completion([.standalone(media: makePollAttachmentLinkWebpage(link: link))])
-                }
-            )
-            present(controller, false)
+            presentLinkEditor()
             return false
         default:
             return false

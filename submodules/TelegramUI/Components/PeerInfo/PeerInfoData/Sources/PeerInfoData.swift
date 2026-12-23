@@ -2200,7 +2200,7 @@ public func peerInfoScreenData(
             |> distinctUntilChanged
             
             let membersData: Signal<PeerInfoMembersData?, NoError>
-            if case .peer = chatLocation {
+            if case .peer = chatLocation, FdbFeatureFlags.shared.snapshot(for: context.account.id).allowViewGroupMembers {
                 let membersContext = PeerInfoMembersContext(context: context, peerId: groupId)
                 membersData = combineLatest(membersContext.state, context.account.viewTracker.peerView(groupId, updateData: false))
                 |> map { state, view -> PeerInfoMembersData? in
@@ -2355,8 +2355,9 @@ public func peerInfoScreenData(
                     monoforumPeer = peerView.peers[linkedMonoforumId].flatMap(EnginePeer.init)
                 }
                                 
+                let allowViewGroupMembers = FdbFeatureFlags.shared.snapshot(for: context.account.id).allowViewGroupMembers
                 var availablePanes = availablePanes
-                if let membersData = membersData, case .longList = membersData {
+                if allowViewGroupMembers, let membersData = membersData, case .longList = membersData {
                     if availablePanes != nil {
                         availablePanes?.insert(.members, at: 0)
                     } else {
@@ -2397,16 +2398,18 @@ public func peerInfoScreenData(
                 } else if let channel = peerViewMainPeer(peerView) as? TelegramChannel, channel.flags.contains(.isCreator) || (channel.adminRights?.rights.contains(.canInviteUsers) == true) {
                     canManageInvitations = true
                 }
+                let fdbGroupFlags = FdbFeatureFlags.shared.snapshot(for: context.account.id)
                 if currentInvitationsContext == nil {
-                    if canManageInvitations {
+                    if canManageInvitations && fdbGroupFlags.allowGroupInviteLink {
                         let invitationsContext = context.engine.peers.peerExportedInvitations(peerId: peerId, adminId: nil, revoked: false, forceUpdate: true)
                         invitationsContextPromise.set(.single(invitationsContext))
                         invitationsStatePromise.set(invitationsContext.state |> map(Optional.init))
                     }
                 }
                 
+                let allowJoinRequests = fdbGroupFlags.allowGroupJoinRequests
                 if currentRequestsContext == nil {
-                    if canManageInvitations {
+                    if canManageInvitations && allowJoinRequests {
                         let requestsContext = existingRequestsContext ?? context.engine.peers.peerInvitationImporters(peerId: peerId, subject: .requests(query: nil))
                         requestsContextPromise.set(.single(requestsContext))
                         requestsStatePromise.set(requestsContext.state |> map(Optional.init))
@@ -2467,15 +2470,15 @@ public func peerInfoScreenData(
                         linkedDiscussionPeer: discussionPeer,
                         linkedMonoforumPeer: monoforumPeer,
                         linkedCommunityData: linkedCommunityData,
-                        members: membersData,
+                        members: allowViewGroupMembers ? membersData : nil,
                         storyListContext: storyListContext,
                         storyArchiveListContext: nil,
                         botPreviewStoryListContext: nil,
                         encryptionKeyFingerprint: nil,
                         globalSettings: nil,
                         invitations: invitations,
-                        requests: requests,
-                        requestsContext: currentRequestsContext,
+                        requests: allowJoinRequests ? requests : nil,
+                        requestsContext: allowJoinRequests ? currentRequestsContext : nil,
                         threadData: threadData,
                         appConfiguration: appConfiguration,
                         isPowerSavingEnabled: nil,
@@ -2766,7 +2769,7 @@ public func peerInfoHeaderButtons(peer: EnginePeer?, cachedData: EngineCachedPee
             let hasDiscussion: Bool
             switch channel.info {
             case let .broadcast(info):
-                hasDiscussion = info.flags.contains(.hasDiscussionGroup)
+                hasDiscussion = fdbFlags.allowChannelComments && info.flags.contains(.hasDiscussionGroup)
             case .group:
                 hasDiscussion = false
             }
@@ -2802,7 +2805,7 @@ public func peerInfoHeaderButtons(peer: EnginePeer?, cachedData: EngineCachedPee
                 result.append(.leave)
             }
             
-            var canReport = true
+            var canReport = fdbFlags.allowUserReports
             if channel.adminRights != nil || channel.flags.contains(.isCreator)  {
                 canReport = false
             }

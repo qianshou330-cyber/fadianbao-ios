@@ -1685,7 +1685,10 @@ public final class ChatEntityKeyboardInputNode: ChatInputNode {
                 gifContext.loadMore(token: token)
             },
             openSearch: { [weak self] in
-                if let strongSelf = self, let pagerView = strongSelf.entityKeyboardView.view as? EntityKeyboardComponent.View {
+                guard let strongSelf = self, FdbFeatureFlags.shared.snapshot(for: strongSelf.context.account.id).allowGifSearch else {
+                    return
+                }
+                if let pagerView = strongSelf.entityKeyboardView.view as? EntityKeyboardComponent.View {
                     pagerView.openSearch()
                 }
             },
@@ -1721,12 +1724,13 @@ public final class ChatEntityKeyboardInputNode: ChatInputNode {
                     return
                 }
 
+                let allowGifSearch = FdbFeatureFlags.shared.snapshot(for: strongSelf.context.account.id).allowGifSearch
                 if let gifMode = strongSelf.gifMode {
-                    if !hasRecentGifs, case .recent = gifMode {
+                    if !hasRecentGifs && allowGifSearch, case .recent = gifMode {
                         strongSelf.gifMode = .trending
                     }
                 } else {
-                    strongSelf.gifMode = hasRecentGifs ? .recent : .trending
+                    strongSelf.gifMode = (hasRecentGifs || !allowGifSearch) ? .recent : .trending
                 }
             })
         }
@@ -1886,7 +1890,9 @@ public final class ChatEntityKeyboardInputNode: ChatInputNode {
         if case .regular = layoutMetrics.widthClass, inputHeight > 0.0 && inputHeight < 100.0 {
             keyboardBottomInset = inputHeight + 15.0
         }
-        let allowStickersAndGif = FdbFeatureFlags.shared.snapshot(for: self.context.account.id).allowStickersAndGif
+        let fdbFlags = FdbFeatureFlags.shared.snapshot(for: self.context.account.id)
+        let allowStickersAndGif = fdbFlags.allowStickersAndGif
+        let allowGifSearch = fdbFlags.allowGifSearch
         let entityKeyboardSize = self.entityKeyboardView.update(
             transition: mappedTransition,
             component: AnyComponent(EntityKeyboardComponent(
@@ -1900,7 +1906,7 @@ public final class ChatEntityKeyboardInputNode: ChatInputNode {
                 maskContent: nil,
                 gifContent: allowStickersAndGif ? gifContent?.component : nil,
                 hasRecentGifs: allowStickersAndGif ? (gifContent?.hasRecentGifs ?? false) : false,
-                availableGifSearchEmojies: allowStickersAndGif ? self.currentInputData.availableGifSearchEmojies : [],
+                availableGifSearchEmojies: (allowStickersAndGif && allowGifSearch) ? self.currentInputData.availableGifSearchEmojies : [],
                 defaultToEmojiTab: !allowStickersAndGif || self.defaultToEmojiTab,
                 externalTopPanelContainer: self.externalTopPanelContainerImpl,
                 externalBottomPanelContainer: nil,
@@ -1958,6 +1964,9 @@ public final class ChatEntityKeyboardInputNode: ChatInputNode {
                     case .stickers:
                         mappedMode = .sticker
                     case .gifs:
+                        if !FdbFeatureFlags.shared.snapshot(for: self.context.account.id).allowGifSearch {
+                            return nil
+                        }
                         mappedMode = .gif
                     }
 

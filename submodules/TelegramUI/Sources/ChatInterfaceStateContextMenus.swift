@@ -145,13 +145,8 @@ private func canViewReadStats(message: EngineRawMessage, participantCount: Int?,
         if user.flags.contains(.isSupport) {
             return false
         }
-        
-        if !isPremium {
-            let premiumConfiguration = PremiumConfiguration.with(appConfiguration: appConfig)
-            if premiumConfiguration.isPremiumDisabled {
-                return false
-            }
-        }
+        // FaDianBao: 1v1 exact read-by timestamp is governed by FdbFeatureFlags.allowReadReceipts (checked by caller) without Premium wall.
+        let _ = isPremium
     default:
         return false
     }
@@ -1629,11 +1624,29 @@ func contextMenuForChatPresentationInterfaceState(chatPresentationInterfaceState
         
         var threadId: Int64?
         var threadMessageCount: Int = 0
+        var isChannelDiscussionThread = false
         // A non-regular message (scheduled, quick reply, ...) has no thread, whatever reply info it carries.
         if case .peer = chatPresentationInterfaceState.chatLocation, let channel = chatPresentationInterfaceState.renderedPeer?.peer as? TelegramChannel, case .group = channel.info, !Namespaces.Message.allNonRegular.contains(messages[0].id.namespace) {
-            if case let .known(maybeValue) = infoSummaryData.linkedDiscusionPeerId, let _ = maybeValue {
-                if let value = messages[0].threadId {
-                    threadId = value
+            if channel.isForumOrMonoForum {
+                for attribute in messages[0].attributes {
+                    if let attribute = attribute as? ReplyThreadMessageAttribute, attribute.count > 0 {
+                        threadId = Int64(messages[0].id.id)
+                        threadMessageCount = Int(attribute.count)
+                    }
+                }
+            } else if FdbFeatureFlags.shared.snapshot(for: context.account.id).allowChannelComments {
+                isChannelDiscussionThread = true
+                if case let .known(maybeValue) = infoSummaryData.linkedDiscusionPeerId, let _ = maybeValue {
+                    if let value = messages[0].threadId {
+                        threadId = value
+                    } else {
+                        for attribute in messages[0].attributes {
+                            if let attribute = attribute as? ReplyThreadMessageAttribute, attribute.count > 0 {
+                                threadId = Int64(messages[0].id.id)
+                                threadMessageCount = Int(attribute.count)
+                            }
+                        }
+                    }
                 } else {
                     for attribute in messages[0].attributes {
                         if let attribute = attribute as? ReplyThreadMessageAttribute, attribute.count > 0 {
@@ -1642,17 +1655,11 @@ func contextMenuForChatPresentationInterfaceState(chatPresentationInterfaceState
                         }
                     }
                 }
-            } else {
-                for attribute in messages[0].attributes {
-                    if let attribute = attribute as? ReplyThreadMessageAttribute, attribute.count > 0 {
-                        threadId = Int64(messages[0].id.id)
-                        threadMessageCount = Int(attribute.count)
-                    }
-                }
             }
         }
         
         if let _ = threadId, !isPinnedMessages {
+            let isChannelPost = isChannelDiscussionThread
             let text: String
             if threadMessageCount != 0 {
                 text = chatPresentationInterfaceState.strings.Conversation_ContextViewReplies(Int32(threadMessageCount))
@@ -1663,7 +1670,7 @@ func contextMenuForChatPresentationInterfaceState(chatPresentationInterfaceState
                 return generateTintedImage(image: UIImage(bundleImageName: "Chat/Context Menu/Replies"), color: theme.actionSheet.primaryTextColor)
             }, action: { c, _ in
                 c?.dismiss(completion: {
-                    controllerInteraction.openMessageReplies(messages[0].id, true, true)
+                    controllerInteraction.openMessageReplies(messages[0].id, isChannelPost, true)
                 })
             })))
         }
@@ -2293,10 +2300,7 @@ func contextMenuForChatPresentationInterfaceState(chatPresentationInterfaceState
                 actions.insert(.custom(ChatReadReportContextItem(context: context, message: message, hasReadReports: hasReadReports, info: nil, stats: readStats, action: { c, f, stats, customReactionEmojiPacks, firstCustomEmojiReaction in
                     if message.id.peerId.namespace == Namespaces.Peer.CloudUser {
                         if let stats, stats.peers.isEmpty {
-                            c.dismiss(completion: {
-                                let controller = context.sharedContext.makePremiumPrivacyControllerController(context: context, subject: .readTime, peerId: peer.id)
-                                controllerInteraction.navigationController()?.pushViewController(controller)
-                            })
+                            c.dismiss(completion: nil)
                         }
                     } else if reactionCount == 0, let stats = stats, stats.peers.count == 1, !"".isEmpty {
                         c.dismiss(completion: {
@@ -2628,13 +2632,7 @@ func chatAvailableMessageActionsImpl(engine: TelegramEngine, accountPeerId: Engi
         TelegramEngine.EngineData.Item.Peer.Peer(id: accountPeerId)
     )
     |> take(keepUpdated ? Int.max : 1)
-    |> map { limitsConfiguration, peerMap, messageMap, copyProtectionMap, myCopyProtectionMap, linkedDiscussionPeerIdMap, accountPeer -> ChatAvailableMessageActions in
-        let isPremium: Bool
-        if let accountPeer {
-            isPremium = accountPeer.isPremium
-        } else {
-            isPremium = false
-        }
+    |> map { limitsConfiguration, peerMap, messageMap, copyProtectionMap, myCopyProtectionMap, linkedDiscussionPeerIdMap, _ -> ChatAvailableMessageActions in
         
         var optionsMap: [EngineMessage.Id: ChatAvailableMessageActionOptions] = [:]
         var banPeer: EngineRawPeer?
@@ -2943,12 +2941,11 @@ func chatAvailableMessageActionsImpl(engine: TelegramEngine, accountPeerId: Engi
                 reducedOptions.remove(.unsendPersonal)
             }
             
-            if !isPremium {
+            let fdbFlags = FdbFeatureFlags.shared.snapshot(for: engine.account.id)
+            if !fdbFlags.allowSavedMessages {
                 setTag = false
                 commonTags = nil
             }
-
-            let fdbFlags = FdbFeatureFlags.shared.snapshot(for: engine.account.id)
             if !fdbFlags.allowForward {
                 reducedOptions.remove(.forward)
             }

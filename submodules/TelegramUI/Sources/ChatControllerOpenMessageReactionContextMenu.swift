@@ -23,22 +23,12 @@ import PresentationDataUtils
 
 extension ChatControllerImpl {
     func presentTagPremiumPaywall() {
-        let context = self.context
-        var replaceImpl: ((ViewController) -> Void)?
-        let controller = PremiumDemoScreen(context: context, subject: .messageTags, action: {
-            let controller = PremiumIntroScreen(context: context, source: .messageTags)
-            replaceImpl?(controller)
-        })
-        replaceImpl = { [weak controller] c in
-            controller?.replace(with: c)
-        }
-        self.push(controller)
+        // FaDianBao: Saved Messages tags are unlocked under allowSavedMessages; Premium paywall disabled.
     }
     
     func openMessageReactionContextMenu(message: EngineMessage, sourceView: ContextExtractedContentContainingView, gesture: ContextGesture?, value: MessageReaction.Reaction) {
         if message.areReactionsTags(accountPeerId: self.context.account.peerId) {
-            if !self.presentationInterfaceState.isPremium {
-                self.presentTagPremiumPaywall()
+            if !FdbFeatureFlags.shared.snapshot(for: self.context.account.id).allowSavedMessages {
                 return
             }
             

@@ -4211,10 +4211,16 @@ final class PeerInfoScreenNode: ViewControllerTracingNode, PeerInfoScreenNodePro
     }
         
     private func editingOpenInviteLinksSetup() {
+        guard FdbFeatureFlags.shared.snapshot(for: self.context.account.id).allowGroupInviteLink else {
+            return
+        }
         self.controller?.push(inviteLinkListController(context: self.context, updatedPresentationData: self.controller?.updatedPresentationData, peerId: self.peerId, admin: nil))
     }
     
     private func editingOpenDiscussionGroupSetup() {
+        guard FdbFeatureFlags.shared.snapshot(for: self.context.account.id).allowChannelComments else {
+            return
+        }
         guard let data = self.data, let peer = data.peer else {
             return
         }
@@ -4459,6 +4465,9 @@ final class PeerInfoScreenNode: ViewControllerTracingNode, PeerInfoScreenNodePro
         }
         switch section {
         case .members:
+            guard FdbFeatureFlags.shared.snapshot(for: self.context.account.id).allowViewGroupMembers else {
+                return
+            }
             self.controller?.push(channelMembersController(context: self.context, updatedPresentationData: self.controller?.updatedPresentationData, peerId: self.peerId))
         case .admins:
             if case .legacyGroup = peer {
@@ -4469,6 +4478,9 @@ final class PeerInfoScreenNode: ViewControllerTracingNode, PeerInfoScreenNodePro
         case .banned:
             self.controller?.push(channelBlacklistController(context: self.context, updatedPresentationData: self.controller?.updatedPresentationData, peerId: self.peerId))
         case .memberRequests:
+            guard FdbFeatureFlags.shared.snapshot(for: self.context.account.id).allowGroupJoinRequests else {
+                return
+            }
             self.controller?.push(inviteRequestsController(context: self.context, updatedPresentationData: self.controller?.updatedPresentationData, peerId: self.peerId, existingContext: self.data?.requestsContext))
         }
     }

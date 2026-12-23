@@ -13,7 +13,7 @@ import ReactionSelectionNode
 import TopMessageReactions
 
 func chatShareToSavedMessagesAdditionalView(_ chatController: ChatControllerImpl, reactionItems: [ReactionItem], correlationIds: [Int64]) -> (() -> UndoOverlayControllerAdditionalView?)? {
-    if !chatController.presentationInterfaceState.isPremium {
+    if !FdbFeatureFlags.shared.snapshot(for: chatController.context.account.id).allowSavedMessages {
         return nil
     }
     if correlationIds.count < 1 {

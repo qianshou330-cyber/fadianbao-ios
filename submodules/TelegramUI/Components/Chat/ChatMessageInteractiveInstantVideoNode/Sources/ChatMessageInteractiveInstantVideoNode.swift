@@ -1861,45 +1861,7 @@ public class ChatMessageInteractiveInstantVideoNode: ASDisplayNode {
         guard let item = self.item else {
             return false
         }
-        if item.associatedData.alwaysDisplayTranscribeButton.providedByGroupBoost {
-            return true
-        }
-        let presentationData = item.context.sharedContext.currentPresentationData.with { $0 }
-        let premiumConfiguration = PremiumConfiguration.with(appConfiguration: item.context.currentAppConfiguration.with { $0 })
-        if premiumConfiguration.audioTransciptionTrialCount > 0 {
-            if !item.associatedData.isPremium {
-                if self.presentAudioTranscriptionTooltip(finished: false) {
-                    return false
-                }
-            }
-        } else {
-            guard item.associatedData.isPremium else {
-                if self.hapticFeedback == nil {
-                    self.hapticFeedback = HapticFeedback()
-                }
-                self.hapticFeedback?.impact(.medium)
-                
-                let tipController = UndoOverlayController(presentationData: presentationData, content: .universal(animation: "anim_voiceToText", scale: 0.065, colors: [:], title: nil, text: presentationData.strings.Message_AudioTranscription_SubscribeToPremium, customUndoText: presentationData.strings.Message_AudioTranscription_SubscribeToPremiumAction, timeout: nil), elevatedLayout: false, position: .top, animateInAsReplacement: false, action: { action in
-                    if case .undo = action {
-                        let context = item.context
-                        var replaceImpl: ((ViewController) -> Void)?
-                        let controller = context.sharedContext.makePremiumDemoController(context: context, subject: .voiceToText, forceDark: false, action: {
-                            let controller = context.sharedContext.makePremiumIntroController(context: context, source: .settings, forceDark: false, dismissed: nil)
-                            replaceImpl?(controller)
-                        }, dismissed: nil)
-                        replaceImpl = { [weak controller] c in
-                            controller?.replace(with: c)
-                        }
-                        item.controllerInteraction.navigationController()?.pushViewController(controller, animated: true)
-                        
-                        let _ = ApplicationSpecificNotice.incrementAudioTranscriptionSuggestion(accountManager: item.context.sharedContext.accountManager).startStandalone()
-                    }
-                    return false })
-                item.controllerInteraction.presentControllerInCurrent(tipController, nil)
-                return false
-            }
-        }
-        return true
+        return FdbFeatureFlags.shared.snapshot(for: item.context.account.id).allowVoiceTranscription
     }
 
     private func transcribe() {
@@ -1907,7 +1869,7 @@ public class ChatMessageInteractiveInstantVideoNode: ASDisplayNode {
             return
         }
         
-        if !item.context.isPremium, case .inProgress = self.audioTranscriptionState {
+        if !FdbFeatureFlags.shared.snapshot(for: item.context.account.id).allowVoiceTranscription, case .inProgress = self.audioTranscriptionState {
             return
         }
         
@@ -1976,7 +1938,7 @@ public class ChatMessageInteractiveInstantVideoNode: ASDisplayNode {
                         strongSelf.transcribeDisposable?.dispose()
                         strongSelf.transcribeDisposable = nil
                         
-                        if let item = strongSelf.item, !item.associatedData.isPremium && !item.associatedData.alwaysDisplayTranscribeButton.providedByGroupBoost {
+                        if let item = strongSelf.item, !FdbFeatureFlags.shared.snapshot(for: item.context.account.id).allowVoiceTranscription {
                             Queue.mainQueue().after(0.1, {
                                 let _ = strongSelf.presentAudioTranscriptionTooltip(finished: true)
                             })
@@ -2004,7 +1966,7 @@ public class ChatMessageInteractiveInstantVideoNode: ASDisplayNode {
     }
     
     private func presentAudioTranscriptionTooltip(finished: Bool) -> Bool {
-        guard let item = self.item, !item.associatedData.isPremium else {
+        guard let item = self.item, !FdbFeatureFlags.shared.snapshot(for: item.context.account.id).allowVoiceTranscription else {
             return false
         }
         
