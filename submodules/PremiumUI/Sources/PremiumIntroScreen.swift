@@ -3940,129 +3940,40 @@ public final class PremiumIntroScreen: ViewControllerComponentContainer {
         self.screenContext = screenContext
         self.mode = mode
         self.focusOnItemTag = focusOnItemTag
-        
-        let presentationData = screenContext.presentationData
-        
-        var updateInProgressImpl: ((Bool) -> Void)?
-        var pushImpl: ((ViewController) -> Void)?
-        var presentImpl: ((ViewController) -> Void)?
-        var completionImpl: (() -> Void)?
-        var copyLinkImpl: ((String) -> Void)?
-        var shareLinkImpl: ((String) -> Void)?
-        
         self.overNavigationContainer = SparseContainerView()
-        
-        var baseNavigationColors: BaseNavigationColors = .plain
-        if case .emojiStatus = source {
-            baseNavigationColors = .blocks
-        }
-        
-        super.init(component: PremiumIntroScreenComponent(
-            overNavigationContainer: self.overNavigationContainer,
-            screenContext: screenContext,
-            mode: mode,
-            source: source,
-            forceDark: forceDark,
-            forceHasPremium: forceHasPremium,
-            updateInProgress: { inProgress in
-                updateInProgressImpl?(inProgress)
-            },
-            present: { c in
-                presentImpl?(c)
-            },
-            push: { c in
-                pushImpl?(c)
-            },
-            completion: {
-                completionImpl?()
-            },
-            copyLink: { link in
-                copyLinkImpl?(link)
-            },
-            shareLink: { link in
-                shareLinkImpl?(link)
-            }
-        ), navigationBarAppearance: .transparent, presentationMode: modal ? .modal : .default, theme: forceDark ? .dark : .default, updatedPresentationData: screenContext.updatedPresentationData, baseNavigationColors: baseNavigationColors)
-        
-        self._hasGlassStyle = true
-                
-        if modal {
-            self.navigationPresentation = .modal
-        } else {
-            self.navigationPresentation = .modalInLargeLayout
-        }
-        
-        updateInProgressImpl = { [weak self] inProgress in
-            guard let self else {
-                return
-            }
-            self.navigationItem.leftBarButtonItem?.isEnabled = !inProgress
-            self.view.disablesInteractiveTransitionGestureRecognizer = inProgress
-            self.view.disablesInteractiveModalDismiss = inProgress
-        }
-        
-        presentImpl = { [weak self] c in
-            if c is UndoOverlayController {
-                self?.present(c, in: .current)
-            } else {
-                self?.present(c, in: .window(.root))
-            }
-        }
-        
-        pushImpl = { [weak self] c in
-            self?.push(c)
-        }
-        
-        completionImpl = { [weak self] in
-            if let self {
-                self.animateSuccess()
-            }
-        }
-        
-        copyLinkImpl = { [weak self] link in
-            UIPasteboard.general.string = link
-            
-            guard let self else {
-                return
-            }
-            self.dismissAllTooltips()
-            
-            self.present(UndoOverlayController(presentationData: presentationData, content: .linkCopied(title: nil, text: presentationData.strings.Conversation_LinkCopied), elevatedLayout: false, position: .top, action: { _ in return true }), in: .current)
-        }
-        
-        shareLinkImpl = { [weak self] link in
-            guard let self, case let .accountContext(context) = screenContext, let navigationController = self.navigationController as? NavigationController else {
-                return
-            }
-            
-            let messages: [EnqueueMessage] = [.message(text: link, attributes: [], inlineStickers: [:], mediaReference: nil, threadId: nil, replyToMessageId: nil, replyToStoryId: nil, localGroupingKey: nil, correlationId: nil, bubbleUpEmojiOrStickersets: [])]
-            
-            let peerSelectionController = context.sharedContext.makePeerSelectionController(PeerSelectionControllerParams(context: context, filter: [.onlyWriteable, .excludeDisabled], multipleSelection: false, selectForumThreads: true))
-            peerSelectionController.peerSelected = { [weak peerSelectionController, weak navigationController] peer, threadId in
-                if let _ = peerSelectionController {
-                    Queue.mainQueue().after(0.88) {
-                        HapticFeedback().success()
-                    }
-                    
-                    (navigationController?.topViewController as? ViewController)?.present(UndoOverlayController(presentationData: presentationData, content: .forward(savedMessages: true, text: peer.id == context.account.peerId ? presentationData.strings.GiftLink_LinkSharedToSavedMessages : presentationData.strings.GiftLink_LinkSharedToChat(peer.compactDisplayTitle).string), elevatedLayout: false, animateInAsReplacement: true, action: { _ in return false }), in: .window(.root))
-                    
-                    let _ = (enqueueMessages(account: context.account, peerId: peer.id, messages: messages)
-                    |> deliverOnMainQueue).startStandalone()
-                    if let peerSelectionController = peerSelectionController {
-                        peerSelectionController.dismiss()
-                    }
+        _ = (source, modal, forceHasPremium)
+
+        var dismissImpl: (() -> Void)?
+        super.init(
+            component: FdbPremiumFusedNoticeComponent(
+                title: "功能暂不可用",
+                message: "当前私有部署版已开放核心功能，不提供付费订阅或应用内购买。",
+                dismiss: {
+                    dismissImpl?()
                 }
+            ),
+            navigationBarAppearance: .none,
+            presentationMode: .modal,
+            theme: forceDark ? .dark : .default,
+            updatedPresentationData: screenContext.updatedPresentationData,
+            baseNavigationColors: .plain
+        )
+
+        self._hasGlassStyle = true
+        self.navigationPresentation = .flatModal
+        self.blocksBackgroundWhenInOverlay = true
+        self.didSetReady = true
+        self._ready.set(.single(true))
+
+        dismissImpl = { [weak self] in
+            guard let self, !self.fdbDidAutoDismiss else {
+                return
             }
-            navigationController.pushViewController(peerSelectionController)
-        }
-        
-        if case .business = mode, case let .accountContext(context) = screenContext {
-            context.account.viewTracker.keepQuickRepliesApproximatelyUpdated()
-            context.account.viewTracker.keepBusinessLinksApproximatelyUpdated()
-        }
-        
-        if let navigationBar = self.navigationBar {
-            navigationBar.customOverBackgroundContentView.addSubview(self.overNavigationContainer)
+            self.fdbDidAutoDismiss = true
+            let wasDismissed = self.wasDismissed
+            self.wasDismissed = nil
+            self.dismiss(completion: nil)
+            wasDismissed?()
         }
     }
     
@@ -4074,34 +3985,15 @@ public final class PremiumIntroScreen: ViewControllerComponentContainer {
         super.viewDidLoad()
         self.didSetReady = true
         self._ready.set(.single(true))
-
-        if let focusOnItemTag = self.focusOnItemTag {
-            Queue.mainQueue().after(0.1, {
-                switch focusOnItemTag {
-                case .doNotHideAds:
-                    if let view = self.node.hostView.findTaggedView(tag: doNotHideAdsTag) as? ListActionItemComponent.View {
-                        if let scrollView = findParentScrollView(view: view) {
-                            view.displayHighlight()
-                            scrollView.setContentOffset(CGPoint(x: 0.0, y: scrollView.contentSize.height - scrollView.bounds.height), animated: true)
-                        }
-                    }
-                }
-            })
-        }
     }
     
     override public func viewDidAppear(_ animated: Bool) {
         super.viewDidAppear(animated)
-        guard !self.fdbDidAutoDismiss else {
-            return
-        }
-        self.fdbDidAutoDismiss = true
-        self.dismiss(animated: false, completion: nil)
-        self.wasDismissed?()
     }
     
     public override func viewWillDisappear(_ animated: Bool) {
         super.viewWillDisappear(animated)
+        self.wasDismissed = nil
         self.dismissAllTooltips()
     }
     
@@ -4120,12 +4012,17 @@ public final class PremiumIntroScreen: ViewControllerComponentContainer {
     }
     
     @objc private func cancelPressed() {
-        self.dismiss()
-        self.wasDismissed?()
+        guard !self.fdbDidAutoDismiss else {
+            return
+        }
+        self.fdbDidAutoDismiss = true
+        let wasDismissed = self.wasDismissed
+        self.wasDismissed = nil
+        self.dismiss(completion: nil)
+        wasDismissed?()
     }
     
     public func animateSuccess() {
-        self.view.addSubview(ConfettiView(frame: self.view.bounds))
     }
     
     override public func preferredContentSizeForLayout(_ layout: ContainerViewLayout) -> CGSize? {
@@ -4140,40 +4037,9 @@ public final class PremiumIntroScreen: ViewControllerComponentContainer {
 
     public override func containerLayoutUpdated(_ layout: ContainerViewLayout, transition: ContainedViewLayoutTransition) {
         super.containerLayoutUpdated(layout, transition: transition)
-        
         if !self.didSetReady {
-            if let view = findTaggedComponentViewImpl(view: self.view, tag: PremiumCoinComponent.View.Tag()) as? PremiumCoinComponent.View {
-                self.didSetReady = true
-                self._ready.set(view.ready)
-            } else if let view = findTaggedComponentViewImpl(view: self.view, tag: PremiumStarComponent.View.Tag()) as? PremiumStarComponent.View {
-                self.didSetReady = true
-                self._ready.set(view.ready)
-                
-                if let sourceView = self.sourceView {
-                    view.animateFrom = sourceView
-                    view.containerView = self.containerView
-                    view.animationColor = self.animationColor
-                    
-                    self.sourceView = nil
-                    self.containerView = nil
-                    self.animationColor = nil
-                }
-            } else if let view = findTaggedComponentViewImpl(view: self.view, tag: EmojiHeaderComponent.View.Tag()) as? EmojiHeaderComponent.View {
-                self.didSetReady = true
-                self._ready.set(view.ready)
-                
-                if let sourceView = self.sourceView {
-                    view.animateFrom = sourceView
-                    view.sourceRect = self.sourceRect
-                    view.containerView = self.containerView
-                    
-                    view.animateIn()
-                    
-                    self.sourceView = nil
-                    self.containerView = nil
-                    self.animationColor = nil
-                }
-            }
+            self.didSetReady = true
+            self._ready.set(.single(true))
         }
     }
 }

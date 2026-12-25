@@ -34,6 +34,7 @@ enum SettingsDestination {
     case contacts
     case devices
     case chatFolders
+    case quickReplies
     case notificationsAndSounds
     case privacyAndSecurity
     case passwordSetup
@@ -188,6 +189,19 @@ extension SettingsScreen {
                 return
             }
             self.trimPush(context.sharedContext.makeFilterSettingsController(context: context, modal: false, scrollToTags: false, dismissed: nil))
+        case .quickReplies:
+            guard fdbFlags.allowQuickReplies else {
+                self.present(textAlertController(context: context, title: nil, text: "管理员已关闭快捷回复功能。", actions: [TextAlertAction(type: .defaultAction, title: self.presentationData.strings.Common_OK, action: {})]), in: .window(.root))
+                return
+            }
+            let _ = (context.sharedContext.makeQuickReplySetupScreenInitialData(context: context)
+            |> take(1)
+            |> deliverOnMainQueue).startStandalone(next: { [weak self] initialData in
+                guard let self else {
+                    return
+                }
+                self.trimPush(context.sharedContext.makeQuickReplySetupScreen(context: context, initialData: initialData))
+            })
         case .notificationsAndSounds:
             if let settings = self.currentData?.globalSettings {
                 self.trimPush(notificationsAndSoundsController(context: context, exceptionsList: settings.notificationExceptions))

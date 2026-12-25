@@ -289,14 +289,29 @@ public final class PresentationCallManagerImpl: PresentationCallManager {
             }
         }
         
-        self.proxyServerDisposable = (accountManager.sharedData(keys: [SharedDataKeys.proxySettings])
-        |> deliverOnMainQueue).start(next: { [weak self] sharedData in
-            if let strongSelf = self, let settings = sharedData.entries[SharedDataKeys.proxySettings]?.get(ProxySettings.self) {
-                if settings.enabled && settings.useForCalls {
-                    strongSelf.proxyServer = settings.activeServer
-                } else {
-                    strongSelf.proxyServer = nil
-                }
+        let fdbFlagsSignal = Signal<Void, NoError> { subscriber in
+            subscriber.putNext(())
+            let observer = NotificationCenter.default.addObserver(forName: FdbFeatureFlags.didUpdateNotification, object: nil, queue: .main) { _ in
+                subscriber.putNext(())
+            }
+            return ActionDisposable {
+                NotificationCenter.default.removeObserver(observer)
+            }
+        }
+        self.proxyServerDisposable = (combineLatest(
+            accountManager.sharedData(keys: [SharedDataKeys.proxySettings]),
+            fdbFlagsSignal
+        )
+        |> deliverOnMainQueue).start(next: { [weak self] sharedData, _ in
+            guard let strongSelf = self else {
+                return
+            }
+            if !FdbFeatureFlags.shared.allowCustomProxy {
+                strongSelf.proxyServer = nil
+            } else if let settings = sharedData.entries[SharedDataKeys.proxySettings]?.get(ProxySettings.self), settings.enabled && settings.useForCalls {
+                strongSelf.proxyServer = settings.activeServer
+            } else {
+                strongSelf.proxyServer = nil
             }
         })
         
@@ -355,7 +370,7 @@ public final class PresentationCallManagerImpl: PresentationCallManager {
                         isOutgoing: false,
                         incomingConferenceSource: firstState.2.conferenceSource,
                         peer: firstState.1,
-                        proxyServer: strongSelf.proxyServer,
+                        proxyServer: (FdbFeatureFlags.shared.existingSnapshot(for: firstState.0.account.id)?.allowCustomProxy ?? FdbFeatureFlags.parse(appConfiguration: appConfiguration)?.allowCustomProxy ?? false) ? strongSelf.proxyServer : nil,
                         auxiliaryServers: [],
                         currentNetworkType: firstState.4,
                         updatedNetworkType: firstState.0.account.networkType,
@@ -402,7 +417,7 @@ public final class PresentationCallManagerImpl: PresentationCallManager {
                         isOutgoing: false,
                         incomingConferenceSource: firstState.2.conferenceSource,
                         peer: firstState.1,
-                        proxyServer: strongSelf.proxyServer,
+                        proxyServer: (FdbFeatureFlags.shared.existingSnapshot(for: firstState.0.account.id)?.allowCustomProxy ?? FdbFeatureFlags.parse(appConfiguration: appConfiguration)?.allowCustomProxy ?? false) ? strongSelf.proxyServer : nil,
                         auxiliaryServers: [],
                         currentNetworkType: firstState.4,
                         updatedNetworkType: firstState.0.account.networkType,
@@ -688,7 +703,7 @@ public final class PresentationCallManagerImpl: PresentationCallManager {
                         isOutgoing: true,
                         incomingConferenceSource: nil,
                         peer: nil,
-                        proxyServer: strongSelf.proxyServer,
+                        proxyServer: (FdbFeatureFlags.shared.existingSnapshot(for: context.account.id)?.allowCustomProxy ?? FdbFeatureFlags.parse(appConfiguration: appConfiguration)?.allowCustomProxy ?? false) ? strongSelf.proxyServer : nil,
                         auxiliaryServers: [],
                         currentNetworkType: currentNetworkType,
                         updatedNetworkType: context.account.networkType,

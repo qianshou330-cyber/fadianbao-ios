@@ -237,7 +237,7 @@ func openChatMessageImpl(_ params: OpenChatMessageParams) -> Bool {
                     params.context.sharedContext.presentExternalShare(context: params.context, subject: .media(.standalone(media: file), nil), shareAsLink: false)
                 } else if let rootController = params.navigationController?.view.window?.rootViewController {
                     let proceed = {
-                        let canShare = !params.message.isCopyProtected() && !params.copyProtected
+                        let canShare = !params.message.isCopyProtected(accountId: params.context.account.id) && !params.copyProtected
                         var useBrowserScreen = false
                         if BrowserScreen.supportedDocumentMimeTypes.contains(file.mimeType) {
                             useBrowserScreen = true

@@ -1377,7 +1377,7 @@ final class LocationPickerControllerNode: ViewControllerTracingNode, CLLocationM
             
             let placeholderFrame = CGRect(origin: CGPoint(), size: layout.size)
             backgroundNode.update(size: placeholderFrame.size, transition: placeholderTransition)
-            placeholderTransition.updateFrame(node: placeholderNode, frame: placeholderFrame)
+            placeholderTransition.updateFrame(node: backgroundNode, frame: placeholderFrame)
         } else {
             if let placeholderNode = self.placeholderNode {
                 self.placeholderNode = nil
@@ -1476,6 +1476,7 @@ final class LocationPickerControllerNode: ViewControllerTracingNode, CLLocationM
                 transition.updateFrame(view: titleView, frame: titleFrame)
             }
             
+            let showPickingBack = isPickingLocation && !self.locationAccessDenied
             let barButtonSize = CGSize(width: 44.0, height: 44.0)
             let cancelButtonSize = self.cancelButton.update(
                 transition: ComponentTransition(transition),
@@ -1484,9 +1485,9 @@ final class LocationPickerControllerNode: ViewControllerTracingNode, CLLocationM
                     backgroundColor: self.presentationData.theme.rootController.navigationBar.glassBarButtonBackgroundColor,
                     isDark: self.presentationData.theme.overallDarkAppearance,
                     state: .glass,
-                    component: AnyComponentWithIdentity(id: isPickingLocation ? "back" : "close", component: AnyComponent(
+                    component: AnyComponentWithIdentity(id: showPickingBack ? "back" : "close", component: AnyComponent(
                         BundleIconComponent(
-                            name: isPickingLocation ? "Navigation/Back" : "Navigation/Close",
+                            name: showPickingBack ? "Navigation/Back" : "Navigation/Close",
                             tintColor: self.presentationData.theme.chat.inputPanel.panelControlColor
                         )
                     )),
@@ -1494,7 +1495,7 @@ final class LocationPickerControllerNode: ViewControllerTracingNode, CLLocationM
                         guard let self else {
                             return
                         }
-                        if isPickingLocation {
+                        if isPickingLocation && !self.locationAccessDenied {
                             self.goToUserLocation()
                         } else {
                             self.controller?.dismiss()
@@ -1519,7 +1520,7 @@ final class LocationPickerControllerNode: ViewControllerTracingNode, CLLocationM
                     self.view.addSubview(cancelButtonView)
                 }
                 transition.updateFrame(view: cancelButtonView, frame: cancelButtonFrame)
-                cancelButtonView.isHidden = barShowsCloseInSideColumn && !isPickingLocation
+                cancelButtonView.isHidden = barShowsCloseInSideColumn && !showPickingBack
             }
             
             let searchButtonSize = self.searchButton.update(
@@ -1549,12 +1550,14 @@ final class LocationPickerControllerNode: ViewControllerTracingNode, CLLocationM
                 }
                 transition.updateFrameAsPositionAndBounds(layer: searchButtonView.layer, frame: searchButtonFrame)
                 
-                if let _ = self.searchContainerNode {
+                if self.locationAccessDenied || self.searchContainerNode != nil {
                     transition.updateAlpha(layer: searchButtonView.layer, alpha: 0.0)
                     transition.updateTransformScale(layer: searchButtonView.layer, scale: 0.01)
+                    searchButtonView.isUserInteractionEnabled = false
                 } else {
                     transition.updateAlpha(layer: searchButtonView.layer, alpha: 1.0)
                     transition.updateTransformScale(layer: searchButtonView.layer, scale: 1.0)
+                    searchButtonView.isUserInteractionEnabled = true
                 }
             }
                         
@@ -1621,9 +1624,9 @@ final class LocationPickerControllerNode: ViewControllerTracingNode, CLLocationM
             if self.bottomEdgeEffectView.superview == nil {
                 self.view.addSubview(self.bottomEdgeEffectView)
             }
-            transition.updateAlpha(layer: self.bottomEdgeEffectView.layer, alpha: self.source == .story && !isPickingLocation ? 0.0 : 1.0)
+            transition.updateAlpha(layer: self.bottomEdgeEffectView.layer, alpha: (self.locationAccessDenied || (self.source == .story && !isPickingLocation)) ? 0.0 : 1.0)
 
-            if isPickingLocation {
+            if isPickingLocation && !self.locationAccessDenied {
                 let sendButton: ComponentView<Empty>
                 if let current = self.sendButton {
                     sendButton = current

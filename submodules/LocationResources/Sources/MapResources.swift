@@ -80,13 +80,15 @@ private func fetchMapSnapshotResource(resource: MapSnapshotMediaResource) -> Sig
             options.size = CGSize(width: CGFloat(resource.width + 1), height: CGFloat(resource.height + 10))
             options.scale = 2.0
             let snapshotter = MKMapSnapshotter(options: options)
-            snapshotter.start(with: DispatchQueue.global(), completionHandler: { result, error in
+            snapshotter.start(with: DispatchQueue.global(), completionHandler: { result, _ in
+                defer {
+                    subscriber.putCompletion()
+                }
                 if let image = result?.image {
                     if let data = image.jpegData(compressionQuality: 0.9) {
                         let tempFile = EngineTempBox.shared.tempFile(fileName: "image.jpg")
                         if let _ = try? data.write(to: URL(fileURLWithPath: tempFile.path), options: .atomic) {
                             subscriber.putNext(.moveTempFile(file: tempFile))
-                            subscriber.putCompletion()
                         }
                     }
                 }

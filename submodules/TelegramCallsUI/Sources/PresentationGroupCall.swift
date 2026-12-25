@@ -808,6 +808,7 @@ public final class PresentationGroupCallImpl: PresentationGroupCall {
     private let isMutedDisposable = MetaDisposable()
     private let memberStatesDisposable = MetaDisposable()
     private let leaveDisposable = MetaDisposable()
+    private var fdbFlagsObserver: NSObjectProtocol?
 
     private var isReconnectingAsSpeaker = false {
         didSet {
@@ -1261,10 +1262,27 @@ public final class PresentationGroupCallImpl: PresentationGroupCall {
                 self.setIsMuted(action: .unmuted)
             }
         }
+        
+        self.fdbFlagsObserver = NotificationCenter.default.addObserver(forName: FdbFeatureFlags.didUpdateNotification, object: nil, queue: .main) { [weak self] _ in
+            guard let self else {
+                return
+            }
+            let flags = FdbFeatureFlags.shared.snapshot(for: self.accountContext.account.id)
+            if !flags.allowGroupCall && !self.leaving {
+                let _ = self.leave(terminateIfPossible: false)
+                return
+            }
+            if !flags.allowScreenShare && (self.hasScreencast || self.isSharingScreenAsCamera) {
+                self.disableScreencast()
+            }
+        }
     }
     
     deinit {
         assert(Queue.mainQueue().isCurrent())
+        if let observer = self.fdbFlagsObserver {
+            NotificationCenter.default.removeObserver(observer)
+        }
 
         self.dredWeightsDisposable?.dispose()
         self.audioSessionShouldBeActiveDisposable?.dispose()

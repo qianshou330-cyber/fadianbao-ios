@@ -317,6 +317,7 @@ public final class ShareScreen: ViewControllerComponentContainer {
     private let completionDisposable = MetaDisposable()
     private var uploadCompleted = false
     private let preferredAction: ShareControllerPreferredAction
+    private let requestedExternalShare: Bool
     fileprivate let externalShareSubject: ShareControllerSubject?
     private let shareAsLink: Bool
     private let saveDisposable = MetaDisposable()
@@ -355,18 +356,13 @@ public final class ShareScreen: ViewControllerComponentContainer {
             }))
         }
         let fdbFlags = FdbFeatureFlags.shared.snapshot(for: context.account.id)
-        var effectiveExternalShare = externalShare
-        if !fdbFlags.allowMediaDownload {
+        if !fdbFlags.allowMediaDownload || fdbFlags.globalProtectContent {
             if case .saveToCameraRoll = preferredAction {
                 preferredAction = .default
             }
-            switch subject {
-            case .image, .media, .messages:
-                effectiveExternalShare = false
-            default:
-                break
-            }
         }
+        self.requestedExternalShare = externalShare
+        let effectiveExternalShare = ShareScreen.effectiveExternalShare(requested: externalShare, subject: subject, accountId: context.account.id)
         self.preferredAction = preferredAction
         self.externalShareSubject = effectiveExternalShare ? externalShareSubject : nil
         self.shareAsLink = shareAsLink
@@ -394,8 +390,27 @@ public final class ShareScreen: ViewControllerComponentContainer {
         self.configureCopy()
     }
 
+    private static func effectiveExternalShare(requested: Bool, subject: Subject, accountId: AccountRecordId) -> Bool {
+        guard requested else {
+            return false
+        }
+        let fdbFlags = FdbFeatureFlags.shared.snapshot(for: accountId)
+        if !fdbFlags.allowMediaDownload || fdbFlags.globalProtectContent {
+            switch subject {
+            case .image, .media, .messages, .mapMedia:
+                return false
+            default:
+                break
+            }
+        } else if case .mapMedia = subject, !fdbFlags.allowLocationShare {
+            return false
+        }
+        return true
+    }
+
     private func configureCopy() {
         let context = self.context
+        let flags = FdbFeatureFlags.shared.snapshot(for: context.account.id)
         self.linkDisposable.set(nil)
         self.copyText = nil
         self.copyIsLink = false
@@ -405,24 +420,57 @@ public final class ShareScreen: ViewControllerComponentContainer {
         case .image, .fromExternal, .quote:
             break
         case let .mapMedia(media):
-            let latLong = "\(media.latitude),\(media.longitude)"
-            self.copyText = "https://maps.apple.com/maps?ll=\(latLong)&q=\(latLong)&t=m"
-            self.copyIsLink = true
+            if flags.allowLocationShare && !flags.globalProtectContent {
+                let latLong = "\(media.latitude),\(media.longitude)"
+                self.copyText = "https://maps.apple.com/maps?ll=\(latLong)&q=\(latLong)&t=m"
+                self.copyIsLink = true
+            }
         case let .media(reference):
-            if let publicLinkPrefix = self.mediaParameters?.publicLinkPrefix {
-                self.copyText = publicLinkPrefix.actualString
-                self.copyIsLink = true
-            } else if case let .message(message, _) = reference, let id = message.id, id.namespace == Namespaces.Message.Cloud, id.peerId.namespace == Namespaces.Peer.CloudChannel {
-                self.linkPending = true
-                self.copyIsLink = true
-                self.linkDisposable.set((context.engine.messages.exportMessageLink(peerId: id.peerId, messageId: id) |> deliverOnMainQueue).start(next: { [weak self] link in
-                    self?.linkExported(link, fallbackText: nil)
-                }))
+            if !flags.globalProtectContent {
+                if case let .message(message, _) = reference {
+                    if message.isSecret != true {
+                        if let publicLinkPrefix = self.mediaParameters?.publicLinkPrefix {
+                            let publicLink = publicLinkPrefix.actualString
+                            if let id = message.id {
+                                self.linkPending = true
+                                self.copyIsLink = true
+                                self.linkDisposable.set((context.engine.data.get(TelegramEngine.EngineData.Item.Messages.Message(id: id))
+                                |> deliverOnMainQueue).start(next: { [weak self] engineMessage in
+                                    guard let self else { return }
+                                    if let engineMessage, engineMessage._asMessage().isCopyProtected(accountId: context.account.id) {
+                                        self.linkExported(nil, fallbackText: nil)
+                                    } else {
+                                        self.linkExported(publicLink, fallbackText: nil)
+                                    }
+                                }))
+                            } else {
+                                self.copyText = publicLink
+                                self.copyIsLink = true
+                            }
+                        } else if let id = message.id, id.namespace == Namespaces.Message.Cloud, id.peerId.namespace == Namespaces.Peer.CloudChannel {
+                            self.linkPending = true
+                            self.copyIsLink = true
+                            self.linkDisposable.set((context.engine.data.get(TelegramEngine.EngineData.Item.Messages.Message(id: id))
+                            |> mapToSignal { engineMessage -> Signal<String?, NoError> in
+                                if let engineMessage, engineMessage._asMessage().isCopyProtected(accountId: context.account.id) {
+                                    return .single(nil)
+                                }
+                                return context.engine.messages.exportMessageLink(peerId: id.peerId, messageId: id)
+                            }
+                            |> deliverOnMainQueue).start(next: { [weak self] link in
+                                self?.linkExported(link, fallbackText: nil)
+                            }))
+                        }
+                    }
+                } else if let publicLinkPrefix = self.mediaParameters?.publicLinkPrefix {
+                    self.copyText = publicLinkPrefix.actualString
+                    self.copyIsLink = true
+                }
             }
         case let .url(url): self.copyText = url; self.copyIsLink = true
         case let .text(text): self.copyText = text.isEmpty ? nil : text
         case let .messages(messages):
-            if let message = messages.first, messages.allSatisfy({ !$0.isCopyProtected() }) {
+            if let message = messages.first, messages.allSatisfy({ !$0.isCopyProtected(accountId: context.account.id) }) {
                 let text = messages.map(\.text).filter { !$0.isEmpty }.joined(separator: "\n\n")
                 let fallbackText = text.isEmpty ? nil : text
                 let sameGroup = message.groupingKey != nil && messages.allSatisfy { $0.groupingKey == message.groupingKey }
@@ -516,7 +564,12 @@ public final class ShareScreen: ViewControllerComponentContainer {
     }
 
     private func refreshComponent() {
-        self.updateComponent(component: AnyComponent(ShareScreenComponent(model: self.model, sender: self.sender, externalShare: self.externalConfiguration == nil, initialCaption: self.caption, hasStory: self.shareStory != nil, animateOut: self.animateOut)), transition: .immediate)
+        let effectiveExternalShare = ShareScreen.effectiveExternalShare(
+            requested: self.requestedExternalShare && self.externalConfiguration == nil,
+            subject: self.subject,
+            accountId: self.context.account.id
+        )
+        self.updateComponent(component: AnyComponent(ShareScreenComponent(model: self.model, sender: self.sender, externalShare: effectiveExternalShare, initialCaption: self.caption, hasStory: self.shareStory != nil, animateOut: self.animateOut)), transition: .immediate)
     }
 
     fileprivate func presentAccountMenu(source: GlassContextExtractableContainer) {
@@ -565,7 +618,7 @@ public final class ShareScreen: ViewControllerComponentContainer {
                     generateTintedImage(image: UIImage(bundleImageName: icon), color: theme.contextMenu.primaryColor)
                 }, action: { _, dismiss in
                     dismiss(.default)
-                    guard let self else { return }
+                    guard let self, self.canSendToSelectedPeers() else { return }
                     self.sender.send(peers: self.model.selection.peers, topics: self.model.selection.topics, caption: self.captureCaption?() ?? self.caption, silently: silently, hidesSenderNames: self.hidesSenderNames)
                 }))
             }
@@ -698,6 +751,37 @@ public final class ShareScreen: ViewControllerComponentContainer {
         }
     }
 
+    private func canSendToSelectedPeers() -> Bool {
+        let flags = FdbFeatureFlags.shared.snapshot(for: self.context.account.id)
+        if !flags.allowSavedMessages && self.model.selection.peers.contains(where: { $0.id == self.context.account.peerId }) {
+            let presentationData = self.context.sharedContext.currentPresentationData.with { $0 }
+            self.present(UndoOverlayController(presentationData: presentationData, content: .banned(text: "管理员已关闭收藏夹功能。"), elevatedLayout: false, animateInAsReplacement: false, action: { _ in return false }), in: .window(.root))
+            return false
+        }
+        switch self.subject {
+        case .messages, .media, .image:
+            if !flags.allowForward || flags.globalProtectContent {
+                let presentationData = self.context.sharedContext.currentPresentationData.with { $0 }
+                self.present(UndoOverlayController(presentationData: presentationData, content: .banned(text: "管理员已关闭消息转发功能。"), elevatedLayout: false, animateInAsReplacement: false, action: { _ in return false }), in: .window(.root))
+                return false
+            }
+        case .mapMedia:
+            if !flags.allowLocationShare {
+                let presentationData = self.context.sharedContext.currentPresentationData.with { $0 }
+                self.present(UndoOverlayController(presentationData: presentationData, content: .banned(text: "管理员已关闭发送位置功能。"), elevatedLayout: false, animateInAsReplacement: false, action: { _ in return false }), in: .window(.root))
+                return false
+            }
+            if !flags.allowForward || flags.globalProtectContent {
+                let presentationData = self.context.sharedContext.currentPresentationData.with { $0 }
+                self.present(UndoOverlayController(presentationData: presentationData, content: .banned(text: "管理员已关闭消息转发功能。"), elevatedLayout: false, animateInAsReplacement: false, action: { _ in return false }), in: .window(.root))
+                return false
+            }
+        default:
+            break
+        }
+        return true
+    }
+
     fileprivate func action(caption: NSAttributedString) {
         guard !self.isSaving, !self.isClosing, !self.sender.isSending else { return }
         self.caption = caption
@@ -712,6 +796,38 @@ public final class ShareScreen: ViewControllerComponentContainer {
                 return
             case .default: break
             }
+            let flags = FdbFeatureFlags.shared.snapshot(for: self.context.account.id)
+            switch self.subject {
+            case let .messages(messages):
+                if messages.contains(where: { $0.isCopyProtected(accountId: self.context.account.id) }) {
+                    let presentationData = self.context.sharedContext.currentPresentationData.with { $0 }
+                    self.present(UndoOverlayController(presentationData: presentationData, content: .banned(text: "管理员已开启全局防转发保护。"), elevatedLayout: false, animateInAsReplacement: false, action: { _ in return false }), in: .window(.root))
+                    return
+                }
+            case .mapMedia:
+                if !flags.allowLocationShare {
+                    let presentationData = self.context.sharedContext.currentPresentationData.with { $0 }
+                    self.present(UndoOverlayController(presentationData: presentationData, content: .banned(text: "管理员已关闭发送位置功能。"), elevatedLayout: false, animateInAsReplacement: false, action: { _ in return false }), in: .window(.root))
+                    return
+                }
+                if flags.globalProtectContent {
+                    let presentationData = self.context.sharedContext.currentPresentationData.with { $0 }
+                    self.present(UndoOverlayController(presentationData: presentationData, content: .banned(text: "管理员已开启全局防转发保护。"), elevatedLayout: false, animateInAsReplacement: false, action: { _ in return false }), in: .window(.root))
+                    return
+                }
+            case let .media(reference):
+                var isBlockedMedia = flags.globalProtectContent
+                if !isBlockedMedia, case let .message(message, _) = reference, message.isSecret == true {
+                    isBlockedMedia = true
+                }
+                if isBlockedMedia {
+                    let presentationData = self.context.sharedContext.currentPresentationData.with { $0 }
+                    self.present(UndoOverlayController(presentationData: presentationData, content: .banned(text: "管理员已开启全局防转发保护。"), elevatedLayout: false, animateInAsReplacement: false, action: { _ in return false }), in: .window(.root))
+                    return
+                }
+            default:
+                break
+            }
             guard let text = self.effectiveCopyText else {
                 if self.linkPending {
                     self.copyWhenLinkReady = true
@@ -722,24 +838,15 @@ public final class ShareScreen: ViewControllerComponentContainer {
             if self.copyIsLink, let linkCopied = self.linkCopied { linkCopied(self.effectiveStartTimestamp) } else { self.actionCompleted?() }
             self.close()
         } else {
-            let flags = FdbFeatureFlags.shared.snapshot(for: self.context.account.id)
-            switch self.subject {
-            case .messages, .media, .image:
-                if !flags.allowForward {
-                    let presentationData = self.context.sharedContext.currentPresentationData.with { $0 }
-                    self.present(UndoOverlayController(presentationData: presentationData, content: .banned(text: "管理员已关闭消息转发功能。"), elevatedLayout: false, animateInAsReplacement: false, action: { _ in return false }), in: .window(.root))
-                    return
-                }
-            default:
-                break
-            }
+            guard self.canSendToSelectedPeers() else { return }
             self.sender.send(peers: self.model.selection.peers, topics: self.model.selection.topics, caption: caption, hidesSenderNames: self.hidesSenderNames)
         }
     }
 
     private func saveMedia() {
         guard !self.isSaving else { return }
-        if !FdbFeatureFlags.shared.snapshot(for: self.context.account.id).allowMediaDownload {
+        let flags = FdbFeatureFlags.shared.snapshot(for: self.context.account.id)
+        if !flags.allowMediaDownload || flags.globalProtectContent {
             let presentationData = self.context.sharedContext.currentPresentationData.with { $0 }
             self.present(UndoOverlayController(presentationData: presentationData, content: .banned(text: "管理员已关闭媒体下载与保存功能。"), elevatedLayout: false, animateInAsReplacement: false, action: { _ in return false }), in: .window(.root))
             return
@@ -753,6 +860,9 @@ public final class ShareScreen: ViewControllerComponentContainer {
             references.append((.other, reference))
         case let .messages(messages):
             for message in messages {
+                if message.isCopyProtected(accountId: self.context.account.id) {
+                    continue
+                }
                 if let media = message.effectiveMedia.first {
                     references.append((.peer(message.id.peerId), .message(message: MessageReference(message), media: media)))
                 }
@@ -779,15 +889,27 @@ public final class ShareScreen: ViewControllerComponentContainer {
 
     fileprivate func externalShare() {
         guard !self.sender.isSending else { return }
-        if !FdbFeatureFlags.shared.snapshot(for: self.context.account.id).allowMediaDownload {
-            switch self.subject {
-            case .image, .media, .messages:
+        let flags = FdbFeatureFlags.shared.snapshot(for: self.context.account.id)
+        switch self.subject {
+        case .image, .media, .messages:
+            if !flags.allowMediaDownload || flags.globalProtectContent {
                 let presentationData = self.context.sharedContext.currentPresentationData.with { $0 }
                 self.present(UndoOverlayController(presentationData: presentationData, content: .banned(text: "管理员已关闭媒体下载与导出功能。"), elevatedLayout: false, animateInAsReplacement: false, action: { _ in return false }), in: .window(.root))
                 return
-            default:
-                break
             }
+        case .mapMedia:
+            if !flags.allowLocationShare {
+                let presentationData = self.context.sharedContext.currentPresentationData.with { $0 }
+                self.present(UndoOverlayController(presentationData: presentationData, content: .banned(text: "管理员已关闭发送位置功能。"), elevatedLayout: false, animateInAsReplacement: false, action: { _ in return false }), in: .window(.root))
+                return
+            }
+            if !flags.allowMediaDownload || flags.globalProtectContent {
+                let presentationData = self.context.sharedContext.currentPresentationData.with { $0 }
+                self.present(UndoOverlayController(presentationData: presentationData, content: .banned(text: "管理员已关闭媒体下载与导出功能。"), elevatedLayout: false, animateInAsReplacement: false, action: { _ in return false }), in: .window(.root))
+                return
+            }
+        default:
+            break
         }
         if self.externalShareSubject != nil || self.effectiveCopyText != nil {
             self.externalShareStarted?()

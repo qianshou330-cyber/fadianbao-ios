@@ -14,6 +14,7 @@ import EventKit
 import EventKitUI
 import ChatScheduleTimeController
 import TextFormat
+import ChatPresentationInterfaceState
 
 extension ChatControllerImpl: EKEventEditViewDelegate {
     func openDateContextMenu(date: Int32, params: ChatControllerInteraction.LongTapParams) -> Void {
@@ -39,21 +40,28 @@ extension ChatControllerImpl: EKEventEditViewDelegate {
         
         let source: ContextContentSource = .extracted(ChatMessageLinkContextExtractedContentSource(chatNode: self.chatDisplayNode, contentNode: contentNode))
         
+        let fdbFlags = FdbFeatureFlags.shared.snapshot(for: self.context.account.id)
+        let isMessageCopyProtected = self.presentationInterfaceState.copyProtectionEnabled || message.isCopyProtected(accountId: self.context.account.id)
         var items: [ContextMenuItem] = []
-        items.append(
-            .action(ContextMenuActionItem(text: self.presentationData.strings.Chat_Context_Date_Copy, icon: { theme in return generateTintedImage(image: UIImage(bundleImageName: "Chat/Context Menu/Copy"), color: theme.contextMenu.primaryColor) }, action: { [weak self]  _, f in
-                f(.default)
+        if !isMessageCopyProtected {
+            items.append(
+                .action(ContextMenuActionItem(text: self.presentationData.strings.Chat_Context_Date_Copy, icon: { theme in return generateTintedImage(image: UIImage(bundleImageName: "Chat/Context Menu/Copy"), color: theme.contextMenu.primaryColor) }, action: { [weak self]  _, f in
+                    f(.default)
 
-                guard let self else {
-                    return
-                }
-                
-                let fullDate = stringForEntityFormattedDate(timestamp: date, format: .full(timeFormat: .short, dateFormat: .long, dayOfWeek: false), strings: self.presentationData.strings, dateTimeFormat: self.presentationData.dateTimeFormat)
-                UIPasteboard.general.string = fullDate
+                    guard let self else {
+                        return
+                    }
+                    if self.presentationInterfaceState.copyProtectionEnabled || message.isCopyProtected(accountId: self.context.account.id) {
+                        return
+                    }
+                    
+                    let fullDate = stringForEntityFormattedDate(timestamp: date, format: .full(timeFormat: .short, dateFormat: .long, dayOfWeek: false), strings: self.presentationData.strings, dateTimeFormat: self.presentationData.dateTimeFormat)
+                    UIPasteboard.general.string = fullDate
 
-                self.present(UndoOverlayController(presentationData: self.presentationData, content: .copy(text: self.presentationData.strings.Conversation_DateCopied), elevatedLayout: false, animateInAsReplacement: false, action: { _ in return false }), in: .current)
-            }))
-        )
+                    self.present(UndoOverlayController(presentationData: self.presentationData, content: .copy(text: self.presentationData.strings.Conversation_DateCopied), elevatedLayout: false, animateInAsReplacement: false, action: { _ in return false }), in: .current)
+                }))
+            )
+        }
         items.append(
             .action(ContextMenuActionItem(text: self.presentationData.strings.Chat_Context_Date_AddToCalendar, icon: { theme in return generateTintedImage(image: UIImage(bundleImageName: "Chat/Context Menu/Calendar"), color: theme.contextMenu.primaryColor) }, action: { [weak self]  _, f in
                 f(.default)
@@ -77,52 +85,63 @@ extension ChatControllerImpl: EKEventEditViewDelegate {
                 }
             }))
         )
-        items.append(
-            .action(ContextMenuActionItem(text: self.presentationData.strings.Chat_Context_Date_SetReminder, icon: { theme in return generateTintedImage(image: UIImage(bundleImageName: "Chat/Context Menu/Unmute"), color: theme.contextMenu.primaryColor) }, action: { [weak self] _, f in
-                f(.default)
+        if fdbFlags.allowScheduledMessages && fdbFlags.allowSavedMessages && fdbFlags.allowForward && !fdbFlags.globalProtectContent && !isMessageCopyProtected {
+            items.append(
+                .action(ContextMenuActionItem(text: self.presentationData.strings.Chat_Context_Date_SetReminder, icon: { theme in return generateTintedImage(image: UIImage(bundleImageName: "Chat/Context Menu/Unmute"), color: theme.contextMenu.primaryColor) }, action: { [weak self] _, f in
+                    f(.default)
 
-                guard let self else {
-                    return
-                }
-                
-                let controller = ChatScheduleTimeScreen(
-                    context: self.context,
-                    mode: .reminders,
-                    currentTime: date,
-                    currentRepeatPeriod: nil,
-                    minimalTime: nil,
-                    isDark: false,
-                    completion: { [weak self] result in
-                        guard let self else {
-                            return
-                        }
-                        let attributes: [EngineMessage.Attribute] = [
-                            OutgoingScheduleInfoMessageAttribute(scheduleTime: result.time, repeatPeriod: result.repeatPeriod)
-                        ]
-                        let forwardMessage: EnqueueMessage = .forward(source: message.id, threadId: nil, grouping: .auto, attributes: attributes, correlationId: nil)
-                        let _ = enqueueMessages(account: self.context.account, peerId: self.context.account.peerId, messages: [forwardMessage]).start()
-                        
-                        let text = self.presentationData.strings.Conversation_DateReminderSet.replacingOccurrences(of: "[", with: "**").replacingOccurrences(of: "]()", with: "**")
-                        self.present(UndoOverlayController(presentationData: self.presentationData, content: .forward(savedMessages: true, text: text), elevatedLayout: false, animateInAsReplacement: false, action: { [weak self] action in
-                            if let self, action == .info {
-                                let _ = (self.context.engine.data.get(TelegramEngine.EngineData.Item.Peer.Peer(id: self.context.account.peerId))
-                                    |> deliverOnMainQueue).start(next: { [weak self] peer in
-                                    guard let self, let peer else {
-                                        return
-                                    }
-                                    guard let navigationController = self.navigationController as? NavigationController else {
-                                        return
-                                    }
-                                    self.context.sharedContext.navigateToChatController(NavigateToChatControllerParams(navigationController: navigationController, context: self.context, chatLocation: .peer(peer), forceOpenChat: true))
-                                })
-                            }
-                            return false
-                        }), in: .current)
+                    guard let self else {
+                        return
                     }
-                )
-                self.push(controller)
-            }))
-        )
+                    
+                    let controller = ChatScheduleTimeScreen(
+                        context: self.context,
+                        mode: .reminders,
+                        currentTime: date,
+                        currentRepeatPeriod: nil,
+                        minimalTime: nil,
+                        isDark: false,
+                        completion: { [weak self] result in
+                            guard let self else {
+                                return
+                            }
+                            let currentFlags = FdbFeatureFlags.shared.snapshot(for: self.context.account.id)
+                            guard currentFlags.allowScheduledMessages,
+                                  currentFlags.allowSavedMessages,
+                                  currentFlags.allowForward,
+                                  !currentFlags.globalProtectContent,
+                                  !self.presentationInterfaceState.copyProtectionEnabled,
+                                  !message.isCopyProtected(accountId: self.context.account.id) else {
+                                return
+                            }
+                            let attributes: [EngineMessage.Attribute] = [
+                                OutgoingScheduleInfoMessageAttribute(scheduleTime: result.time, repeatPeriod: result.repeatPeriod)
+                            ]
+                            let forwardMessage: EnqueueMessage = .forward(source: message.id, threadId: nil, grouping: .auto, attributes: attributes, correlationId: nil)
+                            let _ = enqueueMessages(account: self.context.account, peerId: self.context.account.peerId, messages: [forwardMessage]).start()
+                            
+                            let text = self.presentationData.strings.Conversation_DateReminderSet.replacingOccurrences(of: "[", with: "**").replacingOccurrences(of: "]()", with: "**")
+                            self.present(UndoOverlayController(presentationData: self.presentationData, content: .forward(savedMessages: true, text: text), elevatedLayout: false, animateInAsReplacement: false, action: { [weak self] action in
+                                if let self, action == .info {
+                                    let _ = (self.context.engine.data.get(TelegramEngine.EngineData.Item.Peer.Peer(id: self.context.account.peerId))
+                                        |> deliverOnMainQueue).start(next: { [weak self] peer in
+                                        guard let self, let peer else {
+                                            return
+                                        }
+                                        guard let navigationController = self.navigationController as? NavigationController else {
+                                            return
+                                        }
+                                        self.context.sharedContext.navigateToChatController(NavigateToChatControllerParams(navigationController: navigationController, context: self.context, chatLocation: .peer(peer), forceOpenChat: true))
+                                    })
+                                }
+                                return false
+                            }), in: .current)
+                        }
+                    )
+                    self.push(controller)
+                }))
+            )
+        }
                  
         self.canReadHistory.set(false)
         

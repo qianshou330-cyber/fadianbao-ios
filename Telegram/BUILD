@@ -1859,6 +1859,9 @@ plist_fragment(
         <string>yangomaps</string>
         <string>vivaldi</string>
         <string>rizogo</string>
+        <string>iosamap</string>
+        <string>baidumap</string>
+        <string>qqmap</string>
     </array>
     <key>LSRequiresIPhoneOS</key>
     <true/>
@@ -1877,6 +1880,8 @@ plist_fragment(
     <string>发电报需要访问通讯录以帮助您快速联系好友。</string>
     <key>NSFaceIDUsageDescription</key>
     <string>使用面容 ID 解锁发电报以保护聊天隐私。</string>
+    <key>NSLocationAlwaysAndWhenInUseUsageDescription</key>
+    <string>发电报需要位置权限以在聊天中分享实时位置。</string>
     <key>NSLocationAlwaysUsageDescription</key>
     <string>发电报需要位置权限以在聊天中分享实时位置。</string>
     <key>NSLocationWhenInUseUsageDescription</key>

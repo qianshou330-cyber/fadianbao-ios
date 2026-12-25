@@ -386,7 +386,7 @@ public class ChatMessageInstantVideoItemNode: ChatMessageItemView, ASGestureReco
                     }
                 }
                 
-                if item.associatedData.isCopyProtectionEnabled || item.message.isCopyProtected() || item.message.containsSecretMedia {
+                if item.associatedData.isCopyProtectionEnabled || item.message.isCopyProtected(accountId: item.context.account.id) || item.message.containsSecretMedia {
                     needsShareButton = false
                 }
             }

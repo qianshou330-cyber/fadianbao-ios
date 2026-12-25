@@ -494,7 +494,7 @@ private func generateChatReplyOptionItems(selfController: ChatControllerImpl, ch
             if isAction {
                 canReplyInAnotherChat = false
             }
-            if message.isCopyProtected() {
+            if message.isCopyProtected(accountId: selfController.context.account.id) {
                 canReplyInAnotherChat = false
             }
             if message.id.peerId.namespace == Namespaces.Peer.SecretChat {

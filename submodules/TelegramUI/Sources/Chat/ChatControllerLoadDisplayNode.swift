@@ -1007,6 +1007,9 @@ extension ChatControllerImpl {
             guard let strongSelf = self else {
                 return false
             }
+            guard let messages = strongSelf.fdbValidateAndNormalizeOutgoingMessages(messages, scheduleTime: scheduleTime) else {
+                return false
+            }
             strongSelf.companionNoteOutgoing(messages)
 
             var correlationIds: [Int64] = []
@@ -2615,6 +2618,11 @@ extension ChatControllerImpl {
             self.sendMessages(messages)*/
         }, openEditShortcuts: { [weak self] in
             guard let self else {
+                return
+            }
+            guard FdbFeatureFlags.shared.snapshot(for: self.context.account.id).allowQuickReplies else {
+                let presentationData = self.context.sharedContext.currentPresentationData.with { $0 }
+                self.present(UndoOverlayController(presentationData: presentationData, content: .banned(text: "管理员已关闭快捷回复功能。"), elevatedLayout: false, animateInAsReplacement: false, action: { _ in return false }), in: .window(.root))
                 return
             }
             let _ = (self.context.sharedContext.makeQuickReplySetupScreenInitialData(context: self.context)

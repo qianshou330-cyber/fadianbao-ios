@@ -258,7 +258,6 @@ public final class WebAppController: ViewController, AttachmentContainable {
         
         private var placeholderDisposable = MetaDisposable()
         private var keepAliveDisposable: Disposable?
-        private var paymentDisposable: Disposable?
         
         private var iconDisposable: Disposable?
         fileprivate var icon: UIImage?
@@ -567,7 +566,6 @@ public final class WebAppController: ViewController, AttachmentContainable {
             self.botVerificationIconDisposable?.dispose()
             self.placeholderDisposable.dispose()
             self.keepAliveDisposable?.dispose()
-            self.paymentDisposable?.dispose()
             
             self.webView?.removeObserver(self, forKeyPath: #keyPath(WKWebView.estimatedProgress))
             
@@ -1961,62 +1959,16 @@ public final class WebAppController: ViewController, AttachmentContainable {
                 }
             case "web_app_open_invoice":
                 if let json = json, let slug = json["slug"] as? String {
-                    self.paymentDisposable?.dispose()
-                    self.paymentDisposable = (self.context.engine.payments.fetchBotPaymentInvoice(source: .slug(slug))
-                    |> map(Optional.init)
-                    |> `catch` { _ -> Signal<TelegramMediaInvoice?, NoError> in
-                        return .single(nil)
-                    }
-                    |> deliverOnMainQueue).start(next: { [weak self] invoice in
-                        if let strongSelf = self, let invoice, let navigationController = strongSelf.controller?.getNavigationController() {
-                            let inputData = Promise<BotCheckoutController.InputData?>()
-                            inputData.set(BotCheckoutController.InputData.fetch(context: strongSelf.context, source: .slug(slug))
-                            |> map(Optional.init)
-                            |> `catch` { _ -> Signal<BotCheckoutController.InputData?, NoError> in
-                                return .single(nil)
-                            })
-                            if invoice.currency == "XTR", let starsContext = strongSelf.context.starsContext {
-                                let starsInputData = combineLatest(
-                                    inputData.get(),
-                                    starsContext.state
-                                )
-                                |> map { data, state -> (StarsContext.State, BotPaymentForm, EnginePeer?, EnginePeer?)? in
-                                    if let data, let state {
-                                        return (state, data.form, data.botPeer, nil)
-                                    } else {
-                                        return nil
-                                    }
-                                }
-                                let _ = (starsInputData |> filter { $0 != nil } |> take(1) |> deliverOnMainQueue).start(next: { _ in
-                                    let controller = strongSelf.context.sharedContext.makeStarsTransferScreen(
-                                        context: strongSelf.context,
-                                        starsContext: starsContext,
-                                        invoice: invoice,
-                                        source: .slug(slug),
-                                        extendedMedia: [],
-                                        inputData: starsInputData,
-                                        completion: { [weak self] paid in
-                                            guard let self else {
-                                                return
-                                            }
-                                            self.sendInvoiceClosedEvent(slug: slug, result: paid ? .paid : .cancelled)
-                                        }
-                                    )
-                                    navigationController.pushViewController(controller)
-                                })
-                            } else {
-                                let checkoutController = BotCheckoutController(context: strongSelf.context, invoice: invoice, source: .slug(slug), inputData: inputData, completed: { currencyValue, receiptMessageId in
-                                    self?.sendInvoiceClosedEvent(slug: slug, result: .paid)
-                                }, cancelled: { [weak self] in
-                                    self?.sendInvoiceClosedEvent(slug: slug, result: .cancelled)
-                                }, failed: { [weak self] in
-                                    self?.sendInvoiceClosedEvent(slug: slug, result: .failed)
-                                })
-                                checkoutController.navigationPresentation = .modal
-                                navigationController.pushViewController(checkoutController)
-                            }
-                        }
-                    })
+                    self.sendInvoiceClosedEvent(slug: slug, result: .cancelled)
+                    let alertController = AlertScreen(
+                        context: self.context,
+                        title: nil,
+                        text: "当前版本不支持应用内支付与商业订阅功能。",
+                        actions: [
+                            .init(title: "好的", type: .default)
+                        ]
+                    )
+                    controller.present(alertController, in: .window(.root))
                 }
             case "web_app_open_link":
                 if let json = json, let rawUrl = json["url"] as? String {
@@ -2322,7 +2274,7 @@ public final class WebAppController: ViewController, AttachmentContainable {
                     self.controller?._isPanGestureEnabled = isPanGestureEnabled
                 }
             case "web_app_share_to_story":
-                if let json, let mediaUrl = json["media_url"] as? String, isAllowedBotMediaUrl(mediaUrl) {
+                if let json, let mediaUrl = json["media_url"] as? String, let parsedMediaUrl = parsedAllowedBotMediaUrl(mediaUrl) {
                     let text = json["text"] as? String
                     let link = json["widget_link"] as? [String: Any]
                     
@@ -2346,7 +2298,7 @@ public final class WebAppController: ViewController, AttachmentContainable {
                     }))
                     self.controller?.present(controller, in: .window(.root))
                     
-                    let _ = (fetchHttpResource(url: mediaUrl)
+                    let _ = (fetchHttpResource(url: parsedMediaUrl.absoluteString, preserveExactUrl: true)
                     |> map(Optional.init)
                     |> `catch` { error in
                         return .single(nil)
@@ -3115,6 +3067,19 @@ public final class WebAppController: ViewController, AttachmentContainable {
             guard let controller = self.controller, !self.dismissed else {
                 return
             }
+            func sendCustomMethodError(_ errorCode: String) {
+                let payload: [String: Any] = ["req_id": requestId, "error": errorCode]
+                guard let jsonData = try? JSONSerialization.data(withJSONObject: payload),
+                      let jsonDataString = String(data: jsonData, encoding: .utf8) else {
+                    return
+                }
+                self.webView?.sendEvent(name: "custom_method_invoked", data: jsonDataString)
+            }
+            let fdbFlags = FdbFeatureFlags.shared.snapshot(for: self.context.account.id)
+            guard !self.isAppLocked, fdbFlags.allowMiniApps else {
+                sendCustomMethodError("METHOD_FAILED")
+                return
+            }
             let _ = (self.context.engine.messages.invokeBotCustomMethod(botId: controller.botId, method: method, params: params)
             |> deliverOnMainQueue).start(next: { [weak self] result in
                 guard let self else {
@@ -3130,6 +3095,16 @@ public final class WebAppController: ViewController, AttachmentContainable {
                     return
                 }
                 guard let jsonDataString = String(data: jsonData, encoding: .utf8) else {
+                    return
+                }
+                self.webView?.sendEvent(name: "custom_method_invoked", data: jsonDataString)
+            }, error: { [weak self] _ in
+                guard let self else {
+                    return
+                }
+                let payload: [String: Any] = ["req_id": requestId, "error": "METHOD_FAILED"]
+                guard let jsonData = try? JSONSerialization.data(withJSONObject: payload),
+                      let jsonDataString = String(data: jsonData, encoding: .utf8) else {
                     return
                 }
                 self.webView?.sendEvent(name: "custom_method_invoked", data: jsonDataString)
@@ -3641,6 +3616,22 @@ public final class WebAppController: ViewController, AttachmentContainable {
             guard let controller = self.controller else {
                 return
             }
+            let fdbFlags = FdbFeatureFlags.shared.snapshot(for: self.context.account.id)
+            if !fdbFlags.allowMediaDownload || fdbFlags.globalProtectContent {
+                let data: JSON = [
+                    "status": "cancelled"
+                ]
+                self.webView?.sendEvent(name: "file_download_requested", data: data.string)
+                let tooltipController = UndoOverlayController(
+                    presentationData: self.presentationData,
+                    content: .banned(text: "管理员已禁止下载与保存媒体文件。"),
+                    elevatedLayout: false,
+                    position: .top,
+                    action: { _ in return false }
+                )
+                controller.present(tooltipController, in: .window(.root))
+                return
+            }
             
             guard !fileName.isEmpty,
                   !fileName.contains("/"),
@@ -3649,8 +3640,7 @@ public final class WebAppController: ViewController, AttachmentContainable {
                   fileName != "..",
                   fileName.lengthOfBytes(using: .utf8) < 256,
                   url.lengthOfBytes(using: .utf8) < 32768,
-                  isAllowedBotMediaUrl(url),
-                  URL(string: url) != nil else {
+                  parsedAllowedBotMediaUrl(url) != nil else {
                 let data: JSON = [
                     "status": "cancelled"
                 ]
@@ -3697,11 +3687,22 @@ public final class WebAppController: ViewController, AttachmentContainable {
                 guard let self, let controller else {
                     return
                 }
-                guard canDownload, !self.isAppLocked else {
+                let currentFlags = FdbFeatureFlags.shared.snapshot(for: self.context.account.id)
+                guard canDownload, !self.isAppLocked, currentFlags.allowMediaDownload, !currentFlags.globalProtectContent else {
                     let data: JSON = [
                         "status": "cancelled"
                     ]
                     self.webView?.sendEvent(name: "file_download_requested", data: data.string)
+                    if !currentFlags.allowMediaDownload || currentFlags.globalProtectContent {
+                        let tooltipController = UndoOverlayController(
+                            presentationData: self.presentationData,
+                            content: .banned(text: "管理员已禁止下载与保存媒体文件。"),
+                            elevatedLayout: false,
+                            position: .top,
+                            action: { _ in return false }
+                        )
+                        controller.present(tooltipController, in: .window(.root))
+                    }
                     return
                 }
                 var fileSizeString = ""
@@ -3744,9 +3745,24 @@ public final class WebAppController: ViewController, AttachmentContainable {
             guard let controller = self.controller else {
                 return
             }
+            let fdbFlags = FdbFeatureFlags.shared.snapshot(for: self.context.account.id)
+            if !fdbFlags.allowMediaDownload || fdbFlags.globalProtectContent {
+                let data: JSON = [
+                    "status": "cancelled"
+                ]
+                self.webView?.sendEvent(name: "file_download_requested", data: data.string)
+                let tooltipController = UndoOverlayController(
+                    presentationData: self.presentationData,
+                    content: .banned(text: "管理员已禁止下载与保存媒体文件。"),
+                    elevatedLayout: false,
+                    position: .top,
+                    action: { _ in return false }
+                )
+                controller.present(tooltipController, in: .window(.root))
+                return
+            }
             guard !self.isAppLocked,
-                  isAllowedBotMediaUrl(url),
-                  let downloadUrl = URL(string: url) else {
+                  let downloadUrl = parsedAllowedBotMediaUrl(url) else {
                 let data: JSON = [
                     "status": "cancelled"
                 ]
@@ -3794,6 +3810,19 @@ public final class WebAppController: ViewController, AttachmentContainable {
                         return
                     }
                     guard let controller else {
+                        return
+                    }
+                    let completionFlags = FdbFeatureFlags.shared.snapshot(for: self.context.account.id)
+                    if !completionFlags.allowMediaDownload || completionFlags.globalProtectContent {
+                        self.fileDownloadTooltip?.dismissWithCommitAction()
+                        let tooltipController = UndoOverlayController(
+                            presentationData: self.presentationData,
+                            content: .banned(text: "管理员已禁止下载与保存媒体文件。"),
+                            elevatedLayout: false,
+                            position: .top,
+                            action: { _ in return false }
+                        )
+                        controller.present(tooltipController, in: .window(.root))
                         return
                     }
                     
@@ -4697,6 +4726,8 @@ public final class WebAppController: ViewController, AttachmentContainable {
     private var presentationData: PresentationData
     fileprivate let updatedPresentationData: (initial: PresentationData, signal: Signal<PresentationData, NoError>)?
     private var presentationDataDisposable: Disposable?
+    private var fdbFlagsObserver: NSObjectProtocol?
+    private var didDismissForRevocation = false
     
     private var hasSettings = false
     
@@ -4803,6 +4834,10 @@ public final class WebAppController: ViewController, AttachmentContainable {
         }
         
         self.updateNavigationButtons()
+        
+        self.fdbFlagsObserver = NotificationCenter.default.addObserver(forName: FdbFeatureFlags.didUpdateNotification, object: nil, queue: .main) { [weak self] _ in
+            self?.fdbDismissForRevocationIfNeeded()
+        }
     }
     
     required public init(coder aDecoder: NSCoder) {
@@ -4812,6 +4847,65 @@ public final class WebAppController: ViewController, AttachmentContainable {
     deinit {
         assert(true)
         self.presentationDataDisposable?.dispose()
+        if let observer = self.fdbFlagsObserver {
+            NotificationCenter.default.removeObserver(observer)
+        }
+    }
+
+    private func fdbDismissForRevocationIfNeeded() {
+        guard !FdbFeatureFlags.shared.snapshot(for: self.context.account.id).allowMiniApps else {
+            return
+        }
+        let attachmentController = self.parentController() as? AttachmentController
+        let isCurrentlyMinimized = self.isMinimized || (attachmentController?.isMinimized == true)
+        let minimizedTarget: MinimizableController
+        if let attachmentController {
+            minimizedTarget = attachmentController
+        } else {
+            minimizedTarget = self
+        }
+        let navigationController: NavigationController? =
+            (attachmentController?.navigationController as? NavigationController)
+            ?? (self.navigationController as? NavigationController)
+            ?? self.getNavigationController()
+            ?? (self.context.sharedContext.mainWindow?.viewController as? NavigationController)
+
+        var resolvedMinimizedContainer: MinimizedContainer?
+        if let minimizedContainer = navigationController?.minimizedContainer,
+           minimizedContainer.controllers.contains(where: { $0 === minimizedTarget }) {
+            resolvedMinimizedContainer = minimizedContainer
+        } else if minimizedTarget.isNodeLoaded {
+            var superview = minimizedTarget.displayNode.view.superview
+            while let currentView = superview {
+                if let candidate = currentView.asyncdisplaykit_node as? MinimizedContainer,
+                   candidate.controllers.contains(where: { $0 === minimizedTarget }) {
+                    resolvedMinimizedContainer = candidate
+                    break
+                }
+                superview = currentView.superview
+            }
+        }
+
+        if let minimizedContainer = resolvedMinimizedContainer {
+            guard !self.didDismissForRevocation else {
+                return
+            }
+            self.didDismissForRevocation = true
+            attachmentController?.willDismiss()
+            minimizedContainer.removeController(minimizedTarget)
+            attachmentController?.didDismiss()
+            return
+        }
+
+        if isCurrentlyMinimized {
+            return
+        }
+
+        guard !self.didDismissForRevocation else {
+            return
+        }
+        self.didDismissForRevocation = true
+        self.dismiss()
     }
     
     /// The bar's left item: its close button, or its back button while the app shows one (`web_app_setup_back_button`).
@@ -5286,6 +5380,12 @@ public final class WebAppController: ViewController, AttachmentContainable {
                     "is_visible": !self.isMinimized && !self.controllerNode.isAppLocked,
                 ]
                 self.controllerNode.webView?.sendEvent(name: "visibility_changed", data: data.string)
+
+                if !self.isMinimized {
+                    Queue.mainQueue().justDispatch { [weak self] in
+                        self?.fdbDismissForRevocationIfNeeded()
+                    }
+                }
             }
         }
     }

@@ -180,7 +180,13 @@ final class AuthorizedApplicationContext {
         self.notificationController = NotificationContainerController(context: context)
         
         self.rootController = TelegramRootController(context: context)
-        self.rootController.minimizedContainer = self.sharedApplicationContext.minimizedContainer[context.account.id]
+        if let minimizedContainer = self.sharedApplicationContext.minimizedContainer[context.account.id] {
+            if minimizedContainer.controllers.isEmpty {
+                self.sharedApplicationContext.minimizedContainer.removeValue(forKey: context.account.id)
+            } else {
+                self.rootController.minimizedContainer = minimizedContainer
+            }
+        }
         self.rootController.minimizedContainerUpdated = { [weak self] minimizedContainer in
             guard let self else {
                 return

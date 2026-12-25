@@ -414,7 +414,7 @@ public class ChatMessageGiftBubbleContentNode: ChatMessageBubbleContentNode {
                 knobColor = self.giftMessageSelectionControlColor ?? item.presentationData.theme.theme.chat.message.outgoing.textSelectionKnobColor
             }
 
-            let canCopy = !item.associatedData.isCopyProtectionEnabled && !item.message.isCopyProtected()
+            let canCopy = !item.associatedData.isCopyProtectionEnabled && !item.message.isCopyProtected(accountId: item.context.account.id)
             let textSelectionNode = TextSelectionNode(
                 theme: TextSelectionTheme(selection: selectionColor, knob: knobColor, isDark: item.presentationData.theme.theme.overallDarkAppearance),
                 strings: item.presentationData.strings,

@@ -193,6 +193,9 @@ enum SettingsRowBuilder {
                     if fdbFlags.allowChatFolders {
                         cardRows.append(disclosure("chatFolders", icon: PresentationResourcesSettings.chatFolders, title: strings.Settings_ChatFolders, destination: .chatFolders))
                     }
+                    if fdbFlags.allowQuickReplies {
+                        cardRows.append(disclosure("quickReplies", icon: PresentationResourcesSettings.messages, title: "快捷回复", destination: .quickReplies))
+                    }
                 case let .notifications(warning):
                     cardRows.append(disclosure("notifications", icon: PresentationResourcesSettings.notifications, title: strings.Settings_NotificationsAndSounds, value: warning ? .roundBadge("!", theme.list.itemDestructiveColor) : .none, valueAccessibilityText: warning ? strings.VoiceOver_TabBar_AttentionRequired : nil, destination: .notificationsAndSounds))
                 case .privacy:

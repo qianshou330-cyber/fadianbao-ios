@@ -1703,13 +1703,38 @@ public class PremiumDemoScreen: ViewControllerComponentContainer {
     }
         
     public init(context: AccountContext, subject: PremiumDemoScreen.Subject, source: PremiumDemoScreen.Source = .other, forceDark: Bool = false, action: @escaping () -> Void) {
-        super.init(context: context, component: DemoSheetComponent(context: context, subject: subject, source: source, action: action), navigationBarAppearance: .none, theme: forceDark ? .dark : .default)
+        _ = (subject, source, action)
+        var dismissImpl: (() -> Void)?
+        super.init(
+            context: context,
+            component: FdbPremiumFusedNoticeComponent(
+                title: "功能暂不可用",
+                message: "当前私有部署版已开放核心功能，不提供付费订阅或应用内购买。",
+                dismiss: {
+                    dismissImpl?()
+                }
+            ),
+            navigationBarAppearance: .none,
+            theme: forceDark ? .dark : .default
+        )
         
         self.supportedOrientations = ViewControllerSupportedOrientations(regularSize: .all, compactSize: .portrait)
         
         self.navigationPresentation = .flatModal
         // VoiceOver reads only the sheet while it shows (it is presented over the screen that opened it).
         self.blocksBackgroundWhenInOverlay = true
+        self.didSetReady = true
+        self._ready.set(.single(true))
+        
+        dismissImpl = { [weak self] in
+            guard let self else {
+                return
+            }
+            let wasDismissed = self.wasDismissed
+            self.wasDismissed = nil
+            self.dismiss(completion: nil)
+            wasDismissed?()
+        }
     }
     
     required public init(coder aDecoder: NSCoder) {
@@ -1725,11 +1750,14 @@ public class PremiumDemoScreen: ViewControllerComponentContainer {
         
         self.view.disablesInteractiveModalDismiss = true
     }
+
+    public override func viewWillDisappear(_ animated: Bool) {
+        super.viewWillDisappear(animated)
+        self.wasDismissed = nil
+    }
     
     public func dismissAnimated() {
-        if let view = self.node.hostView.findTaggedView(tag: SheetComponent<ViewControllerComponentContainer.Environment>.View.Tag()) as? SheetComponent<ViewControllerComponentContainer.Environment>.View {
-            view.dismissAnimated()
-        }
+        self.dismiss(completion: nil)
     }
     
     public override func containerLayoutUpdated(_ layout: ContainerViewLayout, transition: ContainedViewLayoutTransition) {
@@ -1737,11 +1765,7 @@ public class PremiumDemoScreen: ViewControllerComponentContainer {
         
         if !self.didSetReady {
             self.didSetReady = true
-            if let view = self.node.hostView.findTaggedView(tag: PhoneDemoComponent.View.Tag()) as? PhoneDemoComponent.View {
-                self._ready.set(view.ready)
-            } else {
-                self._ready.set(.single(true) |> delay(0.1, queue: Queue.mainQueue()))
-            }
+            self._ready.set(.single(true))
         }
     }
 }

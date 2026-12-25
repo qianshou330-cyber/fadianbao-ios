@@ -1875,19 +1875,31 @@ private func mapFdbAuthRpcError(_ error: MTRpcError, context: FdbAuthErrorContex
     }
 }
 
+private let fdbPreLoginAppConfigs = Atomic<[AccountRecordId: AppConfiguration]>(value: [:])
+
 public func fdbFetchPreLoginAppConfig(account: UnauthorizedAccount) -> Signal<FdbFeatureFlags.Snapshot?, NoError> {
     return account.network.request(Api.functions.help.getAppConfig(hash: 0))
     |> map(Optional.init)
     |> `catch` { _ -> Signal<Api.help.AppConfig?, NoError> in
         return .single(nil)
     }
-    |> map { result -> FdbFeatureFlags.Snapshot? in
+    |> mapToSignal { result -> Signal<FdbFeatureFlags.Snapshot?, NoError> in
         guard let result, case let .appConfig(appConfigData) = result, let data = JSON(apiJson: appConfigData.config) else {
-            return nil
+            return .single(nil)
         }
-        let appConfig = AppConfiguration(data: data, hash: appConfigData.hash)
-        FdbFeatureFlags.shared.apply(appConfiguration: appConfig, accountId: account.id)
-        return FdbFeatureFlags.parse(appConfiguration: appConfig)
+        // Keep hash = 0 on the seeded pre-login config so post-login help.getAppConfig still fetches user-specific fields.
+        let seededAppConfig = AppConfiguration(data: data, hash: 0)
+        let _ = fdbPreLoginAppConfigs.modify { dict in
+            var updated = dict
+            updated[account.id] = seededAppConfig
+            return updated
+        }
+        FdbFeatureFlags.shared.apply(appConfiguration: seededAppConfig, accountId: account.id)
+        let snapshot = FdbFeatureFlags.parse(appConfiguration: seededAppConfig)
+        return account.postbox.transaction { transaction -> FdbFeatureFlags.Snapshot? in
+            transaction.setPreferencesEntry(key: PreferencesKeys.appConfiguration, value: PreferencesEntry(seededAppConfig))
+            return snapshot
+        }
     }
 }
 
@@ -1903,6 +1915,13 @@ private func completeFdbAuthorization(
             storeFutureLoginToken(accountManager: accountManager, token: futureAuthToken.makeData())
         }
         let user = TelegramUser(user: apiUser)
+        var extractedPreLoginAppConfig: AppConfiguration?
+        let _ = fdbPreLoginAppConfigs.modify { dict in
+            var updated = dict
+            extractedPreLoginAppConfig = updated.removeValue(forKey: account.id)
+            return updated
+        }
+        let preLoginAppConfig = extractedPreLoginAppConfig
         let appliedState = account.postbox.transaction { transaction -> Void in
             updatePeers(transaction: transaction, accountPeerId: user.id, peers: AccumulatedPeers(users: [apiUser]))
             let state = AuthorizedAccountState(
@@ -1917,6 +1936,13 @@ private func completeFdbAuthorization(
                 appVersion: account.networkArguments.appVersion,
                 syncContacts: false
             )
+            let effectivePreLoginConfig = preLoginAppConfig ?? transaction.getPreferencesEntry(key: PreferencesKeys.appConfiguration)?.get(AppConfiguration.self)
+            if let effectivePreLoginConfig {
+                let seededConfig = AppConfiguration(data: effectivePreLoginConfig.data, hash: 0)
+                transaction.setPreferencesEntry(key: PreferencesKeys.appConfiguration, value: PreferencesEntry(seededConfig))
+                FdbFeatureFlags.shared.apply(appConfiguration: seededConfig, accountId: account.id)
+                FdbFeatureFlags.shared.setActiveAccount(account.id)
+            }
             transaction.setState(state)
         }
         |> castError(FdbAuthError.self)

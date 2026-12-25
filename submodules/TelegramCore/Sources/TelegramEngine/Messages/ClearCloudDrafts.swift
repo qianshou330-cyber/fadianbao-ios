@@ -4,10 +4,21 @@ import SwiftSignalKit
 internal import TelegramApi
 
 
-func _internal_clearCloudDraftsInteractively(postbox: Postbox, network: Network, accountPeerId: PeerId) -> Signal<Void, NoError> {
-    return network.request(Api.functions.messages.getAllDrafts())
-    |> retryRequest
-    |> mapToSignal { updates -> Signal<Void, NoError> in
+func _internal_clearCloudDraftsInteractively(postbox: Postbox, network: Network, accountPeerId: PeerId, accountId: AccountRecordId) -> Signal<Void, NoError> {
+    guard FdbFeatureFlags.shared.snapshot(for: accountId).allowCloudDrafts else {
+        return .complete()
+    }
+    return postbox.transaction { transaction -> Bool in
+        let appConfig = transaction.getPreferencesEntry(key: PreferencesKeys.appConfiguration)?.get(AppConfiguration.self) ?? .defaultValue
+        return FdbFeatureFlags.parse(appConfiguration: appConfig)?.allowCloudDrafts ?? true
+    }
+    |> mapToSignal { allowCloudDrafts -> Signal<Void, NoError> in
+        guard allowCloudDrafts else {
+            return .complete()
+        }
+        return network.request(Api.functions.messages.getAllDrafts())
+        |> retryRequest
+        |> mapToSignal { updates -> Signal<Void, NoError> in
         return postbox.transaction { transaction -> Signal<Void, NoError> in
             struct Key: Hashable {
                 var peerId: PeerId
@@ -81,5 +92,6 @@ func _internal_clearCloudDraftsInteractively(postbox: Postbox, network: Network,
             }
             return .complete()
         } |> switchToLatest
+        }
     }
 }

@@ -174,6 +174,7 @@ enum PeerInfoSettingsSection {
     case contacts
     case devices
     case chatFolders
+    case quickReplies
     case notificationsAndSounds
     case privacyAndSecurity
     case passwordSetup
@@ -910,7 +911,7 @@ final class PeerInfoScreenNode: ViewControllerTracingNode, PeerInfoScreenNodePro
                     })))
                 }
                 
-                if message.isCopyProtected() || isCopyProtected {
+                if message.isCopyProtected(accountId: strongSelf.context.account.id) || isCopyProtected {
                     
                 } else if message.id.peerId.namespace != Namespaces.Peer.SecretChat && message.minAutoremoveOrClearTimeout == nil {
                     items.append(.action(ContextMenuActionItem(text: strongSelf.presentationData.strings.Conversation_ContextMenuForward, icon: { theme in generateTintedImage(image: UIImage(bundleImageName: "Chat/Context Menu/Forward"), color: theme.contextMenu.primaryColor) }, action: { c, _ in
@@ -1035,7 +1036,7 @@ final class PeerInfoScreenNode: ViewControllerTracingNode, PeerInfoScreenNodePro
                             })
                         })))
                         
-                        if message.isCopyProtected() || isCopyProtected || message.containsSecretMedia {
+                        if message.isCopyProtected(accountId: context.account.id) || isCopyProtected || message.containsSecretMedia {
                             
                         } else if message.id.peerId.namespace != Namespaces.Peer.SecretChat {
                             items.append(.action(ContextMenuActionItem(text: strings.Conversation_ContextMenuForward, icon: { theme in generateTintedImage(image: UIImage(bundleImageName: "Chat/Context Menu/Forward"), color: theme.contextMenu.primaryColor) }, action: { c, f in

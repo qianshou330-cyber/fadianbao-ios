@@ -196,6 +196,11 @@ func settingsItems(data: PeerInfoScreenData?, context: AccountContext, presentat
             interaction.openSettings(.chatFolders)
         }))
     }
+    if fdbFlags.allowQuickReplies {
+        items[.shortcuts]!.append(PeerInfoScreenDisclosureItem(id: 5, text: "快捷回复", icon: PresentationResourcesSettings.messages, action: {
+            interaction.openSettings(.quickReplies)
+        }))
+    }
     
     #if targetEnvironment(simulator)
     let fdbSuppressSimWarning = !(ProcessInfo.processInfo.environment["FDB_SIM_DEMO_SCREEN"] ?? "").isEmpty

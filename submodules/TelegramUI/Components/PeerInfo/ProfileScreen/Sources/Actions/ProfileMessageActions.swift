@@ -100,7 +100,7 @@ final class ProfileMessageActions: ProfileActionHandler {
             message: ProfileMessageRef(message.id),
             style: style,
             linkForCopying: linkForCopying,
-            isCopyProtected: rawMessage.isCopyProtected() || isScreenCopyProtected,
+            isCopyProtected: rawMessage.isCopyProtected(accountId: self.context.account.id) || isScreenCopyProtected,
             isSecretChat: message.id.peerId.namespace == Namespaces.Peer.SecretChat,
             hasAutoremoveTimeout: rawMessage.minAutoremoveOrClearTimeout != nil,
             containsSecretMedia: message.containsSecretMedia,

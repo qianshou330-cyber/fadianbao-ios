@@ -4084,7 +4084,7 @@ public final class ChatControllerImpl: TelegramBaseController, ChatController, G
                     }
                 }
                 
-                if !canSendMessagesToChat(strongSelf.presentationInterfaceState) && (strongSelf.presentationInterfaceState.copyProtectionEnabled || message.isCopyProtected()) {
+                if !canSendMessagesToChat(strongSelf.presentationInterfaceState) && (strongSelf.presentationInterfaceState.copyProtectionEnabled || message.isCopyProtected(accountId: strongSelf.context.account.id)) {
                     return .none
                 }
                 
@@ -8452,6 +8452,9 @@ public final class ChatControllerImpl: TelegramBaseController, ChatController, G
     }
     
     func canManagePin() -> Bool {
+        guard FdbFeatureFlags.shared.snapshot(for: self.context.account.id).allowPinMessages else {
+            return false
+        }
         guard let peer = self.presentationInterfaceState.renderedPeer?.peer else {
             return false
         }
@@ -9284,22 +9287,34 @@ public final class ChatControllerImpl: TelegramBaseController, ChatController, G
         return .single(false)
     }
     
-    func sendMessages(_ messages: [EnqueueMessage], media: Bool = false, postpone: Bool = false, commit: Bool = false, presentSchedulePickerInOverlay: Bool = false) {
+    func fdbValidateAndNormalizeOutgoingMessages(_ messages: [EnqueueMessage], scheduleTime: Int32? = nil) -> [EnqueueMessage]? {
         let fdbFlags = FdbFeatureFlags.shared.snapshot(for: self.context.account.id)
         func presentFdbBlocked(_ text: String) {
             let presentationData = self.context.sharedContext.currentPresentationData.with { $0 }
             self.present(UndoOverlayController(presentationData: presentationData, content: .banned(text: text), elevatedLayout: false, animateInAsReplacement: false, action: { _ in return false }), in: .window(.root))
         }
 
+        if case let .customChatContents(customChatContents) = self.subject {
+            if case .quickReplyMessageInput = customChatContents.kind, !fdbFlags.allowQuickReplies {
+                presentFdbBlocked("管理员已关闭快捷回复功能。")
+                return nil
+            }
+        }
+
+        if scheduleTime != nil && !fdbFlags.allowScheduledMessages {
+            presentFdbBlocked("管理员已关闭定时消息功能。")
+            return nil
+        }
+
         if case .scheduledMessages = self.presentationInterfaceState.subject, !fdbFlags.allowScheduledMessages {
             presentFdbBlocked("管理员已关闭定时消息功能。")
-            return
+            return nil
         }
 
         if let peerId = self.chatLocation.peerId {
             if peerId == self.context.account.peerId && !fdbFlags.allowSavedMessages {
                 presentFdbBlocked("管理员已关闭收藏夹功能。")
-                return
+                return nil
             }
             if peerId.namespace == Namespaces.Peer.CloudUser && peerId != self.context.account.peerId && !fdbFlags.allowStrangerDm && !fdbFlags.isAdmin {
                 if let user = self.presentationInterfaceState.renderedPeer?.chatMainPeer as? TelegramUser,
@@ -9308,7 +9323,7 @@ public final class ChatControllerImpl: TelegramBaseController, ChatController, G
                    !user.flags.contains(.isVerified),
                    self.presentationInterfaceState.contactStatus?.canAddContact == true {
                     presentFdbBlocked("管理员已禁止向非联系人发送私聊消息。")
-                    return
+                    return nil
                 }
             }
         }
@@ -9318,13 +9333,13 @@ public final class ChatControllerImpl: TelegramBaseController, ChatController, G
         for message in messages {
             switch message {
             case let .forward(_, _, _, attributes, _):
-                if !fdbFlags.allowForward {
+                if !fdbFlags.allowForward || fdbFlags.globalProtectContent {
                     presentFdbBlocked("管理员已关闭消息转发功能。")
-                    return
+                    return nil
                 }
                 if !fdbFlags.allowScheduledMessages && attributes.contains(where: { $0 is OutgoingScheduleInfoMessageAttribute }) {
                     presentFdbBlocked("管理员已关闭定时消息功能。")
-                    return
+                    return nil
                 }
                 if !fdbFlags.allowMessageEffects {
                     normalizedMessages.append(message.withUpdatedAttributes { attrs in
@@ -9333,104 +9348,138 @@ public final class ChatControllerImpl: TelegramBaseController, ChatController, G
                 } else {
                     normalizedMessages.append(message)
                 }
-            case let .message(text, attributes, _, mediaReference, _, _, _, _, _, _):
+            case let .message(text, attributes, inlineStickers, mediaReference, threadId, replyToMessageId, replyToStoryId, localGroupingKey, correlationId, bubbleUpEmojiOrStickersets):
                 if !fdbFlags.allowScheduledMessages && attributes.contains(where: { $0 is OutgoingScheduleInfoMessageAttribute }) {
                     presentFdbBlocked("管理员已关闭定时消息功能。")
-                    return
+                    return nil
+                }
+                if !fdbFlags.allowAutoDelete && attributes.contains(where: { $0 is AutoremoveTimeoutMessageAttribute }) {
+                    presentFdbBlocked("管理员已关闭阅后即焚与自动删除功能。")
+                    return nil
                 }
                 if !fdbFlags.allowDiceGames {
                     let trimmedEmoji = text.trimmingCharacters(in: .whitespacesAndNewlines)
-                    if ["🎲", "🎯", "🏀", "⚽", "🎳", "🎰"].contains(trimmedEmoji) {
+                    if ["🎲", "🎯", "🏀", "⚽", "⚽️", "🎳", "🎰"].contains(trimmedEmoji) {
                         presentFdbBlocked("管理员已关闭骰子与随机小游戏功能。")
-                        return
+                        return nil
                     }
                 }
                 if let media = mediaReference?.media {
                     if media is TelegramMediaImage {
                         if !fdbFlags.allowSendImage {
                             presentFdbBlocked("管理员已关闭发送图片功能。")
-                            return
+                            return nil
                         }
                     } else if media is TelegramMediaDice {
                         if !fdbFlags.allowDiceGames {
                             presentFdbBlocked("管理员已关闭骰子与随机小游戏功能。")
-                            return
+                            return nil
                         }
                     } else if media is TelegramMediaPoll {
                         if !fdbFlags.allowCreatePoll {
                             presentFdbBlocked("管理员已关闭发起投票功能。")
-                            return
+                            return nil
                         }
                     } else if media is TelegramMediaTodo {
                         if !fdbFlags.allowTodoLists {
                             presentFdbBlocked("管理员已关闭待办清单功能。")
-                            return
+                            return nil
+                        }
+                    } else if media is TelegramMediaMap {
+                        if !fdbFlags.allowLocationShare {
+                            presentFdbBlocked("管理员已关闭发送位置功能。")
+                            return nil
+                        }
+                    } else if media is TelegramMediaContact {
+                        if !fdbFlags.allowContactShare {
+                            presentFdbBlocked("管理员已关闭分享名片功能。")
+                            return nil
                         }
                     } else if let file = media as? TelegramMediaFile {
                         if file.isVoice {
                             if !fdbFlags.allowSendVoice {
                                 presentFdbBlocked("管理员已关闭发送语音消息功能。")
-                                return
+                                return nil
                             }
-                        } else if file.isSticker || file.isAnimated {
+                        } else if file.isSticker || file.isAnimated || file.isAnimatedSticker || file.isVideoSticker {
                             if !fdbFlags.allowStickersAndGif {
                                 presentFdbBlocked("管理员已关闭发送贴纸与动图功能。")
-                                return
+                                return nil
                             }
                         } else if file.isInstantVideo {
                             if !fdbFlags.allowVideoNotes {
                                 presentFdbBlocked("管理员已关闭发送视频消息功能。")
-                                return
+                                return nil
                             }
                         } else if file.isVideo {
                             if !fdbFlags.allowSendVideo {
                                 presentFdbBlocked("管理员已关闭发送视频功能。")
-                                return
+                                return nil
                             }
-                        } else if file.mimeType.hasPrefix("image/") {
+                        } else if file.mimeType.lowercased().hasPrefix("image/") {
                             if !fdbFlags.allowSendImage {
                                 presentFdbBlocked("管理员已关闭发送图片功能。")
-                                return
+                                return nil
                             }
                             if !fdbFlags.allowSendOriginalImage {
                                 presentFdbBlocked("管理员已关闭发送原图功能。")
-                                return
+                                return nil
                             }
                         } else if !fdbFlags.allowSendFile {
                             presentFdbBlocked("管理员已关闭发送文件功能。")
-                            return
+                            return nil
                         }
                     }
                 }
                 if !fdbFlags.allowLinkPreview || !fdbFlags.allowMessageEffects {
-                    normalizedMessages.append(message.withUpdatedAttributes { attributes in
-                        var updated = attributes
-                        if !fdbFlags.allowMessageEffects {
-                            updated = updated.filter { !($0 is EffectMessageAttribute) }
+                    var updatedAttributes = attributes
+                    if !fdbFlags.allowMessageEffects {
+                        updatedAttributes = updatedAttributes.filter { !($0 is EffectMessageAttribute) }
+                    }
+                    var updatedMediaReference = mediaReference
+                    if !fdbFlags.allowLinkPreview {
+                        updatedAttributes = updatedAttributes.filter { !($0 is WebpagePreviewMessageAttribute) }
+                        if updatedMediaReference?.media is TelegramMediaWebpage {
+                            updatedMediaReference = nil
                         }
-                        if !fdbFlags.allowLinkPreview {
-                            var found = false
-                            for i in 0 ..< updated.count {
-                                if let contentInfo = updated[i] as? OutgoingContentInfoMessageAttribute {
-                                    var flags = contentInfo.flags
-                                    flags.insert(.disableLinkPreviews)
-                                    updated[i] = contentInfo.withUpdatedFlags(flags)
-                                    found = true
-                                    break
-                                }
-                            }
-                            if !found {
-                                updated.append(OutgoingContentInfoMessageAttribute(flags: [.disableLinkPreviews]))
+                        var found = false
+                        for i in 0 ..< updatedAttributes.count {
+                            if let contentInfo = updatedAttributes[i] as? OutgoingContentInfoMessageAttribute {
+                                var flags = contentInfo.flags
+                                flags.insert(.disableLinkPreviews)
+                                updatedAttributes[i] = contentInfo.withUpdatedFlags(flags)
+                                found = true
+                                break
                             }
                         }
-                        return updated
-                    })
+                        if !found {
+                            updatedAttributes.append(OutgoingContentInfoMessageAttribute(flags: [.disableLinkPreviews]))
+                        }
+                    }
+                    normalizedMessages.append(.message(
+                        text: text,
+                        attributes: updatedAttributes,
+                        inlineStickers: inlineStickers,
+                        mediaReference: updatedMediaReference,
+                        threadId: threadId,
+                        replyToMessageId: replyToMessageId,
+                        replyToStoryId: replyToStoryId,
+                        localGroupingKey: localGroupingKey,
+                        correlationId: correlationId,
+                        bubbleUpEmojiOrStickersets: bubbleUpEmojiOrStickersets
+                    ))
                 } else {
                     normalizedMessages.append(message)
                 }
             }
         }
-        let messages = normalizedMessages
+        return normalizedMessages
+    }
+
+    func sendMessages(_ messages: [EnqueueMessage], media: Bool = false, postpone: Bool = false, commit: Bool = false, presentSchedulePickerInOverlay: Bool = false) {
+        guard let messages = self.fdbValidateAndNormalizeOutgoingMessages(messages) else {
+            return
+        }
 
         if case let .customChatContents(customChatContents) = self.subject {
             customChatContents.enqueueMessages(messages: messages)

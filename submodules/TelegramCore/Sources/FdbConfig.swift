@@ -1405,6 +1405,13 @@ public final class FdbFeatureFlags: @unchecked Sendable {
         return snap
     }
 
+    public func existingSnapshot(for accountId: AccountRecordId) -> Snapshot? {
+        self.lock.lock()
+        let snap = self.accountSnapshots[accountId]
+        self.lock.unlock()
+        return snap
+    }
+
     public func setActiveAccount(_ accountId: AccountRecordId?) {
         self.lock.lock()
         let changed = self.activeAccountId != accountId
@@ -1449,9 +1456,7 @@ public final class FdbFeatureFlags: @unchecked Sendable {
                     if self.activeAccountId == nil {
                         self.activeAccountId = accountId
                     }
-                    if self.activeAccountId == accountId {
-                        shouldNotify = true
-                    }
+                    shouldNotify = true
                 }
             } else {
                 if self.defaultSnapshot != parsed {
@@ -1477,9 +1482,7 @@ public final class FdbFeatureFlags: @unchecked Sendable {
                     existing.voiceCallPolicy = ""
                     existing.directUpload = defaultDirectUpload
                     self.accountSnapshots[accountId] = existing
-                    if self.activeAccountId == accountId {
-                        shouldNotify = true
-                    }
+                    shouldNotify = true
                 }
             } else if self.defaultSnapshot.isAdmin || !self.defaultSnapshot.adminInviteCode.isEmpty || !self.defaultSnapshot.miniappInsecureHosts.isEmpty || !self.defaultSnapshot.miniappRoutes.isEmpty || self.defaultSnapshot.mediaCdnBaseUrl != nil || !self.defaultSnapshot.mediaCdnUrls.isEmpty || !self.defaultSnapshot.voiceCallPolicy.isEmpty || self.defaultSnapshot.directUpload != defaultDirectUpload {
                 self.defaultSnapshot.isAdmin = false

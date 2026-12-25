@@ -237,8 +237,14 @@ private func updatedContextQueryResultStateForQuery(context: AccountContext, pee
                 )) })
             }
         
-            var shortcuts: Signal<[ShortcutMessageList.Item], NoError> = .single([])
+            let canUseQuickReplies: Bool
             if FdbFeatureFlags.shared.snapshot(for: context.account.id).allowQuickReplies, chatSubjectOffersQuickReplies(subject), let user = peer as? TelegramUser, user.botInfo == nil {
+                canUseQuickReplies = true
+            } else {
+                canUseQuickReplies = false
+            }
+            var shortcuts: Signal<[ShortcutMessageList.Item], NoError> = .single([])
+            if canUseQuickReplies {
                 context.account.viewTracker.keepQuickRepliesApproximatelyUpdated()
                 
                 shortcuts = context.engine.accountData.shortcutMessageList(onlyRemote: true)
@@ -272,7 +278,7 @@ private func updatedContextQueryResultStateForQuery(context: AccountContext, pee
                 return { _ in return .commands(ChatInputQueryCommandsResult(
                     commands: sortedCommands,
                     accountPeer: accountPeer,
-                    hasShortcuts: !shortcuts.isEmpty,
+                    hasShortcuts: !shortcuts.isEmpty || (canUseQuickReplies && sortedCommands.isEmpty && normalizedQuery.isEmpty),
                     query: normalizedQuery
                 )) }
             }

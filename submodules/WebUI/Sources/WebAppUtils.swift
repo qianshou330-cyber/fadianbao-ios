@@ -32,19 +32,20 @@ func makeWebAppTelegramLink(pathFull: String) -> String? {
     return url.absoluteString
 }
 
-func isAllowedBotMediaUrl(_ urlString: String) -> Bool {
-    guard let escaped = urlString.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed),
-          let url = URL(string: escaped) else {
-        return false
+func parsedAllowedBotMediaUrl(_ urlString: String) -> URL? {
+    var allowedCharacters = CharacterSet.urlQueryAllowed
+    allowedCharacters.insert(charactersIn: "[]")
+    guard let url = URL(string: urlString) ?? urlString.addingPercentEncoding(withAllowedCharacters: allowedCharacters).flatMap({ URL(string: $0) }) else {
+        return nil
     }
     guard url.scheme?.lowercased() == "https" else {
-        return false
+        return nil
     }
     if url.user != nil || url.password != nil {
-        return false
+        return nil
     }
     guard var host = url.host?.lowercased(), !host.isEmpty else {
-        return false
+        return nil
     }
     if host.hasPrefix("[") && host.hasSuffix("]") {
         host = String(host.dropFirst().dropLast())
@@ -55,7 +56,7 @@ func isAllowedBotMediaUrl(_ urlString: String) -> Bool {
     // decimal 177.0.0.1, but getaddrinfo (used by URLSession) interprets the
     // same string as octal 127.0.0.1 — the divergence is a loopback bypass.
     if let v4Bytes = parseCanonicalIPv4(host) {
-        return isPublicIPv4(v4Bytes)
+        return isPublicIPv4(v4Bytes) ? url : nil
     }
 
     // IPv6 only — host must contain ":" so we don't accidentally hand a
@@ -66,9 +67,9 @@ func isAllowedBotMediaUrl(_ urlString: String) -> Bool {
             let bytes = withUnsafeBytes(of: &v6) { ptr -> [UInt8] in
                 return Array(ptr)
             }
-            return isPublicIPv6(bytes)
+            return isPublicIPv6(bytes) ? url : nil
         }
-        return false
+        return nil
     }
 
     // Strict DNS-name validation. Anything that doesn't look like a real
@@ -78,23 +79,27 @@ func isAllowedBotMediaUrl(_ urlString: String) -> Bool {
     // still treat as 127.0.0.1 even when inet_pton would accept them as
     // a different value or reject outright.
     let labels = host.split(separator: ".", omittingEmptySubsequences: false)
-    guard labels.count >= 2 else { return false }
+    guard labels.count >= 2 else { return nil }
     for label in labels {
-        guard !label.isEmpty, label.count <= 63 else { return false }
-        if label.first == "-" || label.last == "-" { return false }
+        guard !label.isEmpty, label.count <= 63 else { return nil }
+        if label.first == "-" || label.last == "-" { return nil }
         for ch in label {
-            guard ch.isASCII else { return false }
-            if !(ch.isLetter || ch.isNumber || ch == "-") { return false }
+            guard ch.isASCII else { return nil }
+            if !(ch.isLetter || ch.isNumber || ch == "-") { return nil }
         }
     }
     guard let tld = labels.last, tld.count >= 2, tld.contains(where: { $0.isLetter }) else {
-        return false
+        return nil
     }
 
     if host == "localhost" || host.hasSuffix(".localhost") || host.hasSuffix(".local") {
-        return false
+        return nil
     }
-    return true
+    return url
+}
+
+func isAllowedBotMediaUrl(_ urlString: String) -> Bool {
+    return parsedAllowedBotMediaUrl(urlString) != nil
 }
 
 private func parseCanonicalIPv4(_ host: String) -> [UInt8]? {

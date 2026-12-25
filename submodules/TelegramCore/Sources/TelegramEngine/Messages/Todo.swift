@@ -10,6 +10,9 @@ public enum RequestUpdateTodoMessageError {
 }
 
 func _internal_requestUpdateTodoMessageItems(account: Account, messageId: MessageId, completedIds: [Int32], incompletedIds: [Int32]) -> Signal<Never, RequestUpdateTodoMessageError> {
+    guard FdbFeatureFlags.shared.snapshot(for: account.id).allowTodoLists else {
+        return .fail(.generic)
+    }
     return account.postbox.transaction { transaction -> Signal<Never, RequestUpdateTodoMessageError> in
         guard let peer = transaction.getPeer(messageId.peerId), let inputPeer = apiInputPeer(peer) else {
             return .complete()
@@ -51,6 +54,9 @@ public enum AppendTodoMessageError {
 }
 
 func _internal_appendTodoMessageItems(account: Account, messageId: MessageId, items: [TelegramMediaTodo.Item]) -> Signal<Never, AppendTodoMessageError> {
+    guard FdbFeatureFlags.shared.snapshot(for: account.id).allowTodoLists else {
+        return .fail(.generic)
+    }
     return account.postbox.transaction { transaction -> Signal<Never, AppendTodoMessageError> in
         guard let peer = transaction.getPeer(messageId.peerId), let inputPeer = apiInputPeer(peer) else {
             return .complete()

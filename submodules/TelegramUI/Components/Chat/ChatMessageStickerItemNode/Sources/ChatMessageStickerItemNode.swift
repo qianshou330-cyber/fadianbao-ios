@@ -594,7 +594,7 @@ public class ChatMessageStickerItemNode: ChatMessageItemView {
                     }
                 }
                 
-                if item.associatedData.isCopyProtectionEnabled || item.message.isCopyProtected() {
+                if item.associatedData.isCopyProtectionEnabled || item.message.isCopyProtected(accountId: item.context.account.id) {
                     if hasCommentButton(item: item) {
                     } else {
                         needsShareButton = false

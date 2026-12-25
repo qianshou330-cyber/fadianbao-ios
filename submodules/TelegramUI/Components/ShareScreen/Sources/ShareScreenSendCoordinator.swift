@@ -277,7 +277,7 @@ final class ShareScreenSendCoordinator {
             return false
         case let .messages(messages):
             for message in messages {
-                if message.isCopyProtected() { return true }
+                if message.isCopyProtected(accountId: self.context.account.id) { return true }
                 if !message.text.isEmpty && banned(.banSendText) { return true }
                 for media in message.media {
                     if media is TelegramMediaImage && banned(.banSendPhotos) { return true }

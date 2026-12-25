@@ -6,6 +6,58 @@ import MapKit
 import AccountContext
 import UrlEscaping
 
+private func fdbIsOutOfChina(lat: Double, lon: Double) -> Bool {
+    return lon < 72.004 || lon > 137.8347 || lat < 0.8293 || lat > 55.8271
+}
+
+private func fdbTransformLat(_ x: Double, _ y: Double) -> Double {
+    var ret = -100.0 + 2.0 * x + 3.0 * y + 0.2 * y * y + 0.1 * x * y + 0.2 * sqrt(abs(x))
+    ret += (20.0 * sin(6.0 * x * Double.pi) + 20.0 * sin(2.0 * x * Double.pi)) * 2.0 / 3.0
+    ret += (20.0 * sin(y * Double.pi) + 40.0 * sin(y / 3.0 * Double.pi)) * 2.0 / 3.0
+    ret += (160.0 * sin(y / 12.0 * Double.pi) + 320.0 * sin(y * Double.pi / 30.0)) * 2.0 / 3.0
+    return ret
+}
+
+private func fdbTransformLon(_ x: Double, _ y: Double) -> Double {
+    var ret = 300.0 + x + 2.0 * y + 0.1 * x * x + 0.1 * x * y + 0.1 * sqrt(abs(x))
+    ret += (20.0 * sin(6.0 * x * Double.pi) + 20.0 * sin(2.0 * x * Double.pi)) * 2.0 / 3.0
+    ret += (20.0 * sin(x * Double.pi) + 40.0 * sin(x / 3.0 * Double.pi)) * 2.0 / 3.0
+    ret += (150.0 * sin(x / 12.0 * Double.pi) + 300.0 * sin(x / 30.0 * Double.pi)) * 2.0 / 3.0
+    return ret
+}
+
+private func fdbWgs84ToGcj02(lat: Double, lon: Double) -> (lat: Double, lon: Double) {
+    if fdbIsOutOfChina(lat: lat, lon: lon) {
+        return (lat, lon)
+    }
+    let a = 6378245.0
+    let ee = 0.00669342162296594323
+    var dLat = fdbTransformLat(lon - 105.0, lat - 35.0)
+    var dLon = fdbTransformLon(lon - 105.0, lat - 35.0)
+    let radLat = lat / 180.0 * Double.pi
+    var magic = sin(radLat)
+    magic = 1.0 - ee * magic * magic
+    let sqrtMagic = sqrt(magic)
+    dLat = (dLat * 180.0) / ((a * (1.0 - ee)) / (magic * sqrtMagic) * Double.pi)
+    dLon = (dLon * 180.0) / (a / sqrtMagic * cos(radLat) * Double.pi)
+    return (lat + dLat, lon + dLon)
+}
+
+private func fdbGcj02ToBd09(lat: Double, lon: Double) -> (lat: Double, lon: Double) {
+    let xPi = Double.pi * 3000.0 / 180.0
+    let z = sqrt(lon * lon + lat * lat) + 0.00002 * sin(lat * xPi)
+    let theta = atan2(lat, lon) + 0.000003 * cos(lon * xPi)
+    return (z * sin(theta) + 0.006, z * cos(theta) + 0.0065)
+}
+
+private func fdbWgs84ToBd09(lat: Double, lon: Double) -> (lat: Double, lon: Double) {
+    if fdbIsOutOfChina(lat: lat, lon: lon) {
+        return (lat, lon)
+    }
+    let gcj = fdbWgs84ToGcj02(lat: lat, lon: lon)
+    return fdbGcj02ToBd09(lat: gcj.lat, lon: gcj.lon)
+}
+
 public enum OpenInItem {
     case url(url: String)
     case location(location: TelegramMediaMap, directions: OpenInLocationDirections?)
@@ -215,13 +267,71 @@ private func allOpenInOptions(context: AccountContext, item: OpenInItem) -> [Ope
             if directions == nil {
                 if let venue = location.venue, let venueId = venue.id, let provider = venue.provider, provider == "foursquare" {
                     options.append(OpenInOption(identifier: "foursquare", application: .other(title: "Foursquare", identifier: 306934924, scheme: "foursquare", store: nil), action: {
-                        return .openUrl(url: "foursquare://venues/\(venueId)")
+                        let encodedVenueId = venueId.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? ""
+                        return .openUrl(url: "foursquare://venues/\(encodedVenueId)")
                     }))
                 }
             }
             
             options.append(OpenInOption(identifier: "appleMaps", application: .maps, action: {
                 return .openLocation(latitude: lat, longitude: lon, directions: directions)
+            }))
+
+            let rawPlaceName = (location.venue?.title.isEmpty == false ? location.venue?.title : nil) ?? "位置"
+            let encodedPlaceName = rawPlaceName.addingPercentEncoding(withAllowedCharacters: .urlQueryValueAllowed) ?? ""
+            let gcj = fdbWgs84ToGcj02(lat: lat, lon: lon)
+            let bd = fdbWgs84ToBd09(lat: lat, lon: lon)
+            let baiduCoordType = fdbIsOutOfChina(lat: lat, lon: lon) ? "wgs84" : "bd09ll"
+
+            options.append(OpenInOption(identifier: "amap", application: .other(title: "高德地图", identifier: 461703208, scheme: "iosamap", store: "cn"), action: {
+                if let directions = directions {
+                    let t: Int
+                    switch directions {
+                        case .driving:
+                            t = 0
+                        case .transit:
+                            t = 1
+                        case .walking:
+                            t = 2
+                    }
+                    return .openUrl(url: "iosamap://path?sourceApplication=FaDianBao&dlat=\(gcj.lat)&dlon=\(gcj.lon)&dname=\(encodedPlaceName)&dev=0&t=\(t)")
+                } else {
+                    return .openUrl(url: "iosamap://viewMap?sourceApplication=FaDianBao&poiname=\(encodedPlaceName)&lat=\(gcj.lat)&lon=\(gcj.lon)&dev=0")
+                }
+            }))
+
+            options.append(OpenInOption(identifier: "baiduMaps", application: .other(title: "百度地图", identifier: 452186370, scheme: "baidumap", store: "cn"), action: {
+                if let directions = directions {
+                    let mode: String
+                    switch directions {
+                        case .driving:
+                            mode = "driving"
+                        case .transit:
+                            mode = "transit"
+                        case .walking:
+                            mode = "walking"
+                    }
+                    return .openUrl(url: "baidumap://map/direction?destination=name:\(encodedPlaceName)%7Clatlng:\(bd.lat),\(bd.lon)&coord_type=\(baiduCoordType)&mode=\(mode)&src=ios.fadianbao.app")
+                } else {
+                    return .openUrl(url: "baidumap://map/marker?location=\(bd.lat),\(bd.lon)&title=\(encodedPlaceName)&coord_type=\(baiduCoordType)&src=ios.fadianbao.app")
+                }
+            }))
+
+            options.append(OpenInOption(identifier: "tencentMaps", application: .other(title: "腾讯地图", identifier: 481623196, scheme: "qqmap", store: "cn"), action: {
+                if let directions = directions {
+                    let type: String
+                    switch directions {
+                        case .driving:
+                            type = "drive"
+                        case .transit:
+                            type = "bus"
+                        case .walking:
+                            type = "walk"
+                    }
+                    return .openUrl(url: "qqmap://map/routeplan?type=\(type)&to=\(encodedPlaceName)&tocoord=\(gcj.lat),\(gcj.lon)&referer=FaDianBao")
+                } else {
+                    return .openUrl(url: "qqmap://map/marker?marker=coord:\(gcj.lat),\(gcj.lon);title:\(encodedPlaceName)&referer=FaDianBao")
+                }
             }))
         
             options.append(OpenInOption(identifier: "googleMaps", application: .other(title: "Google Maps", identifier: 585027354, scheme: "comgooglemaps-x-callback", store: nil), action: {
@@ -236,12 +346,14 @@ private func allOpenInOptions(context: AccountContext, item: OpenInItem) -> [Ope
                         case .transit:
                             directionsMode = "transit"
                     }
-                    return .openUrl(url: "comgooglemaps-x-callback://?daddr=\(coordinates)&directionsmode=\(directionsMode)&x-success=telegram://?resume=true&x-source=Telegram")
+                    return .openUrl(url: "comgooglemaps-x-callback://?daddr=\(coordinates)&directionsmode=\(directionsMode)&x-success=fdb://?resume=true&x-source=FaDianBao")
                 } else {
                     if let venue = location.venue, let venueId = venue.id, let provider = venue.provider, provider == "gplaces" {
-                        return .openUrl(url: "https://www.google.com/maps/search/?api=1&query=\(venue.address ?? "")&query_place_id=\(venueId)")
+                        let encodedAddress = (venue.address ?? "").addingPercentEncoding(withAllowedCharacters: .urlQueryValueAllowed) ?? ""
+                        let encodedVenueId = venueId.addingPercentEncoding(withAllowedCharacters: .urlQueryValueAllowed) ?? ""
+                        return .openUrl(url: "https://www.google.com/maps/search/?api=1&query=\(encodedAddress)&query_place_id=\(encodedVenueId)")
                     } else {
-                        return .openUrl(url: "comgooglemaps-x-callback://?center=\(coordinates)&q=\(coordinates)&x-success=telegram://?resume=true&x-source=Telegram")
+                        return .openUrl(url: "comgooglemaps-x-callback://?center=\(coordinates)&q=\(coordinates)&x-success=fdb://?resume=true&x-source=FaDianBao")
                     }
                 }
             }))
@@ -274,11 +386,11 @@ private func allOpenInOptions(context: AccountContext, item: OpenInItem) -> [Ope
                 } else {
                     dropoffAddress = ""
                 }
-                return .openUrl(url: "uber://?client_id=&action=setPickup&pickup=my_location&dropoff[latitude]=\(lat)&dropoff[longitude]=\(lon)&dropoff[nickname]=\(dropoffName)&dropoff[formatted_address]=\(dropoffAddress)")
+                return .openUrl(url: "uber://?client_id=&action=setPickup&pickup=my_location&dropoff%5Blatitude%5D=\(lat)&dropoff%5Blongitude%5D=\(lon)&dropoff%5Bnickname%5D=\(dropoffName)&dropoff%5Bformatted_address%5D=\(dropoffAddress)")
             }))
             
             options.append(OpenInOption(identifier: "lyft", application: .other(title: "Lyft", identifier: 529379082, scheme: "lyft", store: nil), action: {
-                return .openUrl(url: "lyft://ridetype?id=lyft&destination[latitude]=\(lat)&destination[longitude]=\(lon)")
+                return .openUrl(url: "lyft://ridetype?id=lyft&destination%5Blatitude%5D=\(lat)&destination%5Blongitude%5D=\(lon)")
             }))
             
             if let _ = directions {
@@ -320,9 +432,9 @@ private func allOpenInOptions(context: AccountContext, item: OpenInItem) -> [Ope
                     } else {
                         destName = ""
                     }
-                    return .openUrl(url: "moovit://directions?dest_lat=\(lat)&dest_lon=\(lon)&dest_name=\(destName)&partner_id=Telegram")
+                    return .openUrl(url: "moovit://directions?dest_lat=\(lat)&dest_lon=\(lon)&dest_name=\(destName)&partner_id=FaDianBao")
                 } else {
-                    return .openUrl(url: "moovit://nearby?lat=\(lat)&lon=\(lon)&partner_id=Telegram")
+                    return .openUrl(url: "moovit://nearby?lat=\(lat)&lon=\(lon)&partner_id=FaDianBao")
                 }
             }))
         

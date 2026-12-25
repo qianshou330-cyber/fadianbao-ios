@@ -583,13 +583,20 @@ public final class TelegramRootController: NavigationController, TelegramRootCon
                         guard let self else { return }
                         if screen == "stickers_panel_local" || screen == "custom_emoji_panel" {
                             let beginWithEmoji = (screen == "custom_emoji_panel")
+                            let targetTabId = beginWithEmoji ? "emoji" : "stickers"
                             DispatchQueue.main.asyncAfter(deadline: .now() + 1.2) { [weak self, weak chatController] in
                                 if let chatImpl = chatController as? ChatControllerImpl {
                                     chatImpl.chatDisplayNode.openStickers(beginWithEmoji: beginWithEmoji)
+                                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) { [weak chatImpl] in
+                                        chatImpl?.chatDisplayNode.fdbSelectEntityKeyboardTab(targetTabId)
+                                    }
+                                    DispatchQueue.main.asyncAfter(deadline: .now() + 1.3) { [weak chatImpl] in
+                                        chatImpl?.chatDisplayNode.fdbSelectEntityKeyboardTab(targetTabId)
+                                    }
                                 } else {
                                     chatController?.activateInput(type: .entityInput)
                                 }
-                                self?.fdbSimSignalReady(screen: screen, settle: 2.6)
+                                self?.fdbSimSignalReady(screen: screen, settle: 2.8)
                             }
                         } else if screen == "chat_in_search" {
                             DispatchQueue.main.asyncAfter(deadline: .now() + 1.0) { [weak self, weak chatController] in
@@ -1004,16 +1011,18 @@ public final class TelegramRootController: NavigationController, TelegramRootCon
                 }
                 self.popToRoot(animated: false)
                 self.openChats()
-                DispatchQueue.main.asyncAfter(deadline: .now() + 0.8) { [weak self] in
-                    guard let self else { return }
-                    self.chatListController?.scrollToStories(peerId: nil)
-                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { [weak self] in
+                for delay in [0.8, 1.8, 2.8, 3.8] {
+                    DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [weak self] in
                         guard let self else { return }
                         self.chatListController?.scrollToStories(peerId: nil)
-                        let fdbFlags = FdbFeatureFlags.shared.snapshot(for: self.context.account.id)
-                        Logger.shared.log("FdbSim", "stories_ribbon allowStories=\(fdbFlags.allowStories) storyMaxVideoSec=\(Int(fdbFlags.storyMaxVideoSec)) defaultNoForwards=\(fdbFlags.defaultStoryNoForwards)")
-                        self.fdbSimSignalReady(screen: screen, settle: 1.5)
                     }
+                }
+                DispatchQueue.main.asyncAfter(deadline: .now() + 4.3) { [weak self] in
+                    guard let self else { return }
+                    self.chatListController?.scrollToStories(peerId: nil)
+                    let fdbFlags = FdbFeatureFlags.shared.snapshot(for: self.context.account.id)
+                    Logger.shared.log("FdbSim", "stories_ribbon allowStories=\(fdbFlags.allowStories) storyMaxVideoSec=\(Int(fdbFlags.storyMaxVideoSec)) defaultNoForwards=\(fdbFlags.defaultStoryNoForwards)")
+                    self.fdbSimSignalReady(screen: screen, settle: 1.5)
                 }
             }
         case "stories_my_grid":

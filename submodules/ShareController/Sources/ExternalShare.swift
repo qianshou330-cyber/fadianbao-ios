@@ -102,9 +102,9 @@ private func collectExternalShareItems(strings: PresentationStrings, dateTimeFor
                                 if let value = file.fileName {
                                     fileName = value
                                 } else if file.isVideo {
-                                    fileName = "telegram_video.mp4"
+                                    fileName = "fdb_video.mp4"
                                 } else if file.isVoice {
-                                    fileName = "telegram_audio.ogg"
+                                    fileName = "fdb_audio.ogg"
                                 } else {
                                     fileName = "file"
                                 }

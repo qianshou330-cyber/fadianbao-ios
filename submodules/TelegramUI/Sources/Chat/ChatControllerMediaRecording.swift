@@ -841,7 +841,11 @@ extension ChatControllerImpl {
                 return
             }
             
-            let _ = (enqueueMessages(account: self.context.account, peerId: peerId, messages: transformedMessages)
+            guard let validatedMessages = self.fdbValidateAndNormalizeOutgoingMessages(transformedMessages, scheduleTime: scheduleTime) else {
+                return
+            }
+            
+            let _ = (enqueueMessages(account: self.context.account, peerId: peerId, messages: validatedMessages)
             |> deliverOnMainQueue).startStandalone(next: { [weak self] _ in
                 if let strongSelf = self, strongSelf.presentationInterfaceState.subject != .scheduledMessages {
                     strongSelf.chatDisplayNode.historyNode.scrollToEndOfHistory()
@@ -850,6 +854,12 @@ extension ChatControllerImpl {
             
             donateSendMessageIntent(account: self.context.account, sharedContext: self.context.sharedContext, intentContext: .chat, peerIds: [peerId])
         case .video:
+            let fdbFlags = FdbFeatureFlags.shared.snapshot(for: self.context.account.id)
+            if !fdbFlags.allowVideoNotes {
+                let presentationData = self.context.sharedContext.currentPresentationData.with { $0 }
+                self.present(UndoOverlayController(presentationData: presentationData, content: .banned(text: "管理员已关闭发送视频消息功能。"), elevatedLayout: false, animateInAsReplacement: false, action: { _ in return false }), in: .window(.root))
+                return
+            }
             guard let videoRecorderValue = self.videoRecorderValue else {
                 return
             }

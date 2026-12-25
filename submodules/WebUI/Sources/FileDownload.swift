@@ -162,7 +162,7 @@ final class FileDownload: NSObject, URLSessionDownloadDelegate {
     
     static func getFileSize(url: String) -> Signal<Int64?, NoError> {
         if #available(iOS 13.0, *) {
-            guard isAllowedBotMediaUrl(url), let parsedUrl = URL(string: url) else {
+            guard let parsedUrl = parsedAllowedBotMediaUrl(url) else {
                 return .single(nil)
             }
             var request = URLRequest(url: parsedUrl)

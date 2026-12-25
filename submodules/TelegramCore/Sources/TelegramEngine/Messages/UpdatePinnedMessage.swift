@@ -15,6 +15,9 @@ public enum PinnedMessageUpdate {
 }
 
 func _internal_requestUpdatePinnedMessage(account: Account, peerId: PeerId, update: PinnedMessageUpdate) -> Signal<Void, UpdatePinnedMessageError> {
+    guard FdbFeatureFlags.shared.snapshot(for: account.id).allowPinMessages else {
+        return .fail(.generic)
+    }
     return account.postbox.transaction { transaction -> (Peer?, CachedPeerData?) in
         return (transaction.getPeer(peerId), transaction.getPeerCachedData(peerId: peerId))
     }
@@ -111,6 +114,9 @@ func _internal_requestUpdatePinnedMessage(account: Account, peerId: PeerId, upda
 }
 
 func _internal_requestUnpinAllMessages(account: Account, peerId: PeerId, threadId: Int64?) -> Signal<Never, UpdatePinnedMessageError> {
+    guard FdbFeatureFlags.shared.snapshot(for: account.id).allowPinMessages else {
+        return .fail(.generic)
+    }
     return account.postbox.transaction { transaction -> (Peer?, Peer?, CachedPeerData?) in
         let peer = transaction.getPeer(peerId)
         var subPeer: Peer?

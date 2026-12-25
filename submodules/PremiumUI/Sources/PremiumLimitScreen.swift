@@ -1884,31 +1884,64 @@ public class PremiumLimitScreen: ViewControllerComponentContainer {
     
     private let hapticFeedback = HapticFeedback()
     
+    private static func fdbNoticeContent(for subject: Subject, count: Int32) -> (title: String, message: String) {
+        switch subject {
+        case .folders:
+            return ("已达当前上限", "已达当前对话分组数量上限（上限：\(count) 个）。")
+        case .chatsPerFolder:
+            return ("已达当前上限", "已达单个分组内对话数量上限（上限：\(count) 个）。")
+        case .pins, .pinnedSavedPeers:
+            return ("已达当前上限", "已达当前置顶对话数量上限（上限：\(count) 个）。")
+        case .files:
+            return ("已达当前上限", "文件大小超出当前允许上限。")
+        case .accounts:
+            return ("已达当前上限", "已达当前登录账号数量上限（上限：\(count) 个）。")
+        case .linksPerSharedFolder, .membershipInSharedFolders:
+            return ("已达当前上限", "已达当前共享分组链接数量上限（上限：\(count) 个）。")
+        case .channels:
+            return ("已达当前上限", "已达当前群组与频道数量上限（上限：\(count) 个）。")
+        case .expiringStories, .multiStories, .storiesWeekly, .storiesMonthly:
+            return ("已达当前上限", "已达当前动态发布数量上限（上限：\(count) 条）。")
+        case .storiesChannelBoost:
+            return ("功能暂不可用", "当前私有部署版不支持频道助力与商业订阅功能。")
+        }
+    }
+
     public init(context: AccountContext, subject: PremiumLimitScreen.Subject, count: Int32, forceDark: Bool = false, cancel: @escaping () -> Void = {}, action: @escaping () -> Bool, openPeer: @escaping (EnginePeer) -> Void = { _ in }, openStats: (() -> Void)? = nil, openGift: (() -> Void)? = nil) {
         self.context = context
         self.openPeer = openPeer
+        self.action = action
+        _ = (openStats, openGift)
         
-        var actionImpl: (() -> Bool)?
-        super.init(context: context, component: LimitSheetComponent(context: context, subject: subject, count: count, cancel: {}, action: {
-            return actionImpl?() ?? true
-        }, openPeer: openPeer, openStats: openStats, openGift: openGift), navigationBarAppearance: .none, statusBarStyle: .ignore, theme: forceDark ? .dark : .default)
+        let notice = PremiumLimitScreen.fdbNoticeContent(for: subject, count: count)
+        var dismissImpl: (() -> Void)?
+        super.init(
+            context: context,
+            component: FdbPremiumFusedNoticeComponent(
+                title: notice.title,
+                message: notice.message,
+                dismiss: {
+                    dismissImpl?()
+                }
+            ),
+            navigationBarAppearance: .none,
+            statusBarStyle: .ignore,
+            theme: forceDark ? .dark : .default
+        )
         
         self.navigationPresentation = .flatModal
-        if case .storiesChannelBoost = subject {
-            self.automaticallyControlPresentationContextLayout = false
-        }
-        
+        self.blocksBackgroundWhenInOverlay = true
         self.wasDismissed = cancel
         
-        actionImpl = { [weak self] in
-            if action() {
-                self?.wasDismissed = nil
-                return true
-            } else {
-                return false
+        dismissImpl = { [weak self] in
+            guard let self else {
+                return
             }
+            let wasDismissed = self.wasDismissed
+            self.wasDismissed = nil
+            self.dismiss(completion: nil)
+            wasDismissed?()
         }
-        self.action = actionImpl
     }
     
     required public init(coder aDecoder: NSCoder) {
@@ -1924,34 +1957,36 @@ public class PremiumLimitScreen: ViewControllerComponentContainer {
         
         self.view.disablesInteractiveModalDismiss = true
     }
+
+    public override func viewWillDisappear(_ animated: Bool) {
+        super.viewWillDisappear(animated)
+        self.wasDismissed = nil
+    }
     
     public func dismissAnimated() {
-        if let view = self.node.hostView.findTaggedView(tag: SheetComponent<ViewControllerComponentContainer.Environment>.View.Tag()) as? SheetComponent<ViewControllerComponentContainer.Environment>.View {
-            view.dismissAnimated()
-        }
+        self.dismiss(completion: nil)
     }
     
     public func updateSubject(_ subject: Subject, count: Int32) {
-        let component = LimitSheetComponent(
-            context: self.context,
-            subject: subject,
-            count: count,
-            cancel: {},
-            action: { [weak self] in
-                return self?.action?() ?? true
-            },
-            openPeer: self.openPeer,
-            openStats: nil,
-            openGift: nil
+        let notice = PremiumLimitScreen.fdbNoticeContent(for: subject, count: count)
+        let component = FdbPremiumFusedNoticeComponent(
+            title: notice.title,
+            message: notice.message,
+            dismiss: { [weak self] in
+                guard let self else {
+                    return
+                }
+                let wasDismissed = self.wasDismissed
+                self.wasDismissed = nil
+                self.dismiss(completion: nil)
+                wasDismissed?()
+            }
         )
         self.updateComponent(component: AnyComponent(component), transition: .easeInOut(duration: 0.2))
-                
-        self.animateSuccess()
     }
     
     public func animateSuccess() {
         self.hapticFeedback.impact()
-        self.view.addSubview(ConfettiView(frame: self.view.bounds))
     }
 }
 

@@ -5217,6 +5217,12 @@ class ChatControllerNode: ASDisplayNode, ASScrollViewDelegate {
             })
         }
     }
+
+    func fdbSelectEntityKeyboardTab(_ contentId: String) {
+        if let inputNode = self.inputNode as? ChatEntityKeyboardInputNode {
+            inputNode.scrollToContentId(contentId)
+        }
+    }
     
     func openExpandedInput() {
         Task { @MainActor [weak self] in

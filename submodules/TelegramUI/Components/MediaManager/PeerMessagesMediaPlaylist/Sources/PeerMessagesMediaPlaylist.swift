@@ -53,11 +53,13 @@ public final class MessageMediaPlaylistItem: SharedMediaPlaylistItem {
     public let id: SharedMediaPlaylistItemId
     public let message: EngineRawMessage
     public let isSavedMusic: Bool
+    public let accountId: AccountRecordId
 
-    public init(message: EngineRawMessage, isSavedMusic: Bool) {
+    public init(message: EngineRawMessage, isSavedMusic: Bool, accountId: AccountRecordId) {
         self.id = PeerMessagesMediaPlaylistItemId(messageId: message.id, messageIndex: message.index)
         self.message = message
         self.isSavedMusic = isSavedMusic
+        self.accountId = accountId
     }
     
     public var stableId: AnyHashable {
@@ -72,7 +74,7 @@ public final class MessageMediaPlaylistItem: SharedMediaPlaylistItem {
             } else {
                 fileReference = .message(message: MessageReference(self.message), media: file)
             }
-            let source = SharedMediaPlaybackDataSource.telegramFile(reference: fileReference, isCopyProtected: self.message.isCopyProtected(), isViewOnce: self.message.minAutoremoveOrClearTimeout == viewOnceTimeout)
+            let source = SharedMediaPlaybackDataSource.telegramFile(reference: fileReference, isCopyProtected: self.message.isCopyProtected(accountId: self.accountId), isViewOnce: self.message.minAutoremoveOrClearTimeout == viewOnceTimeout)
             for attribute in file.attributes {
                 switch attribute {
                     case let .Audio(isVoice, _, _, _, _):
@@ -527,12 +529,13 @@ public final class PeerMessagesMediaPlaylist: SharedMediaPlaylist {
         var nextItem: MessageMediaPlaylistItem?
         var previousItem: MessageMediaPlaylistItem?
         if let (message, aroundMessages) = self.currentItem {
-            item = MessageMediaPlaylistItem(message: message, isSavedMusic: isSavedMusic)
+            let accountId = self.context.account.id
+            item = MessageMediaPlaylistItem(message: message, isSavedMusic: isSavedMusic, accountId: accountId)
             for around in aroundMessages {
                 if around.index < message.index {
-                    previousItem = MessageMediaPlaylistItem(message: around, isSavedMusic: isSavedMusic)
+                    previousItem = MessageMediaPlaylistItem(message: around, isSavedMusic: isSavedMusic, accountId: accountId)
                 } else {
-                    nextItem = MessageMediaPlaylistItem(message: around, isSavedMusic: isSavedMusic)
+                    nextItem = MessageMediaPlaylistItem(message: around, isSavedMusic: isSavedMusic, accountId: accountId)
                 }
             }
         }

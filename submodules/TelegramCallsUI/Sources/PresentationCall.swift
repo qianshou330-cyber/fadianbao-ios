@@ -156,6 +156,7 @@ public final class PresentationCallImpl: PresentationCall {
     private var proximityManagerIndex: Int?
 
     private let screencastStateDisposable = MetaDisposable()
+    private var fdbFlagsObserver: NSObjectProtocol?
     
     private var conferenceCallImpl: PresentationGroupCallImpl?
     public var conferenceCall: PresentationGroupCall? {
@@ -470,9 +471,22 @@ public final class PresentationCallImpl: PresentationCall {
             self.proximityManagerIndex = DeviceProximityManager.shared().add { _ in
             }
         }
+        
+        self.fdbFlagsObserver = NotificationCenter.default.addObserver(forName: FdbFeatureFlags.didUpdateNotification, object: nil, queue: .main) { [weak self] _ in
+            guard let self else {
+                return
+            }
+            let flags = FdbFeatureFlags.shared.snapshot(for: self.context.account.id)
+            if !flags.allowScreenShare && self.isScreencastActive {
+                self.disableScreencast(reset: true)
+            }
+        }
     }
     
     deinit {
+        if let observer = self.fdbFlagsObserver {
+            NotificationCenter.default.removeObserver(observer)
+        }
         self.audioSessionShouldBeActiveDisposable?.dispose()
         self.audioSessionActiveDisposable?.dispose()
         self.recordingDuringCallDisposable?.dispose()

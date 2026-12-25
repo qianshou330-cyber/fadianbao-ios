@@ -308,7 +308,7 @@ private struct DataPrivacyControllerState: Equatable {
     var deletingCloudDrafts: Bool = false
 }
 
-private func dataPrivacyControllerEntries(presentationData: PresentationData, state: DataPrivacyControllerState, secretChatLinkPreviews: Bool?, synchronizeDeviceContacts: Bool, frequentContacts: Bool, hasBotSettings: Bool) -> [DataPrivacyEntry] {
+private func dataPrivacyControllerEntries(presentationData: PresentationData, state: DataPrivacyControllerState, secretChatLinkPreviews: Bool?, synchronizeDeviceContacts: Bool, frequentContacts: Bool, hasBotSettings: Bool, allowCloudDrafts: Bool) -> [DataPrivacyEntry] {
     var entries: [DataPrivacyEntry] = []
     
     entries.append(.contactsHeader(presentationData.theme, presentationData.strings.Privacy_ContactsTitle))
@@ -319,8 +319,10 @@ private func dataPrivacyControllerEntries(presentationData: PresentationData, st
     entries.append(.frequentContacts(presentationData.theme, presentationData.strings.Privacy_TopPeers, frequentContacts))
     entries.append(.frequentContactsInfo(presentationData.theme, presentationData.strings.Privacy_TopPeersHelp))
     
-    entries.append(.chatsHeader(presentationData.theme, presentationData.strings.Privacy_ChatsTitle))
-    entries.append(.deleteCloudDrafts(presentationData.theme, presentationData.strings.Privacy_DeleteDrafts, !state.deletingCloudDrafts))
+    if allowCloudDrafts {
+        entries.append(.chatsHeader(presentationData.theme, presentationData.strings.Privacy_ChatsTitle))
+        entries.append(.deleteCloudDrafts(presentationData.theme, presentationData.strings.Privacy_DeleteDrafts, !state.deletingCloudDrafts))
+    }
     // FaDianBao: hide unsupported payment info and secret chat link previews sections.
     
     if hasBotSettings {
@@ -493,6 +495,9 @@ public func dataPrivacyController(context: AccountContext, focusOnItemTag: DataP
             apply()
         }
     }, deleteCloudDrafts: {
+        guard FdbFeatureFlags.shared.snapshot(for: context.account.id).allowCloudDrafts else {
+            return
+        }
         let presentationData = context.sharedContext.currentPresentationData.with { $0 }
         let controller = textAlertController(
             context: context,
@@ -539,8 +544,20 @@ public func dataPrivacyController(context: AccountContext, focusOnItemTag: DataP
     }
     |> distinctUntilChanged
     
-    let signal = combineLatest(queue: .mainQueue(), context.sharedContext.presentationData, statePromise.get(), context.sharedContext.accountManager.noticeEntry(key: ApplicationSpecificNotice.secretChatLinkPreviewsKey()), context.sharedContext.accountManager.sharedData(keys: [ApplicationSpecificSharedDataKeys.contactSynchronizationSettings]), context.engine.data.subscribe(TelegramEngine.EngineData.Item.Configuration.ApplicationSpecificPreference(key: PreferencesKeys.contactsSettings)), context.engine.peers.recentPeers(), hasBotSettings)
-    |> map { presentationData, state, noticeView, sharedData, preferences, recentPeers, hasBotSettings -> (ItemListControllerState, (ItemListNodeState, Any)) in
+    let fdbFlagsSignal = Signal<Bool, NoError> { subscriber in
+        subscriber.putNext(FdbFeatureFlags.shared.snapshot(for: context.account.id).allowCloudDrafts)
+        let observer = NotificationCenter.default.addObserver(forName: FdbFeatureFlags.didUpdateNotification, object: nil, queue: .main) { _ in
+            subscriber.putNext(FdbFeatureFlags.shared.snapshot(for: context.account.id).allowCloudDrafts)
+        }
+        return ActionDisposable {
+            NotificationCenter.default.removeObserver(observer)
+        }
+    }
+    |> distinctUntilChanged
+    
+    let signal = combineLatest(queue: .mainQueue(), context.sharedContext.presentationData, statePromise.get(), context.sharedContext.accountManager.noticeEntry(key: ApplicationSpecificNotice.secretChatLinkPreviewsKey()), context.sharedContext.accountManager.sharedData(keys: [ApplicationSpecificSharedDataKeys.contactSynchronizationSettings]), context.engine.data.subscribe(TelegramEngine.EngineData.Item.Configuration.ApplicationSpecificPreference(key: PreferencesKeys.contactsSettings)), context.engine.peers.recentPeers(), combineLatest(hasBotSettings, fdbFlagsSignal))
+    |> map { presentationData, state, noticeView, sharedData, preferences, recentPeers, botAndFlags -> (ItemListControllerState, (ItemListNodeState, Any)) in
+        let (hasBotSettings, allowCloudDrafts) = botAndFlags
         let secretChatLinkPreviews = noticeView.value.flatMap({ ApplicationSpecificNotice.getSecretChatLinkPreviews($0) })
 
         let settings: ContactsSettings = preferences?.get(ContactsSettings.self) ?? ContactsSettings.defaultSettings
@@ -565,7 +582,7 @@ public func dataPrivacyController(context: AccountContext, focusOnItemTag: DataP
         
         let animateChanges = false
         
-        let listState = ItemListNodeState(presentationData: ItemListPresentationData(presentationData), entries: dataPrivacyControllerEntries(presentationData: presentationData, state: state, secretChatLinkPreviews: secretChatLinkPreviews, synchronizeDeviceContacts: synchronizeDeviceContacts, frequentContacts: suggestRecentPeers, hasBotSettings: hasBotSettings), style: .blocks, ensureVisibleItemTag: focusOnItemTag, animateChanges: animateChanges)
+        let listState = ItemListNodeState(presentationData: ItemListPresentationData(presentationData), entries: dataPrivacyControllerEntries(presentationData: presentationData, state: state, secretChatLinkPreviews: secretChatLinkPreviews, synchronizeDeviceContacts: synchronizeDeviceContacts, frequentContacts: suggestRecentPeers, hasBotSettings: hasBotSettings, allowCloudDrafts: allowCloudDrafts), style: .blocks, ensureVisibleItemTag: focusOnItemTag, animateChanges: animateChanges)
         
         return (controllerState, (listState, arguments))
     }

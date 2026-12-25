@@ -16,7 +16,8 @@ import ChatMessagePaymentAlertController
 
 extension ChatControllerImpl {
     func forwardMessages(messageIds: [EngineMessage.Id], options: ChatInterfaceForwardOptionsState? = nil, resetCurrent: Bool = false) {
-        if !FdbFeatureFlags.shared.snapshot(for: self.context.account.id).allowForward {
+        let fdbFlags = FdbFeatureFlags.shared.snapshot(for: self.context.account.id)
+        if !fdbFlags.allowForward || fdbFlags.globalProtectContent {
             let presentationData = self.context.sharedContext.currentPresentationData.with { $0 }
             self.present(UndoOverlayController(presentationData: presentationData, content: .banned(text: "管理员已关闭消息转发功能。"), elevatedLayout: false, animateInAsReplacement: false, action: { _ in return false }), in: .window(.root))
             return
@@ -33,7 +34,8 @@ extension ChatControllerImpl {
     }
 
     func forwardMessages(messages: [EngineRawMessage], options: ChatInterfaceForwardOptionsState? = nil, resetCurrent: Bool) {
-        if !FdbFeatureFlags.shared.snapshot(for: self.context.account.id).allowForward {
+        let fdbFlags = FdbFeatureFlags.shared.snapshot(for: self.context.account.id)
+        if !fdbFlags.allowForward || fdbFlags.globalProtectContent {
             let presentationData = self.context.sharedContext.currentPresentationData.with { $0 }
             self.present(UndoOverlayController(presentationData: presentationData, content: .banned(text: "管理员已关闭消息转发功能。"), elevatedLayout: false, animateInAsReplacement: false, action: { _ in return false }), in: .window(.root))
             return
@@ -148,6 +150,32 @@ extension ChatControllerImpl {
                         guard let strongSelf = self, let strongController = controller else {
                             return
                         }
+                        let currentFlags = FdbFeatureFlags.shared.snapshot(for: strongSelf.context.account.id)
+                        if !currentFlags.allowForward || currentFlags.globalProtectContent {
+                            strongController.dismiss()
+                            let presentationData = strongSelf.context.sharedContext.currentPresentationData.with { $0 }
+                            strongSelf.present(UndoOverlayController(presentationData: presentationData, content: .banned(text: "管理员已关闭消息转发功能。"), elevatedLayout: false, animateInAsReplacement: false, action: { _ in return false }), in: .window(.root))
+                            return
+                        }
+                        if !currentFlags.allowSavedMessages && peers.contains(where: { $0.id == strongSelf.context.account.peerId }) {
+                            strongController.dismiss()
+                            let presentationData = strongSelf.context.sharedContext.currentPresentationData.with { $0 }
+                            strongSelf.present(UndoOverlayController(presentationData: presentationData, content: .banned(text: "管理员已关闭收藏夹功能。"), elevatedLayout: false, animateInAsReplacement: false, action: { _ in return false }), in: .window(.root))
+                            return
+                        }
+                        let isScheduledMode: Bool
+                        switch mode {
+                        case .schedule, .whenOnline:
+                            isScheduledMode = true
+                        case .generic, .silent:
+                            isScheduledMode = false
+                        }
+                        if isScheduledMode && !currentFlags.allowScheduledMessages {
+                            strongController.dismiss()
+                            let presentationData = strongSelf.context.sharedContext.currentPresentationData.with { $0 }
+                            strongSelf.present(UndoOverlayController(presentationData: presentationData, content: .banned(text: "管理员已关闭定时消息功能。"), elevatedLayout: false, animateInAsReplacement: false, action: { _ in return false }), in: .window(.root))
+                            return
+                        }
                         
                         strongController.dismiss()
                         
@@ -175,6 +203,23 @@ extension ChatControllerImpl {
                         
                         let commit: ([EnqueueMessage]) -> Void = { result in
                             guard let strongSelf = self else {
+                                return
+                            }
+                            let commitFlags = FdbFeatureFlags.shared.snapshot(for: strongSelf.context.account.id)
+                            if !commitFlags.allowForward || commitFlags.globalProtectContent {
+                                let presentationData = strongSelf.context.sharedContext.currentPresentationData.with { $0 }
+                                strongSelf.present(UndoOverlayController(presentationData: presentationData, content: .banned(text: "管理员已关闭消息转发功能。"), elevatedLayout: false, animateInAsReplacement: false, action: { _ in return false }), in: .window(.root))
+                                return
+                            }
+                            if !commitFlags.allowSavedMessages && peers.contains(where: { $0.id == strongSelf.context.account.peerId }) {
+                                let presentationData = strongSelf.context.sharedContext.currentPresentationData.with { $0 }
+                                strongSelf.present(UndoOverlayController(presentationData: presentationData, content: .banned(text: "管理员已关闭收藏夹功能。"), elevatedLayout: false, animateInAsReplacement: false, action: { _ in return false }), in: .window(.root))
+                                return
+                            }
+                            let isScheduledCommit = isScheduledMode || result.contains(where: { $0.attributes.contains(where: { $0 is OutgoingScheduleInfoMessageAttribute }) })
+                            if isScheduledCommit && !commitFlags.allowScheduledMessages {
+                                let presentationData = strongSelf.context.sharedContext.currentPresentationData.with { $0 }
+                                strongSelf.present(UndoOverlayController(presentationData: presentationData, content: .banned(text: "管理员已关闭定时消息功能。"), elevatedLayout: false, animateInAsReplacement: false, action: { _ in return false }), in: .window(.root))
                                 return
                             }
                             var result = result
@@ -369,6 +414,19 @@ extension ChatControllerImpl {
                 }
                 let peerId = peer.id
                 let accountPeerId = strongSelf.context.account.peerId
+                let currentFlags = FdbFeatureFlags.shared.snapshot(for: strongSelf.context.account.id)
+                if !currentFlags.allowForward || currentFlags.globalProtectContent {
+                    strongController.dismiss()
+                    let presentationData = strongSelf.context.sharedContext.currentPresentationData.with { $0 }
+                    strongSelf.present(UndoOverlayController(presentationData: presentationData, content: .banned(text: "管理员已关闭消息转发功能。"), elevatedLayout: false, animateInAsReplacement: false, action: { _ in return false }), in: .window(.root))
+                    return
+                }
+                if peerId == accountPeerId && !currentFlags.allowSavedMessages {
+                    strongController.dismiss()
+                    let presentationData = strongSelf.context.sharedContext.currentPresentationData.with { $0 }
+                    strongSelf.present(UndoOverlayController(presentationData: presentationData, content: .banned(text: "管理员已关闭收藏夹功能。"), elevatedLayout: false, animateInAsReplacement: false, action: { _ in return false }), in: .window(.root))
+                    return
+                }
                 
                 if resetCurrent {
                     strongSelf.updateChatPresentationInterfaceState(animated: false, interactive: true, { $0.updatedInterfaceState({ $0.withUpdatedForwardMessageIds(nil).withUpdatedForwardOptionsState(nil) }) })

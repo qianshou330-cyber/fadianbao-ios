@@ -956,7 +956,18 @@ func enqueueMessages(transaction: Transaction, account: Account, peerId: PeerId,
     let fdbFlags = FdbFeatureFlags.shared.snapshot(for: account.id)
     var updatedMessages: [(Bool, EnqueueMessage)] = []
     outer: for (transformedMedia, message) in messages {
+        let isQuickReply = message.attributes.contains(where: { $0 is OutgoingQuickReplyMessageAttribute })
+        if isQuickReply {
+            if !fdbFlags.allowQuickReplies {
+                continue outer
+            }
+        } else if peerId == account.peerId && !fdbFlags.allowSavedMessages {
+            continue outer
+        }
         if !fdbFlags.allowScheduledMessages && message.attributes.contains(where: { $0 is OutgoingScheduleInfoMessageAttribute }) {
+            continue outer
+        }
+        if !fdbFlags.allowAutoDelete && message.attributes.contains(where: { $0 is AutoremoveTimeoutMessageAttribute }) {
             continue outer
         }
         var updatedMessage = message
@@ -965,7 +976,15 @@ func enqueueMessages(transaction: Transaction, account: Account, peerId: PeerId,
                 return attributes.filter { !($0 is EffectMessageAttribute) }
             }
         }
-        if case let .message(text, _, _, mediaReference, _, _, _, _, _, _) = updatedMessage {
+        switch updatedMessage {
+        case let .forward(sourceId, _, _, _, _):
+            if !fdbFlags.allowForward || fdbFlags.globalProtectContent {
+                continue outer
+            }
+            if let sourceMessage = transaction.getMessage(sourceId), sourceMessage.isCopyProtected(accountId: account.id) {
+                continue outer
+            }
+        case let .message(text, attributes, inlineStickers, mediaReference, threadId, replyToMessageId, replyToStoryId, localGroupingKey, correlationId, bubbleUpEmojiOrStickersets):
             if !fdbFlags.allowDiceGames {
                 if mediaReference?.media is TelegramMediaDice {
                     continue outer
@@ -977,14 +996,81 @@ func enqueueMessages(transaction: Transaction, account: Account, peerId: PeerId,
                     }
                 }
             }
-            if !fdbFlags.allowVideoNotes, let file = mediaReference?.media as? TelegramMediaFile, file.isInstantVideo {
-                continue outer
+            if let media = mediaReference?.media {
+                if media is TelegramMediaImage {
+                    if !fdbFlags.allowSendImage {
+                        continue outer
+                    }
+                } else if media is TelegramMediaPoll {
+                    if !fdbFlags.allowCreatePoll {
+                        continue outer
+                    }
+                } else if media is TelegramMediaTodo {
+                    if !fdbFlags.allowTodoLists {
+                        continue outer
+                    }
+                } else if media is TelegramMediaMap {
+                    if !fdbFlags.allowLocationShare {
+                        continue outer
+                    }
+                } else if media is TelegramMediaContact {
+                    if !fdbFlags.allowContactShare {
+                        continue outer
+                    }
+                } else if let file = media as? TelegramMediaFile {
+                    if file.isVoice {
+                        if !fdbFlags.allowSendVoice {
+                            continue outer
+                        }
+                    } else if file.isSticker || file.isAnimated || file.isAnimatedSticker || file.isVideoSticker {
+                        if !fdbFlags.allowStickersAndGif {
+                            continue outer
+                        }
+                    } else if file.isInstantVideo {
+                        if !fdbFlags.allowVideoNotes {
+                            continue outer
+                        }
+                    } else if file.isVideo {
+                        if !fdbFlags.allowSendVideo {
+                            continue outer
+                        }
+                    } else if file.mimeType.lowercased().hasPrefix("image/") {
+                        if !fdbFlags.allowSendImage || !fdbFlags.allowSendOriginalImage {
+                            continue outer
+                        }
+                    } else if !fdbFlags.allowSendFile {
+                        continue outer
+                    }
+                }
             }
-            if !fdbFlags.allowLocationShare, mediaReference?.media is TelegramMediaMap {
-                continue outer
-            }
-            if !fdbFlags.allowContactShare, mediaReference?.media is TelegramMediaContact {
-                continue outer
+            if !fdbFlags.allowLinkPreview {
+                var filteredAttributes = attributes.filter { !($0 is WebpagePreviewMessageAttribute) }
+                var foundContentInfo = false
+                for i in 0 ..< filteredAttributes.count {
+                    if let contentInfo = filteredAttributes[i] as? OutgoingContentInfoMessageAttribute {
+                        var flags = contentInfo.flags
+                        flags.insert(.disableLinkPreviews)
+                        filteredAttributes[i] = contentInfo.withUpdatedFlags(flags)
+                        foundContentInfo = true
+                        break
+                    }
+                }
+                if !foundContentInfo {
+                    filteredAttributes.append(OutgoingContentInfoMessageAttribute(flags: [.disableLinkPreviews]))
+                }
+                let filteredMediaReference: AnyMediaReference? = (mediaReference?.media is TelegramMediaWebpage) ? nil : mediaReference
+                updatedMessage = .message(
+                    text: text,
+                    attributes: filteredAttributes,
+                    inlineStickers: inlineStickers,
+                    mediaReference: filteredMediaReference,
+                    threadId: threadId,
+                    replyToMessageId: replyToMessageId,
+                    replyToStoryId: replyToStoryId,
+                    localGroupingKey: localGroupingKey,
+                    correlationId: correlationId,
+                    bubbleUpEmojiOrStickersets: bubbleUpEmojiOrStickersets
+                )
             }
         }
         if transformGroupingKeysWithPeerId {
@@ -1000,7 +1086,7 @@ func enqueueMessages(transaction: Transaction, account: Account, peerId: PeerId,
         switch updatedMessage {
             case let .message(_, attributes, _, _, threadId, replyToMessageId, _, _, _, _):
                 if let replyToMessageId = replyToMessageId, (replyToMessageId.messageId.peerId != peerId && peerId.namespace == Namespaces.Peer.SecretChat), let replyMessage = transaction.getMessage(replyToMessageId.messageId) {
-                    var canBeForwarded = true
+                    var canBeForwarded = fdbFlags.allowForward && !fdbFlags.globalProtectContent && !replyMessage.isCopyProtected(accountId: account.id)
                     if replyMessage.id.namespace != Namespaces.Message.Cloud {
                         canBeForwarded = false
                     }

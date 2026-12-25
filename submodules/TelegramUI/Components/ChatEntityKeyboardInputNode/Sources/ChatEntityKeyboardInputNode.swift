@@ -2365,6 +2365,12 @@ public final class ChatEntityKeyboardInputNode: ChatInputNode {
             pagerView.scrollToItemGroup(contentId: "emoji", groupId: "peerSpecific", subgroupId: nil)
         }
     }
+
+    public func scrollToContentId(_ contentId: AnyHashable) {
+        if let pagerView = self.entityKeyboardView.view as? EntityKeyboardComponent.View {
+            pagerView.scrollToContentId(contentId)
+        }
+    }
 }
 
 private final class ContextControllerContentSourceImpl: ContextControllerContentSource {
