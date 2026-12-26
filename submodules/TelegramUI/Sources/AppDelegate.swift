@@ -2053,13 +2053,28 @@ private func extractAccountManagerState(records: AccountRecordsView<TelegramAcco
                 } else {
                     let _ = (self.sharedContextPromise.get()
                     |> take(1)
-                    |> deliverOnMainQueue).start(next: { sharedAppContext in
-                        let testingEnv = sharedAppContext.sharedContext.testingEnvironment
-                        let _ = (sharedAppContext.sharedContext.accountManager.transaction { transaction in
-                            transaction.removeAuth()
+                    |> deliverOnMainQueue).start(next: { [weak self] sharedAppContext in
+                        guard let self, !self.hasPresentedInitialScreen, self.contextValue == nil else {
+                            return
                         }
-                        |> deliverOnMainQueue).start(completed: {
-                            sharedAppContext.sharedContext.beginNewAuth(testingEnvironment: testingEnv)
+                        let testingEnv = sharedAppContext.sharedContext.testingEnvironment
+                        let _ = (sharedAppContext.sharedContext.accountManager.transaction { transaction -> Bool in
+                            let hasAuthorizedAccount = !transaction.getRecords().isEmpty
+                            if hasAuthorizedAccount {
+                                return false
+                            }
+                            transaction.removeAuth()
+                            return true
+                        }
+                        |> deliverOnMainQueue).start(next: { [weak self] shouldBeginNewAuth in
+                            guard let self, !self.hasPresentedInitialScreen, self.contextValue == nil else {
+                                return
+                            }
+                            if shouldBeginNewAuth {
+                                sharedAppContext.sharedContext.beginNewAuth(testingEnvironment: testingEnv)
+                            } else {
+                                NSLog("[FdbBoot] watchdog: authorized account exists — skipping beginNewAuth")
+                            }
                         })
                     })
                 }
@@ -2069,59 +2084,87 @@ private func extractAccountManagerState(records: AccountRecordsView<TelegramAcco
                 guard let self, !self.hasPresentedInitialScreen else {
                     return
                 }
-                NSLog("[FdbStartup] 7.0s startup watchdog fired; presenting startup recovery alert")
-                self.dismissStartupBrandSplash()
-                let alertController = UIAlertController(
-                    title: "正在修复本地启动数据",
-                    message: "检测到本地启动数据加载异常，点击下方按钮可重置本地启动缓存并直接进入登录页面。",
-                    preferredStyle: .alert
-                )
-                alertController.addAction(UIAlertAction(title: "重置并进入登录", style: .destructive, handler: { [weak self] _ in
-                    guard let self else {
-                        return
+                if self.contextValue != nil {
+                    NSLog("[FdbBoot] 7.0s watchdog: authorized context exists — skipping startup recovery alert")
+                    return
+                }
+                if let accountManager = self.accountManager {
+                    let _ = (accountManager.transaction { transaction -> Bool in
+                        return !transaction.getRecords().isEmpty
                     }
-                    let rootPath = self.startupRootPath
-                    if let rootPath = rootPath, let items = try? FileManager.default.contentsOfDirectory(atPath: rootPath) {
-                        for item in items where item.hasPrefix("account-") {
-                            let _ = try? FileManager.default.removeItem(atPath: rootPath + "/" + item)
+                    |> timeout(2.0, queue: .mainQueue(), alternate: .single(false))
+                    |> deliverOnMainQueue).start(next: { [weak self] hasAuthorizedAccount in
+                        guard let self, !self.hasPresentedInitialScreen else {
+                            return
                         }
-                    }
-                    let _ = (self.sharedContextPromise.get()
-                    |> map(Optional.init)
-                    |> take(1)
-                    |> timeout(0.5, queue: .mainQueue(), alternate: .single(nil))
-                    |> deliverOnMainQueue).start(next: { [weak self] maybeSharedAppContext in
-                        if let sharedAppContext = maybeSharedAppContext {
-                            let testingEnv = sharedAppContext.sharedContext.testingEnvironment
-                            let _ = (sharedAppContext.sharedContext.accountManager.transaction { transaction in
-                                for record in transaction.getRecords() {
-                                    transaction.updateRecord(record.id, { _ in return nil })
-                                }
-                                transaction.removeAuth()
-                            }
-                            |> deliverOnMainQueue).start(completed: {
-                                sharedAppContext.sharedContext.beginNewAuth(testingEnvironment: testingEnv)
-                            })
-                        } else {
-                            if let rootPath = rootPath {
-                                let _ = try? FileManager.default.removeItem(atPath: rootPath + "/accounts-metadata")
-                            }
-                            let restartAlert = UIAlertController(
-                                title: "本地数据已重置",
-                                message: "请重新打开发电报以进入登录页面。",
-                                preferredStyle: .alert
-                            )
-                            restartAlert.addAction(UIAlertAction(title: "确定", style: .default, handler: nil))
-                            self?.presentStartupAlert(restartAlert)
+                        if hasAuthorizedAccount || self.contextValue != nil {
+                            NSLog("[FdbBoot] 7.0s watchdog: authorized account exists — skipping startup recovery alert")
+                            return
                         }
+                        self.presentStartupRecoveryAlert()
                     })
-                }))
-                alertController.addAction(UIAlertAction(title: "继续等待", style: .cancel, handler: nil))
-                self.presentStartupAlert(alertController)
+                } else {
+                    self.presentStartupRecoveryAlert()
+                }
             }
         }
                 
         return true
+    }
+
+    private func presentStartupRecoveryAlert() {
+        guard !self.hasPresentedInitialScreen else {
+            return
+        }
+        NSLog("[FdbStartup] 7.0s startup watchdog fired; presenting startup recovery alert")
+        self.dismissStartupBrandSplash()
+        let alertController = UIAlertController(
+            title: "正在修复本地启动数据",
+            message: "检测到本地启动数据加载异常，点击下方按钮可重置本地启动缓存并直接进入登录页面。",
+            preferredStyle: .alert
+        )
+        alertController.addAction(UIAlertAction(title: "重置并进入登录", style: .destructive, handler: { [weak self] _ in
+            guard let self else {
+                return
+            }
+            let rootPath = self.startupRootPath
+            if let rootPath = rootPath, let items = try? FileManager.default.contentsOfDirectory(atPath: rootPath) {
+                for item in items where item.hasPrefix("account-") {
+                    let _ = try? FileManager.default.removeItem(atPath: rootPath + "/" + item)
+                }
+            }
+            let _ = (self.sharedContextPromise.get()
+            |> map(Optional.init)
+            |> take(1)
+            |> timeout(0.5, queue: .mainQueue(), alternate: .single(nil))
+            |> deliverOnMainQueue).start(next: { [weak self] maybeSharedAppContext in
+                if let sharedAppContext = maybeSharedAppContext {
+                    let testingEnv = sharedAppContext.sharedContext.testingEnvironment
+                    let _ = (sharedAppContext.sharedContext.accountManager.transaction { transaction in
+                        for record in transaction.getRecords() {
+                            transaction.updateRecord(record.id, { _ in return nil })
+                        }
+                        transaction.removeAuth()
+                    }
+                    |> deliverOnMainQueue).start(completed: {
+                        sharedAppContext.sharedContext.beginNewAuth(testingEnvironment: testingEnv)
+                    })
+                } else {
+                    if let rootPath = rootPath {
+                        let _ = try? FileManager.default.removeItem(atPath: rootPath + "/accounts-metadata")
+                    }
+                    let restartAlert = UIAlertController(
+                        title: "本地数据已重置",
+                        message: "请重新打开发电报以进入登录页面。",
+                        preferredStyle: .alert
+                    )
+                    restartAlert.addAction(UIAlertAction(title: "确定", style: .default, handler: nil))
+                    self?.presentStartupAlert(restartAlert)
+                }
+            })
+        }))
+        alertController.addAction(UIAlertAction(title: "继续等待", style: .cancel, handler: nil))
+        self.presentStartupAlert(alertController)
     }
 
     private var usesSceneLifecycle: Bool {

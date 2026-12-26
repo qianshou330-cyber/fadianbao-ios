@@ -205,17 +205,23 @@ jobs:
           if ossutil cp "$EXACT" /tmp/bazel-arm64-cache.tar.zst \
               -e "${OSS_CACHE_ENDPOINT}" -i "${OSS_CACHE_AK}" -k "${OSS_CACHE_SK}" \
               --region cn-hongkong --sign-version v4 --parallel 8 -f >/dev/null 2>&1; then
-            tar -I 'zstd -d -T0' -xf /tmp/bazel-arm64-cache.tar.zst -C /Users/Shared/bazel-disk-cache
+            if (set -o pipefail; zstd -d -c /tmp/bazel-arm64-cache.tar.zst | tar -xf - -C /Users/Shared/bazel-disk-cache); then
+              echo "OSS_ARM64_CACHE_HIT=exact" >> "$GITHUB_ENV"
+              echo "[OSS-CACHE] Exact HIT restored for ios-bazel-arm64 (${DEPS_HASH}): $(du -sh /Users/Shared/bazel-disk-cache | awk '{print $1}')"
+            else
+              echo "[OSS-CACHE] WARN: failed to extract exact cache for ios-bazel-arm64; proceeding with cold cache"
+            fi
             rm -f /tmp/bazel-arm64-cache.tar.zst
-            echo "OSS_ARM64_CACHE_HIT=exact" >> "$GITHUB_ENV"
-            echo "[OSS-CACHE] Exact HIT restored for ios-bazel-arm64 (${DEPS_HASH}): $(du -sh /Users/Shared/bazel-disk-cache | awk '{print $1}')"
           elif ossutil cp "$LATEST" /tmp/bazel-arm64-cache.tar.zst \
               -e "${OSS_CACHE_ENDPOINT}" -i "${OSS_CACHE_AK}" -k "${OSS_CACHE_SK}" \
               --region cn-hongkong --sign-version v4 --parallel 8 -f >/dev/null 2>&1; then
-            tar -I 'zstd -d -T0' -xf /tmp/bazel-arm64-cache.tar.zst -C /Users/Shared/bazel-disk-cache
+            if (set -o pipefail; zstd -d -c /tmp/bazel-arm64-cache.tar.zst | tar -xf - -C /Users/Shared/bazel-disk-cache); then
+              echo "OSS_ARM64_CACHE_HIT=fallback" >> "$GITHUB_ENV"
+              echo "[OSS-CACHE] Fallback latest HIT restored for ios-bazel-arm64: $(du -sh /Users/Shared/bazel-disk-cache | awk '{print $1}')"
+            else
+              echo "[OSS-CACHE] WARN: failed to extract fallback cache for ios-bazel-arm64; proceeding with cold cache"
+            fi
             rm -f /tmp/bazel-arm64-cache.tar.zst
-            echo "OSS_ARM64_CACHE_HIT=fallback" >> "$GITHUB_ENV"
-            echo "[OSS-CACHE] Fallback latest HIT restored for ios-bazel-arm64: $(du -sh /Users/Shared/bazel-disk-cache | awk '{print $1}')"
           else
             echo "[OSS-CACHE] MISS for ios-bazel-arm64 (${DEPS_HASH}); will warm private HK OSS cache after build"
           fi
@@ -251,11 +257,12 @@ jobs:
           OSS_CACHE_AK: ${{ secrets.OSS_CACHE_AK }}
           OSS_CACHE_SK: ${{ secrets.OSS_CACHE_SK }}
         run: |
+          set -eo pipefail
           if [ -z "${OSS_CACHE_BUCKET}" ] || [ -z "${OSS_CACHE_AK}" ] || [ ! -d /Users/Shared/bazel-disk-cache ]; then
             exit 0
           fi
           echo "[OSS-CACHE] Compressing /Users/Shared/bazel-disk-cache with zstd -T0 -3..."
-          tar -I 'zstd -T0 -3' -cf /tmp/bazel-arm64-cache.tar.zst -C /Users/Shared/bazel-disk-cache .
+          tar -cf - -C /Users/Shared/bazel-disk-cache . | zstd -T0 -3 -f -o /tmp/bazel-arm64-cache.tar.zst
           ls -lh /tmp/bazel-arm64-cache.tar.zst
           for OBJ in \
             "oss://${OSS_CACHE_BUCKET}/ios-bazel-arm64/cache-v1-${BAZEL_DEPS_HASH}.tar.zst" \
@@ -712,17 +719,23 @@ jobs:
           if ossutil cp "$EXACT" /tmp/bazel-sim-cache.tar.zst \
               -e "${OSS_CACHE_ENDPOINT}" -i "${OSS_CACHE_AK}" -k "${OSS_CACHE_SK}" \
               --region cn-hongkong --sign-version v4 --parallel 8 -f >/dev/null 2>&1; then
-            tar -I 'zstd -d -T0' -xf /tmp/bazel-sim-cache.tar.zst -C /Users/Shared/bazel-sim-disk-cache
+            if (set -o pipefail; zstd -d -c /tmp/bazel-sim-cache.tar.zst | tar -xf - -C /Users/Shared/bazel-sim-disk-cache); then
+              echo "OSS_SIM_CACHE_HIT=exact" >> "$GITHUB_ENV"
+              echo "[OSS-CACHE] Exact HIT restored for ios-bazel-sim (${DEPS_HASH}): $(du -sh /Users/Shared/bazel-sim-disk-cache | awk '{print $1}')"
+            else
+              echo "[OSS-CACHE] WARN: failed to extract exact cache for ios-bazel-sim; proceeding with cold cache"
+            fi
             rm -f /tmp/bazel-sim-cache.tar.zst
-            echo "OSS_SIM_CACHE_HIT=exact" >> "$GITHUB_ENV"
-            echo "[OSS-CACHE] Exact HIT restored for ios-bazel-sim (${DEPS_HASH}): $(du -sh /Users/Shared/bazel-sim-disk-cache | awk '{print $1}')"
           elif ossutil cp "$LATEST" /tmp/bazel-sim-cache.tar.zst \
               -e "${OSS_CACHE_ENDPOINT}" -i "${OSS_CACHE_AK}" -k "${OSS_CACHE_SK}" \
               --region cn-hongkong --sign-version v4 --parallel 8 -f >/dev/null 2>&1; then
-            tar -I 'zstd -d -T0' -xf /tmp/bazel-sim-cache.tar.zst -C /Users/Shared/bazel-sim-disk-cache
+            if (set -o pipefail; zstd -d -c /tmp/bazel-sim-cache.tar.zst | tar -xf - -C /Users/Shared/bazel-sim-disk-cache); then
+              echo "OSS_SIM_CACHE_HIT=fallback" >> "$GITHUB_ENV"
+              echo "[OSS-CACHE] Fallback latest HIT restored for ios-bazel-sim: $(du -sh /Users/Shared/bazel-sim-disk-cache | awk '{print $1}')"
+            else
+              echo "[OSS-CACHE] WARN: failed to extract fallback cache for ios-bazel-sim; proceeding with cold cache"
+            fi
             rm -f /tmp/bazel-sim-cache.tar.zst
-            echo "OSS_SIM_CACHE_HIT=fallback" >> "$GITHUB_ENV"
-            echo "[OSS-CACHE] Fallback latest HIT restored for ios-bazel-sim: $(du -sh /Users/Shared/bazel-sim-disk-cache | awk '{print $1}')"
           else
             echo "[OSS-CACHE] MISS for ios-bazel-sim (${DEPS_HASH}); will warm private HK OSS cache after build"
           fi
@@ -759,11 +772,12 @@ jobs:
           OSS_CACHE_AK: ${{ secrets.OSS_CACHE_AK }}
           OSS_CACHE_SK: ${{ secrets.OSS_CACHE_SK }}
         run: |
+          set -eo pipefail
           if [ -z "${OSS_CACHE_BUCKET}" ] || [ -z "${OSS_CACHE_AK}" ] || [ ! -d /Users/Shared/bazel-sim-disk-cache ]; then
             exit 0
           fi
           echo "[OSS-CACHE] Compressing /Users/Shared/bazel-sim-disk-cache with zstd -T0 -3..."
-          tar -I 'zstd -T0 -3' -cf /tmp/bazel-sim-cache.tar.zst -C /Users/Shared/bazel-sim-disk-cache .
+          tar -cf - -C /Users/Shared/bazel-sim-disk-cache . | zstd -T0 -3 -f -o /tmp/bazel-sim-cache.tar.zst
           ls -lh /tmp/bazel-sim-cache.tar.zst
           for OBJ in \
             "oss://${OSS_CACHE_BUCKET}/ios-bazel-sim/cache-v1-${BAZEL_SIM_DEPS_HASH}.tar.zst" \
@@ -1233,10 +1247,13 @@ jobs:
                 echo "ERROR [QrGate]: Residual Telegram domain leaked in QrStudioScreen QR: ${QR_DECODED}"
                 exit 1
               fi
-              if [ -n "$QR_DECODED" ] && ! echo "$QR_DECODED" | grep -Eqi 'aiwl2027\.com'; then
-                echo "ERROR [QrGate]: Expected aiwl2027.com in QrStudioScreen QR, got: ${QR_DECODED}"
+              if [ -z "$QR_DECODED" ] || ! echo "$QR_DECODED" | grep -Eqi 'aiwl2027\.com'; then
+                echo "ERROR [QrGate]: Expected non-empty aiwl2027.com QR payload in 40_r15_qr_studio.png, got: ${QR_DECODED:-<none>}"
                 exit 1
               fi
+            else
+              echo "ERROR [QrGate]: Missing or empty ${SHOTS_DIR}/40_r15_qr_studio.png!"
+              exit 1
             fi
             # Round 16: Dismiss/terminate QrStudio cleanly before Stories Ribbon + My Stories Grid verification
             run_with_timeout 15 xcrun simctl terminate "$SIM_UDID" "$BUNDLE_ID" 2>/dev/null || true
