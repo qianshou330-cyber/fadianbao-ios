@@ -13,6 +13,9 @@ public enum UpdateChatRankError {
 }
 
 func _internal_updateChatRank(account: Account, peerId: PeerId, userId: PeerId, messageId: MessageId?, rank: String?) -> Signal<(ChannelParticipant?, RenderedChannelParticipant)?, UpdateChatRankError> {
+    if !FdbFeatureFlags.shared.snapshot(for: account.id).allowMemberTags {
+        return .fail(.changeForbidden)
+    }
     return account.postbox.transaction { transaction -> Signal<(ChannelParticipant?, RenderedChannelParticipant)?, UpdateChatRankError> in
         if let user = transaction.getPeer(userId), let inputUser = apiInputPeer(user), let peer = transaction.getPeer(peerId), let inputPeer = apiInputPeer(peer) {
             let currentParticipant: Signal<ChannelParticipant?, NoError>

@@ -1230,9 +1230,15 @@ class ChatControllerNode: ASDisplayNode, ASScrollViewDelegate {
             return MediaItemNodeView(context: context, items: items, audioColorOverride: audioColors, cornerRadius: 4.0, showsControls: false)
         }
         self.textInputPanelNode?.formulaRenderer = chatInputFormulaRenderResult
-        if let data = self.context.currentAppConfiguration.with({ $0 }).data, let value = data["ios_disable_ai_chat"] as? Double, value == 1.0 {
+        let allowAI = FdbFeatureFlags.shared.snapshot(for: self.context.account.id).effectiveAiComposeEnabled
+        if !allowAI {
+            self.textInputPanelNode?.isAIEnabled = false
+        } else if let data = self.context.currentAppConfiguration.with({ $0 }).data, let value = data["ios_disable_ai_chat"] as? Double, value == 1.0 {
+            self.textInputPanelNode?.isAIEnabled = false
         } else if let peerId = self.chatPresentationInterfaceState.chatLocation.peerId, peerId.namespace != Namespaces.Peer.SecretChat {
             self.textInputPanelNode?.isAIEnabled = true
+        } else {
+            self.textInputPanelNode?.isAIEnabled = false
         }
         self.textInputPanelNode?.textInputAccessoryPanel = textInputAccessoryPanel
         self.textInputPanelNode?.textInputContextPanel = textInputContextPanel
@@ -5372,6 +5378,9 @@ class ChatControllerNode: ASDisplayNode, ASScrollViewDelegate {
     func openAICompose() {
         Task { @MainActor [weak self] in
             guard let self else {
+                return
+            }
+            guard FdbFeatureFlags.shared.snapshot(for: self.context.account.id).effectiveAiComposeEnabled else {
                 return
             }
             

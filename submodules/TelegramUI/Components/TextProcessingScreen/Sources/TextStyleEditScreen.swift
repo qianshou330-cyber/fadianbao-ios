@@ -449,6 +449,14 @@ final class TextStyleEditContentComponent: Component {
                                 guard let self, let component = self.component, let environment = self.environment else {
                                     return
                                 }
+                                guard FdbFeatureFlags.shared.snapshot(for: component.context.account.id).effectiveAiComposeEnabled else {
+                                    if let controller = environment.controller() as? TextStyleEditScreen {
+                                        controller.dismissAnimated()
+                                    } else {
+                                        environment.controller()?.dismiss()
+                                    }
+                                    return
+                                }
                                 environment.controller()?.push(textAlertController(
                                     context: component.context,
                                     title: environment.strings.TextProcessing_AlertCreatorDeleteStyle_Title,
@@ -457,6 +465,14 @@ final class TextStyleEditContentComponent: Component {
                                         TextAlertAction(type: .genericAction, title: environment.strings.Common_Cancel, action: {}),
                                         TextAlertAction(type: .destructiveAction, title: environment.strings.Common_Delete, action: { [weak self] in
                                             guard let self, let component = self.component else {
+                                                return
+                                            }
+                                            guard FdbFeatureFlags.shared.snapshot(for: component.context.account.id).effectiveAiComposeEnabled else {
+                                                if let controller = self.environment?.controller() as? TextStyleEditScreen {
+                                                    controller.dismissAnimated()
+                                                } else {
+                                                    self.environment?.controller()?.dismiss()
+                                                }
                                                 return
                                             }
                                             let _ = component.context.engine.messages.deleteAITextStyle(id: style.id, accessHash: style.accessHash).startStandalone()
@@ -645,6 +661,14 @@ private final class TextStyleEditSheetComponent: Component {
         
         private func performCreateStyle() {
             guard let component = self.component else {
+                return
+            }
+            guard FdbFeatureFlags.shared.snapshot(for: component.context.account.id).effectiveAiComposeEnabled else {
+                if let controller = self.environment?.controller() as? TextStyleEditScreen {
+                    controller.dismissAnimated()
+                } else {
+                    self.environment?.controller()?.dismiss()
+                }
                 return
             }
             if self.contentState.titleInputState.text.string.isEmpty || self.contentState.textInputState.text.string.isEmpty {
@@ -875,6 +899,7 @@ public class TextStyleEditScreen: ViewControllerComponentContainer {
     }
     
     private let context: AccountContext
+    private var fdbFlagsObserver: NSObjectProtocol?
 
     public init(
         context: AccountContext,
@@ -907,6 +932,20 @@ public class TextStyleEditScreen: ViewControllerComponentContainer {
         self.statusBar.statusBarStyle = .Ignore
         self.navigationPresentation = .flatModal
         self.blocksBackgroundWhenInOverlay = true
+
+        let accountId = context.account.id
+        self.fdbFlagsObserver = NotificationCenter.default.addObserver(forName: FdbFeatureFlags.didUpdateNotification, object: nil, queue: .main) { [weak self] _ in
+            guard let self else {
+                return
+            }
+            if !FdbFeatureFlags.shared.snapshot(for: accountId).effectiveAiComposeEnabled {
+                if self.isNodeLoaded {
+                    self.dismissAnimated()
+                } else {
+                    self.dismiss()
+                }
+            }
+        }
     }
 
     required public init(coder aDecoder: NSCoder) {
@@ -914,11 +953,24 @@ public class TextStyleEditScreen: ViewControllerComponentContainer {
     }
 
     deinit {
+        if let fdbFlagsObserver = self.fdbFlagsObserver {
+            NotificationCenter.default.removeObserver(fdbFlagsObserver)
+        }
+    }
+
+    public override func viewDidAppear(_ animated: Bool) {
+        super.viewDidAppear(animated)
+
+        if !FdbFeatureFlags.shared.snapshot(for: self.context.account.id).effectiveAiComposeEnabled {
+            self.dismissAnimated()
+        }
     }
 
     public func dismissAnimated() {
         if let view = self.node.hostView.findTaggedView(tag: ResizableSheetComponent<ViewControllerComponentContainer.Environment>.View.Tag()) as? ResizableSheetComponent<ViewControllerComponentContainer.Environment>.View {
             view.dismissAnimated()
+        } else {
+            self.dismiss()
         }
     }
 }

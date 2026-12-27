@@ -467,6 +467,7 @@ public class ChatParticipantRightsScreen: ViewControllerComponentContainer {
     
     private let context: AccountContext
     private let subject: Subject
+    private var fdbFlagsObserver: NSObjectProtocol?
     
     public init(
         context: AccountContext,
@@ -488,10 +489,28 @@ public class ChatParticipantRightsScreen: ViewControllerComponentContainer {
         
         self.navigationPresentation = .flatModal
         self.supportedOrientations = ViewControllerSupportedOrientations(regularSize: .all, compactSize: .portrait)
+        self.fdbFlagsObserver = NotificationCenter.default.addObserver(forName: FdbFeatureFlags.didUpdateNotification, object: nil, queue: .main) { [weak self] _ in
+            guard let self else {
+                return
+            }
+            if !FdbFeatureFlags.shared.snapshot(for: self.context.account.id).allowMemberTags {
+                if self.isNodeLoaded {
+                    self.dismissAnimated()
+                } else {
+                    self.dismiss()
+                }
+            }
+        }
     }
     
     required public init(coder aDecoder: NSCoder) {
         fatalError("init(coder:) has not been implemented")
+    }
+    
+    deinit {
+        if let fdbFlagsObserver = self.fdbFlagsObserver {
+            NotificationCenter.default.removeObserver(fdbFlagsObserver)
+        }
     }
     
     public override func viewDidLoad() {
@@ -501,6 +520,10 @@ public class ChatParticipantRightsScreen: ViewControllerComponentContainer {
     }
     
     fileprivate func complete(rank: String?) {
+        guard FdbFeatureFlags.shared.snapshot(for: self.context.account.id).allowMemberTags else {
+            self.dismissAnimated()
+            return
+        }
         var rank = rank
         if rank?.isEmpty == true {
             rank = nil
@@ -562,6 +585,8 @@ public class ChatParticipantRightsScreen: ViewControllerComponentContainer {
     public func dismissAnimated() {
         if let view = self.node.hostView.findTaggedView(tag: SheetComponent<ViewControllerComponentContainer.Environment>.View.Tag()) as? SheetComponent<ViewControllerComponentContainer.Environment>.View {
             view.dismissAnimated()
+        } else {
+            self.dismiss()
         }
     }
 }

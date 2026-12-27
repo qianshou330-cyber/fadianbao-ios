@@ -95,6 +95,28 @@ extension ChatTextInputPanelDictation {
         }
     }
 
+    func updateLiveEnhanceAvailability(_ isAvailable: Bool) {
+        guard let live = self.live else {
+            return
+        }
+        let card = live.card
+        card.isEnhanceAvailable = isAvailable
+        if !isAvailable {
+            live.didShowEnhance = false
+            if let enhanceDrop = live.enhanceDrop {
+                enhanceDrop.stop()
+                enhanceDrop.removeFromSuperview()
+                live.enhanceDrop = nil
+                card.finishEnhance()
+            }
+            card.setEnhanceShown(false, animated: true)
+            self.layoutLive(transition: .animated(duration: 0.2, curve: .easeInOut))
+        } else {
+            self.layoutLive(transition: .animated(duration: 0.2, curve: .easeInOut))
+            self.showLiveTextSendIfNeeded(live)
+        }
+    }
+
     func takeVoiceDraftPushOut() -> Bool {
         let value = self.voiceDraftPushOut
         self.voiceDraftPushOut = false
@@ -347,7 +369,10 @@ extension ChatTextInputPanelDictation {
         }
         card.enhance = { [weak self, weak live] in
             self?.performLiveAction(live) { [weak self] in
-                self?.takeLiveIntoField(enhancing: true)
+                guard let self, self.panel?.isAIEnabled == true else {
+                    return
+                }
+                self.takeLiveIntoField(enhancing: true)
             }
         }
         card.changeLanguage = { [weak self] sourceView in

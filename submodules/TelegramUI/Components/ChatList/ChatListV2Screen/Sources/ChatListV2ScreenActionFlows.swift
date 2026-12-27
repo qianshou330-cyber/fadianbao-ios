@@ -506,10 +506,10 @@ extension ChatListV2Screen {
                             } else if let group = peer as? TelegramGroup, !group.hasBannedPermission(.banEditRank) {
                                 canEditRank = true
                             }
-                            if canEditRank {
+                            if canEditRank && FdbFeatureFlags.shared.snapshot(for: self.context.account.id).allowMemberTags {
                                 let context = self.context
                                 let controller = UndoOverlayController(presentationData: self.presentationData, content: .actionSucceeded(title: nil, text: self.presentationData.strings.Chat_JoinedGroup_Text, cancel: self.presentationData.strings.Chat_JoinedGroup_AddTag, destructive: false), elevatedLayout: true, action: { [weak self] action in
-                                    if let self, case .undo = action {
+                                    if let self, case .undo = action, FdbFeatureFlags.shared.snapshot(for: context.account.id).allowMemberTags {
                                         let tagController = context.sharedContext.makeChatCustomRankSetupScreen(context: context, peerId: peerId, participantId: context.account.peerId, rank: nil, role: .member)
                                         self.push(tagController)
                                     }

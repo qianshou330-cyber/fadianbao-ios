@@ -3033,7 +3033,7 @@ public class ChatMessagePollBubbleContentNode: ChatMessageBubbleContentNode {
                         maxPollOptions = Int(value)
                     }
                     
-                    let displayAddOption = poll.openAnswers && !isClosed && poll.pollId.namespace == Namespaces.Media.CloudPoll && !Namespaces.Message.allScheduled.contains(item.message.id.namespace) && item.message.forwardInfo == nil && orderedPollOptions.count < maxPollOptions
+                    let displayAddOption = FdbFeatureFlags.shared.snapshot(for: item.context.account.id).allowPollExtensions && poll.openAnswers && !isClosed && poll.pollId.namespace == Namespaces.Media.CloudPoll && !Namespaces.Message.allScheduled.contains(item.message.id.namespace) && item.message.forwardInfo == nil && orderedPollOptions.count < maxPollOptions
                     if displayAddOption {
                         let addOptionResult = makeAddOptionLayout(item.context, item.presentationData, item.presentationData.strings, incoming, item.controllerInteraction.focusedTextInputIsMedia, currentNewOptionText, currentNewOptionAttachment, constrainedSize.width - layoutConstants.bubble.borderInset * 2.0)
                         boundingSize.width = max(boundingSize.width, addOptionResult.minimumWidth + layoutConstants.bubble.borderInset * 2.0)
@@ -3647,7 +3647,7 @@ public class ChatMessagePollBubbleContentNode: ChatMessageBubbleContentNode {
             self.buttonSubmitActiveTextNode.isHidden = true
         }
 
-        let canDisplayNewOption = poll.openAnswers && !isClosed && poll.pollId.namespace == Namespaces.Media.CloudPoll
+        let canDisplayNewOption = FdbFeatureFlags.shared.snapshot(for: item.context.account.id).allowPollExtensions && poll.openAnswers && !isClosed && poll.pollId.namespace == Namespaces.Media.CloudPoll
         let canSubmitNewOption = !self.currentNewOptionText.string.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && !(self.currentNewOptionMedia?.requiresUpload ?? false)
         if canDisplayNewOption && canSubmitNewOption {
             self.votersNode.isHidden = true

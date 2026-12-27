@@ -504,9 +504,15 @@ func inputPanelForChatPresentationIntefaceState(_ chatPresentationInterfaceState
                     return MediaItemNodeView(context: context, items: items, audioColorOverride: audioColors, cornerRadius: 4.0, showsControls: false)
                 }
                 panel.formulaRenderer = chatInputFormulaRenderResult
-                if let data = context.currentAppConfiguration.with({ $0 }).data, let value = data["ios_disable_ai_chat"] as? Double, value == 1.0 {
+                let allowAI = FdbFeatureFlags.shared.snapshot(for: context.account.id).effectiveAiComposeEnabled
+                if !allowAI {
+                    panel.isAIEnabled = false
+                } else if let data = context.currentAppConfiguration.with({ $0 }).data, let value = data["ios_disable_ai_chat"] as? Double, value == 1.0 {
+                    panel.isAIEnabled = false
                 } else if let peerId = chatPresentationInterfaceState.chatLocation.peerId, peerId.namespace != Namespaces.Peer.SecretChat {
                     panel.isAIEnabled = true
+                } else {
+                    panel.isAIEnabled = false
                 }
                 panel.textInputAccessoryPanel = textInputAccessoryPanel
                 panel.textInputContextPanel = textInputContextPanel

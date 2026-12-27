@@ -99,6 +99,9 @@ final class ProfileGroupEditHandler: ProfileActionHandler {
             environment.push(peerAllowedReactionListController(context: context, updatedPresentationData: updatedPresentationData, peerId: peer.id))
         case .openGroupWelcomeMessages:
             // `editingOpenWelcomeMessages` (`:4307-4319`): the welcome messages' chat, modal.
+            guard FdbFeatureFlags.shared.snapshot(for: context.account.id).allowWelcomeMessages else {
+                return true
+            }
             let contents = WelcomeMessageSetupChatContents(context: context, peerId: peer.id)
             let chatController = context.sharedContext.makeChatController(context: context, chatLocation: .customChatContents, subject: .customChatContents(contents: contents), botStart: nil, mode: .standard(.default), params: nil)
             chatController.navigationPresentation = .modal

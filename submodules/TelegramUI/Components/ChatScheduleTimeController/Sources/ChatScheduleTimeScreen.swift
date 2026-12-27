@@ -17,7 +17,6 @@ import LottieAnimationComponent
 import GlassBackgroundComponent
 import GlassBarButtonComponent
 import DatePickerNode
-import UndoUI
 import TooltipUI
 
 private let calendar = Calendar(identifier: .gregorian)
@@ -119,6 +118,7 @@ private final class ChatScheduleTimeSheetContentComponent: Component {
         private var repeatPeriod: Int32?
         
         private let dateFormatter: DateFormatter
+        private var fdbFlagsObserver: NSObjectProtocol?
         
         override init(frame: CGRect) {
             self.dateFormatter = DateFormatter()
@@ -127,10 +127,27 @@ private final class ChatScheduleTimeSheetContentComponent: Component {
             self.dateFormatter.timeZone = TimeZone.current
             
             super.init(frame: frame)
+            
+            self.fdbFlagsObserver = NotificationCenter.default.addObserver(forName: FdbFeatureFlags.didUpdateNotification, object: nil, queue: .main) { [weak self] _ in
+                guard let self, let component = self.component else {
+                    return
+                }
+                if !FdbFeatureFlags.shared.snapshot(for: component.context.account.id).allowRepeatScheduled {
+                    self.repeatPeriod = nil
+                    self.isPickingRepeatPeriod = false
+                }
+                self.state?.updated(transition: .easeInOut(duration: 0.2))
+            }
         }
         
         required init?(coder: NSCoder) {
             fatalError("init(coder:) has not been implemented")
+        }
+        
+        deinit {
+            if let fdbFlagsObserver = self.fdbFlagsObserver {
+                NotificationCenter.default.removeObserver(fdbFlagsObserver)
+            }
         }
         
         private func updateMinimumDate(currentTime: Int32? = nil, minimalTime: Int32? = nil) {
@@ -236,6 +253,7 @@ private final class ChatScheduleTimeSheetContentComponent: Component {
             
             self.environment = environment
             
+            let allowRepeat = FdbFeatureFlags.shared.snapshot(for: component.context.account.id).allowRepeatScheduled
             if self.component == nil {
                 self.isSilentPosting = component.silentPosting
                 switch component.mode {
@@ -252,7 +270,11 @@ private final class ChatScheduleTimeSheetContentComponent: Component {
                 default:
                     self.updateMinimumDate(currentTime: component.currentTime, minimalTime: component.minimalTime)
                 }
-                self.repeatPeriod = component.currentRepeatPeriod
+                self.repeatPeriod = allowRepeat ? component.currentRepeatPeriod : nil
+            }
+            if !allowRepeat {
+                self.repeatPeriod = nil
+                self.isPickingRepeatPeriod = false
             }
                         
             self.component = component
@@ -442,11 +464,17 @@ private final class ChatScheduleTimeSheetContentComponent: Component {
             }
             
             var repeatValueFrame = CGRect()
-            if case .format = component.mode {
-                contentHeight += 8.0
-            } else if case .search = component.mode {
-                contentHeight += 8.0
-            } else if case .poll = component.mode {
+            let showRepeatRow: Bool
+            switch component.mode {
+            case .format, .search, .poll:
+                showRepeatRow = false
+            case .scheduledMessages, .reminders:
+                showRepeatRow = allowRepeat
+            }
+            if !showRepeatRow {
+                self.bottomSeparator.removeFromSuperlayer()
+                self.repeatTitle.view?.removeFromSuperview()
+                self.repeatValue.view?.removeFromSuperview()
                 contentHeight += 8.0
             } else {
                 transition.setFrame(layer: self.bottomSeparator, frame: CGRect(origin: CGPoint(x: sideInset, y: contentHeight), size: CGSize(width: availableSize.width - sideInset * 2.0, height: UIScreenPixel)))
@@ -504,7 +532,7 @@ private final class ChatScheduleTimeSheetContentComponent: Component {
                                     theme: environment.theme,
                                     text: repeatString,
                                     isActive: self.isPickingRepeatPeriod,
-                                    isLocked: !component.context.isPremium
+                                    isLocked: false
                                 )
                             ),
                             action: { [weak self] in
@@ -584,7 +612,7 @@ private final class ChatScheduleTimeSheetContentComponent: Component {
                         controller.completion(
                             ChatScheduleTimeScreen.Result(
                                 time: Int32(self.date?.timeIntervalSince1970 ?? 0),
-                                repeatPeriod: self.repeatPeriod,
+                                repeatPeriod: FdbFeatureFlags.shared.snapshot(for: component.context.account.id).allowRepeatScheduled ? self.repeatPeriod : nil,
                                 silentPosting: self.isSilentPosting
                             )
                         )
@@ -779,43 +807,14 @@ private final class ChatScheduleTimeSheetContentComponent: Component {
                                 strings: strings,
                                 value: self.repeatPeriod,
                                 valueUpdated: { [weak self] value in
-                                    guard let self, let component = self.component, let environment = self.environment else {
+                                    guard let self else {
                                         return
                                     }
                                     self.isPickingRepeatPeriod = false
-                                    if component.context.isPremium {
+                                    if let component = self.component, FdbFeatureFlags.shared.snapshot(for: component.context.account.id).allowRepeatScheduled {
                                         self.repeatPeriod = value
                                     } else {
-                                        var text = strings.ScheduleMessage_PremiumRequired_Text
-                                        let pattern = #"\*\*(.*?)\*\*"#
-                                        if let regex = try? NSRegularExpression(pattern: pattern, options: []) {
-                                            let range = NSRange(text.startIndex..<text.endIndex, in: text)
-                                            text = regex.stringByReplacingMatches(
-                                                in: text,
-                                                options: [],
-                                                range: range,
-                                                withTemplate: "[$1]()"
-                                            )
-                                        }
-                                        let toastController = UndoOverlayController(
-                                            presentationData: component.context.sharedContext.currentPresentationData.with { $0 },
-                                            content: .premiumPaywall(
-                                                title: strings.ScheduleMessage_PremiumRequired_Title,
-                                                text: text,
-                                                customUndoText: nil,
-                                                timeout: nil,
-                                                linkAction: nil
-                                            ),
-                                            elevatedLayout: false,
-                                            action: { [weak environment] action in
-                                                if case .info = action {
-                                                    let controller = component.context.sharedContext.makePremiumIntroController(context: component.context, source: .nameColor, forceDark: false, dismissed: nil)
-                                                    environment?.controller()?.push(controller)
-                                                }
-                                                return true
-                                            }
-                                        )
-                                        environment.controller()?.present(toastController, in: .current)
+                                        self.repeatPeriod = nil
                                     }
                                     self.state?.updated()
                                 }
@@ -1675,8 +1674,6 @@ private final class RepeatMenuComponent: Component {
             7 * 86400,
             14 * 86400,
             30 * 86400,
-            91 * 86400,
-            182 * 86400,
             365 * 86400
         ]
         

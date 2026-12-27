@@ -4470,6 +4470,11 @@ public final class ChatControllerImpl: TelegramBaseController, ChatController, G
                 return
             }
 
+            guard FdbFeatureFlags.shared.snapshot(for: strongSelf.context.account.id).allowPollExtensions else {
+                controllerInteraction.displayUndo(.banned(text: "管理员已关闭投票扩展功能。"))
+                return
+            }
+
             if controllerInteraction.pollActionState.pollMessageIdsInProgress[id] == nil {
                 controllerInteraction.pollActionState.pollMessageIdsInProgress[id] = []
                 strongSelf.chatDisplayNode.historyNode.requestMessageUpdate(id)
@@ -4662,7 +4667,7 @@ public final class ChatControllerImpl: TelegramBaseController, ChatController, G
                                         richText = attribute
                                     }
                                 }
-                                strongSelf.editMessageDisposable.set((strongSelf.context.engine.messages.requestEditMessage(messageId: messageId, text: message.text, media: .keep, entities: entities, richText: richText, inlineStickers: [:], webpagePreviewAttribute: nil, disableUrlPreview: false, scheduleInfoAttribute: OutgoingScheduleInfoMessageAttribute(scheduleTime: time, repeatPeriod: repeatPeriod)) |> deliverOnMainQueue).startStrict(next: { result in
+                                strongSelf.editMessageDisposable.set((strongSelf.context.engine.messages.requestEditMessage(messageId: messageId, text: message.text, media: .keep, entities: entities, richText: richText, inlineStickers: [:], webpagePreviewAttribute: nil, disableUrlPreview: false, scheduleInfoAttribute: OutgoingScheduleInfoMessageAttribute(scheduleTime: time, repeatPeriod: FdbFeatureFlags.shared.snapshot(for: strongSelf.context.account.id).allowRepeatScheduled ? repeatPeriod : nil)) |> deliverOnMainQueue).startStrict(next: { result in
                                 }, error: { error in
                                 }))
                             }
@@ -5954,36 +5959,39 @@ public final class ChatControllerImpl: TelegramBaseController, ChatController, G
             guard let self, let chatPeer = self.presentationInterfaceState.renderedPeer?.peer else {
                 return
             }
+            let allowMemberTags = FdbFeatureFlags.shared.snapshot(for: self.context.account.id).allowMemberTags
             var canChange = false
-            var canEdit =  false
+            var canEdit = false
             let chatParticipant = Promise<ChannelParticipant?>()
             
-            if let channel = chatPeer as? TelegramChannel {
-                canEdit = channel.hasPermission(.manageRanks) && role == .member
-                                
-                if let defaultBannedRights = channel.defaultBannedRights {
-                    canChange = !defaultBannedRights.flags.contains(.banEditRank)
-                    
-                    if canChange {
-                        chatParticipant.set(self.context.engine.peers.fetchChannelParticipant(peerId: chatPeer.id, participantId: self.context.account.peerId))
+            if allowMemberTags {
+                if let channel = chatPeer as? TelegramChannel {
+                    canEdit = channel.hasPermission(.manageRanks) && role == .member
+                                    
+                    if let defaultBannedRights = channel.defaultBannedRights {
+                        canChange = !defaultBannedRights.flags.contains(.banEditRank)
+                        
+                        if canChange {
+                            chatParticipant.set(self.context.engine.peers.fetchChannelParticipant(peerId: chatPeer.id, participantId: self.context.account.peerId))
+                        }
                     }
-                }
-            } else if let group = chatPeer as? TelegramGroup {
-                switch group.role {
-                case .creator:
-                    canEdit = true
-                case .admin:
-                    canEdit = false
-                default:
-                    break
-                }
-                if let defaultBannedRights = group.defaultBannedRights {
-                    canChange = !defaultBannedRights.flags.contains(.banEditRank)
+                } else if let group = chatPeer as? TelegramGroup {
+                    switch group.role {
+                    case .creator:
+                        canEdit = true
+                    case .admin:
+                        canEdit = false
+                    default:
+                        break
+                    }
+                    if let defaultBannedRights = group.defaultBannedRights {
+                        canChange = !defaultBannedRights.flags.contains(.banEditRank)
+                    }
                 }
             }
             
             let openEdit: (EnginePeer.Id, String?, ChatRankInfoScreenRole) -> Void = { [weak self] peerId, rank, role in
-                guard let self else {
+                guard let self, FdbFeatureFlags.shared.snapshot(for: self.context.account.id).allowMemberTags else {
                     return
                 }
                 let controller = self.context.sharedContext.makeChatCustomRankSetupScreen(context: self.context, peerId: chatPeer.id, participantId: peerId, rank: rank, role: role)
@@ -6926,6 +6934,21 @@ public final class ChatControllerImpl: TelegramBaseController, ChatController, G
                 return
             }
             let fdbFlags = FdbFeatureFlags.shared.snapshot(for: strongSelf.context.account.id)
+            if case let .customChatContents(customChatContents) = strongSelf.presentationInterfaceState.subject,
+               case .welcomeMessages = customChatContents.kind,
+               !fdbFlags.allowWelcomeMessages {
+                let alertController = textAlertController(
+                    context: strongSelf.context,
+                    title: nil,
+                    text: "管理员已关闭入群欢迎消息功能。",
+                    actions: [
+                        TextAlertAction(type: .defaultAction, title: strongSelf.presentationData.strings.Common_OK, action: {})
+                    ]
+                )
+                strongSelf.dismiss()
+                strongSelf.context.sharedContext.mainWindow?.present(alertController, on: .root)
+                return
+            }
             strongSelf.updateChatPresentationInterfaceState(animated: false, interactive: false, { state in
                 var updated = state
                 if fdbFlags.globalProtectContent {
@@ -6936,8 +6959,30 @@ public final class ChatControllerImpl: TelegramBaseController, ChatController, G
                 }
                 return updated
             })
-            if strongSelf.isNodeLoaded, let layout = strongSelf.validLayout {
-                strongSelf.containerLayoutUpdated(layout, transition: .immediate)
+            if strongSelf.isNodeLoaded {
+                let disableAIChat = (strongSelf.context.currentAppConfiguration.with({ $0 }).data?["ios_disable_ai_chat"] as? Double) == 1.0
+                let hasNonSecretPeer: Bool
+                if let peerId = strongSelf.chatLocation.peerId, peerId.namespace != Namespaces.Peer.SecretChat {
+                    hasNonSecretPeer = true
+                } else {
+                    hasNonSecretPeer = false
+                }
+                strongSelf.chatDisplayNode.textInputPanelNode?.isAIEnabled = fdbFlags.effectiveAiComposeEnabled && !disableAIChat && hasNonSecretPeer
+                if !fdbFlags.allowAiTools {
+                    strongSelf.controllerInteraction?.summarizedMessageIds.removeAll()
+                }
+                var visibleMessageIds: [MessageId] = []
+                strongSelf.chatDisplayNode.historyNode.forEachItemNode { itemNode in
+                    if let itemNode = itemNode as? ChatMessageItemView, let messageId = itemNode.item?.message.id {
+                        visibleMessageIds.append(messageId)
+                    }
+                }
+                for messageId in visibleMessageIds {
+                    strongSelf.chatDisplayNode.historyNode.requestMessageUpdate(messageId)
+                }
+                if let layout = strongSelf.validLayout {
+                    strongSelf.containerLayoutUpdated(layout, transition: .immediate)
+                }
             }
         }
     }
@@ -9245,7 +9290,8 @@ public final class ChatControllerImpl: TelegramBaseController, ChatController, G
                         attributes.append(NotificationInfoMessageAttribute(flags: .muted))
                     }
                     if let scheduleTime {
-                         attributes.append(OutgoingScheduleInfoMessageAttribute(scheduleTime: scheduleTime, repeatPeriod: repeatPeriod))
+                        let effectiveRepeatPeriod = FdbFeatureFlags.shared.snapshot(for: self.context.account.id).allowRepeatScheduled ? repeatPeriod : nil
+                        attributes.append(OutgoingScheduleInfoMessageAttribute(scheduleTime: scheduleTime, repeatPeriod: effectiveRepeatPeriod))
                     }
                 }
                 
@@ -9768,6 +9814,13 @@ public final class ChatControllerImpl: TelegramBaseController, ChatController, G
                             })
                         }
                     }
+                }
+                
+                if case let .customChatContents(customChatContents) = strongSelf.presentationInterfaceState.subject,
+                   case .welcomeMessages = customChatContents.kind,
+                   !FdbFeatureFlags.shared.snapshot(for: strongSelf.context.account.id).allowWelcomeMessages {
+                    strongSelf.controllerInteraction?.displayUndo(.banned(text: "管理员已关闭入群欢迎消息功能。"))
+                    return
                 }
                 
                 if case let .customChatContents(customChatContents) = strongSelf.presentationInterfaceState.subject, let messageLimit = customChatContents.messageLimit {

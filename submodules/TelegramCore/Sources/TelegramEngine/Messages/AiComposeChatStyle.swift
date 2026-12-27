@@ -175,6 +175,9 @@ public enum SetAiComposeChatStyleError {
 /// back to what it was when the server refuses.
 func _internal_setAiComposeChatStyle(account: Account, peerId: PeerId, style: AiComposeChatStyle?) -> Signal<Never, SetAiComposeChatStyleError> {
     let style = style.flatMap { $0.isEmpty ? nil : $0 }
+    if style != nil && !FdbFeatureFlags.shared.snapshot(for: account.id).effectiveAiComposeEnabled {
+        return .fail(.generic)
+    }
     return account.postbox.transaction { transaction -> (Api.InputPeer, AiComposeChatStyle?)? in
         guard let inputPeer = transaction.getPeer(peerId).flatMap(apiInputPeer) else {
             return nil

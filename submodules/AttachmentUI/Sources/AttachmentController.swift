@@ -795,6 +795,9 @@ public class AttachmentController: ViewController, MinimizableController {
                     guard let self, let controller = self.controller, let mediaPickerContext = self.mediaPickerContext else {
                         return
                     }
+                    guard FdbFeatureFlags.shared.snapshot(for: controller.context.account.id).effectiveAiComposeEnabled else {
+                        return
+                    }
 
                     guard let caption = await mediaPickerContext.caption.get() else {
                         return

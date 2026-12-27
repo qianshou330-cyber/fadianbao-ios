@@ -88,7 +88,6 @@ import AnimatedStickerNode
 import TelegramAnimatedStickerNode
 import AvatarNode
 import ChatMessageSuggestedPostInfoNode
-import PremiumAlertController
 
 /// Without bubbles, the time after the author's name (and a post's views after it), as offsets from the end of the name.
 private struct BubblelessHeaderTime {
@@ -2125,7 +2124,7 @@ public class ChatMessageBubbleItemNode: ChatMessageItemView, ChatMessagePreviewI
                 needsShareButton = true
             }
             
-            if let _ = item.message.attributes.first(where: { $0 is SummarizationMessageAttribute }) {
+            if FdbFeatureFlags.shared.snapshot(for: item.context.account.id).allowAiTools, let _ = item.message.attributes.first(where: { $0 is SummarizationMessageAttribute }) {
                 needsSummarizeButton = true
             }
             
@@ -2872,7 +2871,7 @@ public class ChatMessageBubbleItemNode: ChatMessageItemView, ChatMessagePreviewI
         
         let translateToLanguage = item.associatedData.translateToLanguage
         var isSummarized = false
-        if item.controllerInteraction.summarizedMessageIds.contains(item.message.id) {
+        if FdbFeatureFlags.shared.snapshot(for: item.context.account.id).allowAiTools, item.controllerInteraction.summarizedMessageIds.contains(item.message.id) {
             for attribute in item.message.attributes {
                 if let attribute = attribute as? SummarizationMessageAttribute, attribute.summaryForLang(translateToLanguage) != nil {
                     initialDisplayHeader = true
@@ -8991,6 +8990,9 @@ public class ChatMessageBubbleItemNode: ChatMessageItemView, ChatMessagePreviewI
             item.controllerInteraction.summarizedMessageIds.remove(item.message.id)
             let _ = item.controllerInteraction.requestMessageUpdate(item.message.id, false, nil)
         } else {
+            guard FdbFeatureFlags.shared.snapshot(for: item.context.account.id).allowAiTools else {
+                return
+            }
             item.controllerInteraction.summarizedMessageIds.insert(item.message.id)
             let _ = item.controllerInteraction.requestMessageUpdate(item.message.id, false, nil)
             
@@ -9005,16 +9007,24 @@ public class ChatMessageBubbleItemNode: ChatMessageItemView, ChatMessagePreviewI
             if requestSummary {
                 let _ = (item.context.engine.messages.summarizeMessage(messageId: item.message.id, translateToLang: translateToLanguage)
                 |> deliverOnMainQueue).start(error: { error in
-                    if case .limitExceededPremium = error, let parentController = item.controllerInteraction.navigationController()?.topViewController as? ViewController {
-                        item.controllerInteraction.summarizedMessageIds.remove(item.message.id)
-                        let _ = item.controllerInteraction.requestMessageUpdate(item.message.id, false, nil)
-                        let controller = premiumAlertController(
-                            context: item.context,
-                            parentController: parentController,
-                            title: item.presentationData.strings.Conversation_Summary_Limit_Title,
-                            text: item.presentationData.strings.Conversation_Summary_Limit_Text
-                        )
-                        parentController.present(controller, in: .window(.root))
+                    item.controllerInteraction.summarizedMessageIds.remove(item.message.id)
+                    let _ = item.controllerInteraction.requestMessageUpdate(item.message.id, false, nil)
+                    switch error {
+                    case .limitExceeded, .limitExceededPremium:
+                        if let parentController = item.controllerInteraction.navigationController()?.topViewController as? ViewController {
+                            let presentationData = item.context.sharedContext.currentPresentationData.with { $0 }
+                            let controller = standardTextAlertController(
+                                theme: AlertControllerTheme(presentationData: presentationData),
+                                title: item.presentationData.strings.Conversation_Summary_Limit_Title,
+                                text: item.presentationData.strings.Conversation_Summary_Limit_Text,
+                                actions: [
+                                    TextAlertAction(type: .defaultAction, title: item.presentationData.strings.Common_OK, action: {})
+                                ]
+                            )
+                            parentController.present(controller, in: .window(.root))
+                        }
+                    default:
+                        break
                     }
                 })
             }

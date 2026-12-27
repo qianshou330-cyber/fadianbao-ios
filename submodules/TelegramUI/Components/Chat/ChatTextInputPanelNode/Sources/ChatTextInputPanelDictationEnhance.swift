@@ -279,7 +279,7 @@ extension ChatTextInputPanelDictation {
     /// on the old shape and the control would snap to the new one when the menu's morph lets go of it, about a second
     /// after the fold looks done.
     func applyAI(style: TelegramComposeAIMessageMode.CloudStyle.Reference?, fromMenu: Bool = false) {
-        guard let panel = self.panel, let context = panel.context, let enhance = self.enhance, !enhance.isProcessing else {
+        guard let panel = self.panel, panel.isAIEnabled, let context = panel.context, FdbFeatureFlags.shared.snapshot(for: context.account.id).effectiveAiComposeEnabled, let enhance = self.enhance, !enhance.isProcessing else {
             return
         }
         let state = panel.inputTextState

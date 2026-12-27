@@ -227,7 +227,7 @@ extension VideoChatScreenComponent.View {
                 self.openTitleEditing()
             })))
             
-            if callState.canEnableMessages {
+            if callState.canEnableMessages && FdbFeatureFlags.shared.snapshot(for: currentCall.accountContext.account.id).allowGroupCallComments {
                 items.append(.action(ContextMenuActionItem(text: callState.messagesAreEnabled ? environment.strings.VoiceChat_ContextDisableMessages : environment.strings.VoiceChat_ContextEnableMessages, icon: { theme -> UIImage? in
                     return generateTintedImage(image: UIImage(bundleImageName: callState.messagesAreEnabled ? "Call/MessagesDisable" : "Call/MessagesEnable"), color: theme.actionSheet.primaryTextColor)
                 }, action: { [weak self] _, f in

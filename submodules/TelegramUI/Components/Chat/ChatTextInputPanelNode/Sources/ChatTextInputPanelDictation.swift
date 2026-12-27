@@ -1366,7 +1366,7 @@ final class ChatTextInputPanelDictation {
         }
 
         if let enhance = self.enhance, !enhance.isDismissing {
-            if panel.richTextInputNode?.inputContentIsEmptyWhitespaceTrimmed ?? true {
+            if !panel.isAIEnabled || (panel.richTextInputNode?.inputContentIsEmptyWhitespaceTrimmed ?? true) {
                 self.dismissEnhance()
             } else {
                 self.layoutEnhance(transition: transition)

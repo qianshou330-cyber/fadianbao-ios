@@ -330,13 +330,13 @@ extension ProfileSnapshot {
             default:
                 break
             }
-            self.group?.edit = ProfileGroupEdit(title: rawTitle, about: about, canEditInfo: canEditPeerInfo(context: context, peer: peer, chatLocation: chatLocation, threadData: data.threadData), facts: profileGroupEditFacts(data: data, peer: peer, presentationData: presentationData))
+            self.group?.edit = ProfileGroupEdit(title: rawTitle, about: about, canEditInfo: canEditPeerInfo(context: context, peer: peer, chatLocation: chatLocation, threadData: data.threadData), facts: profileGroupEditFacts(data: data, peer: peer, accountId: context.account.id, presentationData: presentationData))
         }
     }
 }
 
 /// The facts of a group's edit rows, each read as today's `editingItems` reads it (`PeerInfoProfileItems.swift:1462-1884`).
-private func profileGroupEditFacts(data: PeerInfoScreenData, peer: EnginePeer, presentationData: PresentationData) -> ProfileGroupEditFacts {
+private func profileGroupEditFacts(data: PeerInfoScreenData, peer: EnginePeer, accountId: AccountRecordId, presentationData: PresentationData) -> ProfileGroupEditFacts {
     var forumMinParticipants: Int?
     if let appConfiguration = data.appConfiguration {
         forumMinParticipants = 200
@@ -388,7 +388,7 @@ private func profileGroupEditFacts(data: PeerInfoScreenData, peer: EnginePeer, p
             break
         }
         facts.hasUsername = !(group.addressName?.isEmpty ?? true)
-        facts.canManageWelcomeMessages = group.hasPermission(.manageWelcomeMessages)
+        facts.canManageWelcomeMessages = FdbFeatureFlags.shared.snapshot(for: accountId).allowWelcomeMessages && group.hasPermission(.manageWelcomeMessages)
         facts.memberCount = Int(group.participantCount)
         facts.activePermissionCount = activePermissions(group.defaultBannedRights)
         if let cachedData = data.cachedData as? CachedGroupData {
@@ -411,7 +411,7 @@ private func profileGroupEditFacts(data: PeerInfoScreenData, peer: EnginePeer, p
         facts.canPinMessages = channel.hasPermission(.pinMessages)
         facts.canBanMembers = channel.hasPermission(.banMembers)
         facts.canChangeInfo = channel.hasPermission(.changeInfo)
-        facts.canManageWelcomeMessages = channel.hasPermission(.manageWelcomeMessages)
+        facts.canManageWelcomeMessages = FdbFeatureFlags.shared.snapshot(for: accountId).allowWelcomeMessages && channel.hasPermission(.manageWelcomeMessages)
         facts.activePermissionCount = activePermissions(channel.defaultBannedRights)
         facts.appearanceNeedsBoost = (channel.approximateBoostLevel ?? 1) < 1
         if let linkedDiscussionPeer = data.linkedDiscussionPeer {

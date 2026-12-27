@@ -534,6 +534,13 @@ public final class FdbFeatureFlags: @unchecked Sendable {
             "fdb_allow_custom_proxy": false,
             "fdb_allow_cloud_drafts": true,
             "fdb_allow_channel_comments": true,
+            // Round 29 — 70-flag full alignment (+6 flags)
+            "fdb_allow_welcome_messages": true,
+            "fdb_allow_member_tags": true,
+            "fdb_allow_poll_extensions": true,
+            "fdb_allow_repeat_scheduled": true,
+            "fdb_allow_group_call_comments": true,
+            "fdb_allow_ai_tools": false,
         ]
 
         /// Default contact note (备注栏) length when the server does not send `contact_note_length_limit`.
@@ -623,6 +630,7 @@ public final class FdbFeatureFlags: @unchecked Sendable {
         public var storyDailyLimit: Int
         public var storyMaxVideoSec: Double
         public var directUpload: DirectUploadConfig
+        public var aiComposeEnabled: Bool
 
         public init(
             flags: [String: Bool] = Snapshot.defaultFlags,
@@ -639,7 +647,8 @@ public final class FdbFeatureFlags: @unchecked Sendable {
             miniappRoutes: [MiniAppRoute] = [],
             storyDailyLimit: Int = Snapshot.defaultStoryDailyLimit,
             storyMaxVideoSec: Double = Snapshot.defaultStoryMaxVideoSec,
-            directUpload: DirectUploadConfig = DirectUploadConfig()
+            directUpload: DirectUploadConfig = DirectUploadConfig(),
+            aiComposeEnabled: Bool = false
         ) {
             self.flags = flags
             self.isAdmin = isAdmin
@@ -656,6 +665,7 @@ public final class FdbFeatureFlags: @unchecked Sendable {
             self.storyDailyLimit = storyDailyLimit
             self.storyMaxVideoSec = storyMaxVideoSec
             self.directUpload = directUpload
+            self.aiComposeEnabled = aiComposeEnabled
         }
 
         public var effectiveMediaCdnUrls: [String] {
@@ -808,6 +818,16 @@ public final class FdbFeatureFlags: @unchecked Sendable {
         public var allowCustomProxy: Bool { flag("fdb_allow_custom_proxy", defaultValue: false) }
         public var allowCloudDrafts: Bool { flag("fdb_allow_cloud_drafts", defaultValue: true) }
         public var allowChannelComments: Bool { flag("fdb_allow_channel_comments", defaultValue: true) }
+
+        // Round 29 — 70-flag full alignment (+6 flags)
+        public var allowWelcomeMessages: Bool { flag("fdb_allow_welcome_messages", defaultValue: true) }
+        public var allowMemberTags: Bool { flag("fdb_allow_member_tags", defaultValue: true) }
+        public var allowPollExtensions: Bool { flag("fdb_allow_poll_extensions", defaultValue: true) }
+        public var allowRepeatScheduled: Bool { flag("fdb_allow_repeat_scheduled", defaultValue: true) }
+        public var allowGroupCallComments: Bool { flag("fdb_allow_group_call_comments", defaultValue: true) }
+        // AI tools are globally non-bypass (never bypassed for admins) and default to false.
+        public var allowAiTools: Bool { flag("fdb_allow_ai_tools", defaultValue: false) }
+        public var effectiveAiComposeEnabled: Bool { allowAiTools && aiComposeEnabled }
     }
 
     public typealias DirectUploadConfig = Snapshot.DirectUploadConfig
@@ -1197,6 +1217,7 @@ public final class FdbFeatureFlags: @unchecked Sendable {
         var parsedDirectUploadChunkBytes = Snapshot.DirectUploadConfig.defaultChunkBytes
         var parsedDirectUploadConcurrency = Snapshot.DirectUploadConfig.defaultConcurrency
         var parsedDirectUploadToken = ""
+        var parsedAiComposeEnabled = false
         var sawFdbKey = false
 
         func parseHttpsUrlList(_ value: JSON) -> [String] {
@@ -1336,6 +1357,10 @@ public final class FdbFeatureFlags: @unchecked Sendable {
                 if case let .number(n) = value, n.isFinite, n >= 1.0 {
                     parsedContactNoteLengthLimit = min(Int(n), 4096)
                 }
+            } else if key == "ai_compose_enabled" {
+                if let b = parseBool(value) {
+                    parsedAiComposeEnabled = b
+                }
             } else if key == "fdb_global_protect_content" || key == "fdb_enable_screenshot_notify" || key == "fdb_require_invite_code" || key == "fdb_sms_register_enabled" || key == "fdb_username_locked" || key == "fdb_username_one_time_only" || key == "fdb_story_default_noforwards" || key.hasPrefix("fdb_allow_") {
                 sawFdbKey = true
                 if let b = parseBool(value) {
@@ -1377,7 +1402,8 @@ public final class FdbFeatureFlags: @unchecked Sendable {
             miniappRoutes: parsedMiniappRoutes,
             storyDailyLimit: parsedStoryDailyLimit,
             storyMaxVideoSec: parsedStoryMaxVideoSec,
-            directUpload: parsedDirectUpload
+            directUpload: parsedDirectUpload,
+            aiComposeEnabled: parsedAiComposeEnabled
         )
     }
 
@@ -1472,7 +1498,7 @@ public final class FdbFeatureFlags: @unchecked Sendable {
             let defaultDirectUpload = Snapshot.DirectUploadConfig()
             self.lock.lock()
             if let accountId = accountId {
-                if var existing = self.accountSnapshots[accountId], (existing.isAdmin || !existing.adminInviteCode.isEmpty || !existing.miniappInsecureHosts.isEmpty || !existing.miniappRoutes.isEmpty || existing.mediaCdnBaseUrl != nil || !existing.mediaCdnUrls.isEmpty || !existing.voiceCallPolicy.isEmpty || existing.directUpload != defaultDirectUpload) {
+                if var existing = self.accountSnapshots[accountId], (existing.isAdmin || !existing.adminInviteCode.isEmpty || !existing.miniappInsecureHosts.isEmpty || !existing.miniappRoutes.isEmpty || existing.mediaCdnBaseUrl != nil || !existing.mediaCdnUrls.isEmpty || !existing.voiceCallPolicy.isEmpty || existing.directUpload != defaultDirectUpload || existing.aiComposeEnabled) {
                     existing.isAdmin = false
                     existing.adminInviteCode = ""
                     existing.miniappInsecureHosts = []
@@ -1481,10 +1507,11 @@ public final class FdbFeatureFlags: @unchecked Sendable {
                     existing.mediaCdnUrls = []
                     existing.voiceCallPolicy = ""
                     existing.directUpload = defaultDirectUpload
+                    existing.aiComposeEnabled = false
                     self.accountSnapshots[accountId] = existing
                     shouldNotify = true
                 }
-            } else if self.defaultSnapshot.isAdmin || !self.defaultSnapshot.adminInviteCode.isEmpty || !self.defaultSnapshot.miniappInsecureHosts.isEmpty || !self.defaultSnapshot.miniappRoutes.isEmpty || self.defaultSnapshot.mediaCdnBaseUrl != nil || !self.defaultSnapshot.mediaCdnUrls.isEmpty || !self.defaultSnapshot.voiceCallPolicy.isEmpty || self.defaultSnapshot.directUpload != defaultDirectUpload {
+            } else if self.defaultSnapshot.isAdmin || !self.defaultSnapshot.adminInviteCode.isEmpty || !self.defaultSnapshot.miniappInsecureHosts.isEmpty || !self.defaultSnapshot.miniappRoutes.isEmpty || self.defaultSnapshot.mediaCdnBaseUrl != nil || !self.defaultSnapshot.mediaCdnUrls.isEmpty || !self.defaultSnapshot.voiceCallPolicy.isEmpty || self.defaultSnapshot.directUpload != defaultDirectUpload || self.defaultSnapshot.aiComposeEnabled {
                 self.defaultSnapshot.isAdmin = false
                 self.defaultSnapshot.adminInviteCode = ""
                 self.defaultSnapshot.miniappInsecureHosts = []
@@ -1493,6 +1520,7 @@ public final class FdbFeatureFlags: @unchecked Sendable {
                 self.defaultSnapshot.mediaCdnUrls = []
                 self.defaultSnapshot.voiceCallPolicy = ""
                 self.defaultSnapshot.directUpload = defaultDirectUpload
+                self.defaultSnapshot.aiComposeEnabled = false
                 if self.activeAccountId == nil {
                     shouldNotify = true
                 }
@@ -1618,6 +1646,14 @@ public final class FdbFeatureFlags: @unchecked Sendable {
     public var allowCustomProxy: Bool { currentSnapshot.allowCustomProxy }
     public var allowCloudDrafts: Bool { currentSnapshot.allowCloudDrafts }
     public var allowChannelComments: Bool { currentSnapshot.allowChannelComments }
+    public var allowWelcomeMessages: Bool { currentSnapshot.allowWelcomeMessages }
+    public var allowMemberTags: Bool { currentSnapshot.allowMemberTags }
+    public var allowPollExtensions: Bool { currentSnapshot.allowPollExtensions }
+    public var allowRepeatScheduled: Bool { currentSnapshot.allowRepeatScheduled }
+    public var allowGroupCallComments: Bool { currentSnapshot.allowGroupCallComments }
+    public var allowAiTools: Bool { currentSnapshot.allowAiTools }
+    public var aiComposeEnabled: Bool { currentSnapshot.aiComposeEnabled }
+    public var effectiveAiComposeEnabled: Bool { currentSnapshot.effectiveAiComposeEnabled }
 
     public func isScreenshotNotifyEnabled(accountId: AccountRecordId?) -> Bool {
         return self.snapshot(for: accountId).enableScreenshotNotify

@@ -809,6 +809,8 @@ public final class PresentationGroupCallImpl: PresentationGroupCall {
     private let memberStatesDisposable = MetaDisposable()
     private let leaveDisposable = MetaDisposable()
     private var fdbFlagsObserver: NSObjectProtocol?
+    private var rawMessagesAreEnabled: Bool
+    private var rawCanEnableMessages: Bool = false
 
     private var isReconnectingAsSpeaker = false {
         didSet {
@@ -928,7 +930,11 @@ public final class PresentationGroupCallImpl: PresentationGroupCall {
         self.schedulePending = initialCall == nil
         self.isScheduled = initialCall == nil || initialCall?.description.scheduleTimestamp != nil
         
-        self.stateValue = PresentationGroupCallState.initialValue(myPeerId: self.joinAsPeerId, title: initialCall?.description.title, scheduleTimestamp: initialCall?.description.scheduleTimestamp, subscribedToScheduled: initialCall?.description.subscribedToScheduled ?? false, isChannel: isChannel)
+        let initialAllowComments = FdbFeatureFlags.shared.snapshot(for: accountContext.account.id).allowGroupCallComments
+        self.rawMessagesAreEnabled = !isChannel
+        var initialStateValue = PresentationGroupCallState.initialValue(myPeerId: self.joinAsPeerId, title: initialCall?.description.title, scheduleTimestamp: initialCall?.description.scheduleTimestamp, subscribedToScheduled: initialCall?.description.subscribedToScheduled ?? false, isChannel: isChannel)
+        initialStateValue.messagesAreEnabled = self.rawMessagesAreEnabled && initialAllowComments
+        self.stateValue = initialStateValue
         self.statePromise = ValuePromise(self.stateValue)
         
         self.temporaryJoinTimestamp = Int32(CFAbsoluteTimeGetCurrent() + NSTimeIntervalSince1970)
@@ -1275,6 +1281,10 @@ public final class PresentationGroupCallImpl: PresentationGroupCall {
             if !flags.allowScreenShare && (self.hasScreencast || self.isSharingScreenAsCamera) {
                 self.disableScreencast()
             }
+            var stateValue = self.stateValue
+            stateValue.messagesAreEnabled = self.rawMessagesAreEnabled && flags.allowGroupCallComments
+            stateValue.canEnableMessages = self.rawCanEnableMessages && flags.allowGroupCallComments
+            self.stateValue = stateValue
         }
     }
     
@@ -2826,8 +2836,11 @@ public final class PresentationGroupCallImpl: PresentationGroupCall {
                     if (state.isCreator || stateValue.adminIds.contains(self.accountContext.account.peerId)) && state.defaultParticipantsAreMuted.canChange {
                         stateValue.defaultParticipantMuteState = state.defaultParticipantsAreMuted.isMuted ? .muted : .unmuted
                     }
-                    stateValue.messagesAreEnabled = state.messagesAreEnabled.isEnabled
-                    stateValue.canEnableMessages = state.messagesAreEnabled.canChange
+                    self.rawMessagesAreEnabled = state.messagesAreEnabled.isEnabled
+                    self.rawCanEnableMessages = state.messagesAreEnabled.canChange
+                    let allowComments = FdbFeatureFlags.shared.snapshot(for: self.accountContext.account.id).allowGroupCallComments
+                    stateValue.messagesAreEnabled = self.rawMessagesAreEnabled && allowComments
+                    stateValue.canEnableMessages = self.rawCanEnableMessages && allowComments
                     stateValue.sendPaidMessageStars = state.messagesAreEnabled.sendPaidMessagesStars
                     stateValue.recordingStartTimestamp = state.recordingStartTimestamp
                     stateValue.title = state.title
@@ -4351,6 +4364,9 @@ public final class PresentationGroupCallImpl: PresentationGroupCall {
     }
     
     public func updateMessagesEnabled(isEnabled: Bool, sendPaidMessageStars: Int64?) {
+        if isEnabled && !FdbFeatureFlags.shared.snapshot(for: self.accountContext.account.id).allowGroupCallComments {
+            return
+        }
         self.participantsContext?.updateMessagesEnabled(isEnabled: isEnabled, sendPaidMessageStars: sendPaidMessageStars)
     }
     
@@ -4445,6 +4461,9 @@ public final class PresentationGroupCallImpl: PresentationGroupCall {
     }
     
     public func sendMessage(fromId: PeerId?, isAdmin: Bool, randomId: Int64? = nil, text: String, entities: [MessageTextEntity], paidStars: Int64?) {
+        guard FdbFeatureFlags.shared.snapshot(for: self.accountContext.account.id).allowGroupCallComments else {
+            return
+        }
         if let messagesContext = self.messagesContext {
             messagesContext.send(fromId: fromId ?? self.joinAsPeerId, isAdmin: isAdmin, randomId: randomId, text: text, entities: entities, paidStars: paidStars)
         }

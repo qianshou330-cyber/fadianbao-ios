@@ -30,6 +30,9 @@ public enum TranslationTone: String {
 }
 
 func _internal_translate(network: Network, text: String, toLang: String, entities: [MessageTextEntity] = [], tone: TranslationTone = .neutral, peer: Api.InputPeer? = nil, messageId: Int32? = nil) -> Signal<(String, [MessageTextEntity])?, TranslationError> {
+    if !FdbFeatureFlags.shared.snapshot(for: network.accountId).allowMessageTranslate {
+        return .fail(.generic)
+    }
     var flags: Int32 = 0
 
     if tone != .neutral {
@@ -78,6 +81,9 @@ func _internal_translate(network: Network, text: String, toLang: String, entitie
 }
 
 func _internal_composeMessageWithAI(account: Account, text: String, entities: [MessageTextEntity], proofread: Bool = false, translateToLang: String? = nil, changeStyle: TelegramComposeAIMessageMode.CloudStyle.Reference? = nil, emojify: Bool = false) -> Signal<(String, [MessageTextEntity]), TranslationError> {
+    guard FdbFeatureFlags.shared.snapshot(for: account.id).effectiveAiComposeEnabled else {
+        return .fail(.generic)
+    }
     var flags: Int32 = 0
     if proofread {
         flags |= (1 << 0)
@@ -123,6 +129,9 @@ func _internal_composeMessageWithAI(account: Account, text: String, entities: [M
 }
 
 func _internal_composeRichMessageWithAI(account: Account, instantPage: InstantPage?, proofread: Bool = false, translateToLang: String? = nil, changeStyle: TelegramComposeAIMessageMode.CloudStyle.Reference? = nil, customPrompt: String? = nil, emojify: Bool = false) -> Signal<InstantPage, TranslationError> {
+    guard FdbFeatureFlags.shared.snapshot(for: account.id).effectiveAiComposeEnabled else {
+        return .fail(.generic)
+    }
     var flags: Int32 = 0
     if proofread {
         flags |= (1 << 0)
@@ -242,6 +251,9 @@ public var engineExperimentalInternalTranslationService: ExperimentalInternalTra
 /// `messages.translateRichMessage`, stores each result as a `TranslationMessageAttribute` with the
 /// translated `InstantPage` (unless `storeTranslation` is false), and returns the pages keyed by message id.
 func _internal_translateRichMessages(account: Account, inputPeer: Api.InputPeer, messageIds: [EngineMessage.Id], toLang: String, tone: TranslationTone = .neutral, storeTranslation: Bool = true) -> Signal<[EngineMessage.Id: InstantPage], TranslationError> {
+    if !FdbFeatureFlags.shared.snapshot(for: account.id).allowMessageTranslate {
+        return .fail(.generic)
+    }
     var flags: Int32 = 0
     flags |= (1 << 0)
     if tone != .neutral {
@@ -869,6 +881,39 @@ public enum TelegramAIComposeMessageError {
 }
 
 func _internal_composeAIMessage(account: Account, text: ComposedRichMessage, mode: TelegramComposeAIMessageMode) -> Signal<TelegramAIComposeMessageResult, TelegramAIComposeMessageError> {
+    let fdbFlags = FdbFeatureFlags.shared.snapshot(for: account.id)
+    switch mode {
+    case let .translate(toLanguage, emojify, style) where !emojify && style == .neutral:
+        guard fdbFlags.allowMessageTranslate else {
+            return .fail(.generic)
+        }
+        switch text {
+        case .empty:
+            return .single(TelegramAIComposeMessageResult(text: .empty, diffRanges: []))
+        case let .plain(plainText, plainEntities):
+            return _internal_translate(network: account.network, text: plainText, toLang: toLanguage, entities: plainEntities)
+            |> mapError { _ -> TelegramAIComposeMessageError in
+                return .generic
+            }
+            |> mapToSignal { result -> Signal<TelegramAIComposeMessageResult, TelegramAIComposeMessageError> in
+                guard let (translatedText, translatedEntities) = result else {
+                    return .fail(.generic)
+                }
+                return .single(TelegramAIComposeMessageResult(
+                    text: .plain(text: translatedText, entities: translatedEntities),
+                    diffRanges: []
+                ))
+            }
+        case .rich:
+            guard fdbFlags.effectiveAiComposeEnabled else {
+                return .fail(.generic)
+            }
+        }
+    default:
+        guard fdbFlags.effectiveAiComposeEnabled else {
+            return .fail(.generic)
+        }
+    }
     var flags: Int32 = 0
     var translateToLang: String?
     var changeTone: Api.InputAiComposeTone?
@@ -1018,6 +1063,9 @@ extension AIMessageStylePreview {
 }
 
 public func _internal_requestAIMessageStylePreview(account: Account, reference: TelegramComposeAIMessageMode.CloudStyle.Reference, index: Int) -> Signal<AIMessageStylePreview?, NoError> {
+    guard FdbFeatureFlags.shared.snapshot(for: account.id).effectiveAiComposeEnabled else {
+        return .single(nil)
+    }
     return account.network.request(Api.functions.aicompose.getToneExample(tone: reference.apiInputStyle, num: Int32(index)))
     |> map(Optional.init)
     |> `catch` { _ -> Signal<Api.AiComposeToneExample?, NoError> in
@@ -1040,6 +1088,9 @@ public enum CreateAITextStyleError {
 }
 
 func _internal_createAITextStyle(account: Account, displayAuthor: Bool, emojiFileId: Int64, title: String, prompt: String) -> Signal<TelegramComposeAIMessageMode.CloudStyle, CreateAITextStyleError> {
+    guard FdbFeatureFlags.shared.snapshot(for: account.id).effectiveAiComposeEnabled else {
+        return .fail(.generic)
+    }
     var flags: Int32 = 0
     if displayAuthor {
         flags |= (1 << 0)
@@ -1075,6 +1126,9 @@ public enum EditAITextStyleError {
 }
 
 func _internal_editAITextStyle(account: Account, id: Int64, accessHash: Int64, displayAuthor: Bool, emojiFileId: Int64, title: String, prompt: String) -> Signal<TelegramComposeAIMessageMode.CloudStyle, EditAITextStyleError> {
+    guard FdbFeatureFlags.shared.snapshot(for: account.id).effectiveAiComposeEnabled else {
+        return .fail(.generic)
+    }
     var flags: Int32 = 0
     flags |= (1 << 0)
     flags |= (1 << 1)
@@ -1124,6 +1178,9 @@ private func _internal_mapToneExample(_ apiExample: Api.AiComposeToneExample) ->
 }
 
 func _internal_getAIComposeToneExample(network: Network, tone: TelegramComposeAIMessageMode.CloudStyle.Reference, num: Int32) -> Signal<TelegramAIComposeToneExample?, NoError> {
+    guard FdbFeatureFlags.shared.snapshot(for: network.accountId).effectiveAiComposeEnabled else {
+        return .single(nil)
+    }
     return network.request(Api.functions.aicompose.getToneExample(tone: tone.apiInputStyle, num: num))
     |> map { apiExample -> TelegramAIComposeToneExample? in
         return _internal_mapToneExample(apiExample)
@@ -1134,6 +1191,9 @@ func _internal_getAIComposeToneExample(network: Network, tone: TelegramComposeAI
 }
 
 func _internal_getAIComposeToneExample(network: Network, slug: String, num: Int32) -> Signal<TelegramAIComposeToneExample?, NoError> {
+    guard FdbFeatureFlags.shared.snapshot(for: network.accountId).effectiveAiComposeEnabled else {
+        return .single(nil)
+    }
     return network.request(Api.functions.aicompose.getToneExample(tone: .inputAiComposeToneSlug(Api.InputAiComposeTone.Cons_inputAiComposeToneSlug(slug: slug)), num: num))
     |> map { apiExample -> TelegramAIComposeToneExample? in
         return _internal_mapToneExample(apiExample)
@@ -1148,6 +1208,9 @@ public enum DeleteAITextStyleError {
 }
 
 func _internal_deleteAITextStyle(account: Account, id: Int64, accessHash: Int64) -> Signal<Never, DeleteAITextStyleError> {
+    guard FdbFeatureFlags.shared.snapshot(for: account.id).effectiveAiComposeEnabled else {
+        return .fail(.generic)
+    }
     return account.network.request(Api.functions.aicompose.deleteTone(tone: .inputAiComposeToneID(Api.InputAiComposeTone.Cons_inputAiComposeToneID(id: id, accessHash: accessHash))))
     |> mapError { _ -> DeleteAITextStyleError in
         return .generic
@@ -1165,6 +1228,9 @@ func _internal_deleteAITextStyle(account: Account, id: Int64, accessHash: Int64)
 }
 
 func _internal_unsaveAITextStyle(account: Account, id: Int64, accessHash: Int64) -> Signal<Never, DeleteAITextStyleError> {
+    guard FdbFeatureFlags.shared.snapshot(for: account.id).effectiveAiComposeEnabled else {
+        return .fail(.generic)
+    }
     return account.network.request(Api.functions.aicompose.saveTone(tone: .inputAiComposeToneID(Api.InputAiComposeTone.Cons_inputAiComposeToneID(id: id, accessHash: accessHash)), unsave: .boolTrue))
     |> mapError { _ -> DeleteAITextStyleError in
         return .generic
@@ -1219,6 +1285,9 @@ func _internal_setCachedCloudAITextStyles(transaction: Transaction, styles: Cach
 }
 
 func _internal_requestAIMessageStyle(account: Account, slug: String) -> Signal<(style: TelegramComposeAIMessageMode.CloudStyle, initialPreview: AIMessageStylePreview?)?, NoError> {
+    guard FdbFeatureFlags.shared.snapshot(for: account.id).effectiveAiComposeEnabled else {
+        return .single(nil)
+    }
     return account.network.request(Api.functions.aicompose.getTone(tone: .inputAiComposeToneSlug(Api.InputAiComposeTone.Cons_inputAiComposeToneSlug(slug: slug))))
     |> map(Optional.init)
     |> `catch` { _ -> Signal<Api.aicompose.Tones?, NoError> in
@@ -1248,6 +1317,9 @@ public enum InstallAIMessageStyleError {
 }
 
 func _internal_installAIMessageStyle(account: Account, style: TelegramComposeAIMessageMode.CloudStyle.Custom) -> Signal<Never, InstallAIMessageStyleError> {
+    guard FdbFeatureFlags.shared.snapshot(for: account.id).effectiveAiComposeEnabled else {
+        return .fail(.generic)
+    }
     return account.network.request(Api.functions.aicompose.saveTone(tone: .inputAiComposeToneID(Api.InputAiComposeTone.Cons_inputAiComposeToneID(id: style.id, accessHash: style.accessHash)), unsave: .boolFalse))
     |> map(Optional.init)
     |> `catch` { _ -> Signal<Api.Bool?, NoError> in
@@ -1275,6 +1347,9 @@ func _internal_installAIMessageStyle(account: Account, style: TelegramComposeAIM
 /// One refresh of the cloud AI text styles (launch sync time, Part 4b): `aicompose.getTones` with the stored hash when
 /// `sendsHash`, the answer stored, then the outcome; an error stores nothing.
 func synchronizeCloudAITextStylesOnce(postbox: Postbox, network: Network, sendsHash: Bool) -> Signal<RefreshOutcome, NoError> {
+    guard FdbFeatureFlags.shared.snapshot(for: network.accountId).effectiveAiComposeEnabled else {
+        return .single(.answered(nextMillis: nil))
+    }
     return _internal_cachedCloudAITextStyles(postbox: postbox)
     |> mapToSignal { current -> Signal<RefreshAnswer<Api.aicompose.Tones>, NoError> in
         return refreshAnswer(network.request(Api.functions.aicompose.getTones(hash: sendsHash ? (current?.hash ?? 0) : 0)))

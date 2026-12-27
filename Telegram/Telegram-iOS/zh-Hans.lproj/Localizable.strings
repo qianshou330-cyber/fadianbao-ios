@@ -11019,7 +11019,7 @@
 "Call.IncomingGroupCallTitle.Single" = "%@";
 "Call.IncomingGroupCallTitle.Multiple_1" = "{} 和其他 1 人";
 "Call.IncomingGroupCallTitle.Multiple_any" = "{} 和其他 %d 人";
-"GroupCall.RevokeLinkText" = "您确定要撒销此链接吗？一旦您这样做，没有人能夠使用它加入通话。";
+"GroupCall.RevokeLinkText" = "您确定要撤销此链接吗？一旦您这样做，没有人能够使用它加入通话。";
 "SendInviteLink.TextCallsRestrictedOneUser" = "%@ 不接受通话。";
 "SendInviteLink.TextCallsRestrictedMultipleUsers_1" = "{user_list} 和其他 **%d** 人不接受通话。";
 "SendInviteLink.TextCallsRestrictedMultipleUsers_any" = "{user_list} 和其他 **%d** 人不接受通话。";
@@ -11928,8 +11928,8 @@
 "ScheduleMessage.RepeatPeriod.3Months" = "每三个月";
 "ScheduleMessage.RepeatPeriod.6Months" = "每六个月";
 "ScheduleMessage.RepeatPeriod.Yearly" = "每年";
-"ScheduleMessage.PremiumRequired.Title" = "需要订阅 Premium";
-"ScheduleMessage.PremiumRequired.Text" = "订阅**发电报高级版** 以设置定时发送消息。";
+"ScheduleMessage.PremiumRequired.Title" = "重复定时消息";
+"ScheduleMessage.PremiumRequired.Text" = "可设置定时重复发送消息。";
 "ScheduleMessage.PremiumRequired.Add" = "添加";
 "Stars.Transaction.GiftAuctionBid" = "礼物拍卖出价";
 "Stars.Intro.Transaction.GiftAuctionBid" = "礼物拍卖出价";
@@ -12185,7 +12185,7 @@
 "Conversation.Summary.Title" = "AI 摘要";
 "Conversation.Summary.Text" = "点击查看原文";
 "Conversation.Summary.Limit.Title" = "AI 摘要";
-"Conversation.Summary.Limit.Text" = "使用 AI 概括长消息－在发电报中高级版无限量使用。";
+"Conversation.Summary.Limit.Text" = "今日 AI 摘要次数已达上限，请明天再试。";
 "Appearance.SendWithCmdEnter" = "通过 ⌘+Enter 发送消息";
 "Notification.StarsGift.Crafted" = "您制作了一件新礼物！";
 "Gift.Craft.Title" = "制作礼物";
@@ -12591,12 +12591,12 @@
 "TextProcessing.TabTranslate" = "翻译";
 "TextProcessing.TabStylize" = "风格";
 "TextProcessing.TabFix" = "修正";
-"TextProcessing.ActionTitleNonPremium" = "提升上限";
-"TextProcessing.ActionValueNonPremium" = "X50";
+"TextProcessing.ActionTitleNonPremium" = "知道了";
+"TextProcessing.ActionValueNonPremium" = "";
 "TextProcessing.ActionApply" = "应用";
 "TextProcessing.ActionClose" = "关闭";
 "TextProcessing.LimitToast.Title" = "已达每日上限";
-"TextProcessing.LimitToast.Text" = "获取**发电报高级版** 即可享有每天 **50 倍** 的文字编辑次数。";
+"TextProcessing.LimitToast.Text" = "今日 AI 写作次数已达上限，请明天再试。";
 "TextProcessing.Emojify" = "表情化";
 "TextProcessing.TextExpand" = "更多";
 "TextProcessing.TextCollapse" = "折叠";
@@ -12608,7 +12608,7 @@
 "TextProcessing.Translate.LanguageStyle" = "%1$@ (%2$@)";
 "TextProcessing.StyleTooltip" = "选择风格";
 "TextProcessing.AlertCreatorDeleteStyle.Title" = "删除样式";
-"TextProcessing.AlertCreatorDeleteStyle.Text" = "您确定要删除此样式吗？此样式将从所有已安裝的用户端移除。";
+"TextProcessing.AlertCreatorDeleteStyle.Text" = "您确定要删除此样式吗？此样式将从所有已安装的客户端移除。";
 "TextProcessing.AlertDeleteStyle.Title" = "删除样式";
 "TextProcessing.AlertDeleteStyle.Text" = "您确定想要移除此样式吗？";
 "TextProcessing.StyleMenu.Edit" = "编辑样式";
@@ -12641,7 +12641,7 @@
 "TextProcessing.EditStyle.Delete" = "删除样式";
 "TextProcessing.EditStyle.AddLink" = "添加链接到我的账户";
 "TextProcessing.ToastStyleAdded.Title" = "样式已添加";
-"TextProcessing.ToastStyleAdded.Text" = "输入下一条长息时，点击 ’AI‘> ‘%@’。";
+"TextProcessing.ToastStyleAdded.Text" = "输入下一条长消息时，点击“AI” > “%@”。";
 "Bot.AlertCanNotCreateBots" = "%@ 无法管理其他机器人。";
 "MediaPlayer.PlaylistTitle" = "%@ 的播放列表";
 "MediaPlayer.PlaylistYourTitle" = "您的播放列表";
@@ -13658,8 +13658,8 @@
 "Chat.SendMessageMenu.RewriteWithAI" = "使用 AI 改写";
 "Chat.SendMessageMenu.AIRewriteTurnOff" = "关闭自动改写";
 "Chat.AlwaysUseAI.LimitTitle" = "AI 使用额度已达上限";
-"Chat.AlwaysUseAI.LimitText" = "自动改写额度暂已用尽，此消息未能发送。您可以升级会员获取更高额度，或关闭自动改写直接发送原文。";
-"Chat.AlwaysUseAI.LimitGetPremium" = "Get Premium";
+"Chat.AlwaysUseAI.LimitText" = "今日自动改写额度已达上限，此消息未能发送。您可以稍后再试，或关闭自动改写直接发送原文。";
+"Chat.AlwaysUseAI.LimitGetPremium" = "知道了";
 "PeerInfo.GroupsInCommon.CreateGroup" = "与 %@ 创建群组";
 "Gift.OnchainOffer.PriceDescription" = "请输入您愿意为 **%@** 出的价格。";
 "Gift.OnchainOffer.OwnerWillReceive" = "持有者将收到 **%@**。";

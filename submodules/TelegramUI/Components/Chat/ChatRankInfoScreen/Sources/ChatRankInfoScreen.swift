@@ -64,6 +64,7 @@ private final class ChatRankInfoSheetContent: CombinedComponent {
     
     final class State: ComponentState {
         private let context: AccountContext
+        private var fdbFlagsObserver: NSObjectProtocol?
                 
         fileprivate let playButtonAnimation = ActionSlot<Void>()
         private var didPlayAnimation = false
@@ -74,6 +75,16 @@ private final class ChatRankInfoSheetContent: CombinedComponent {
             self.context = context
             
             super.init()
+            
+            self.fdbFlagsObserver = NotificationCenter.default.addObserver(forName: FdbFeatureFlags.didUpdateNotification, object: nil, queue: .main) { [weak self] _ in
+                self?.updated(transition: .easeInOut(duration: 0.2))
+            }
+        }
+        
+        deinit {
+            if let fdbFlagsObserver = self.fdbFlagsObserver {
+                NotificationCenter.default.removeObserver(fdbFlagsObserver)
+            }
         }
         
         func playAnimationIfNeeded() {
@@ -121,14 +132,14 @@ private final class ChatRankInfoSheetContent: CombinedComponent {
             let textString: String
             let linkColor: UIColor
             var linkHasBackground = true
-            let additionalTextString: String? = component.canChange ? nil : strings.RankInfo_ChangeInfo
+            let canEdit = component.canChange && FdbFeatureFlags.shared.snapshot(for: component.context.account.id).allowMemberTags
+            let additionalTextString: String? = canEdit ? nil : strings.RankInfo_ChangeInfo
             var adminPreviewTag = strings.RankInfo_AdminTag
             var adminPreviewRole: ChatRankInfoScreenRole = .admin
             
             let userName = context.component.userPeer.compactDisplayTitle
             let chatName = context.component.chatPeer.compactDisplayTitle
             
-            let canEdit = component.canChange
             switch context.component.role {
             case .creator:
                 var rank = !context.component.rank.isEmpty ? context.component.rank : strings.Conversation_Owner

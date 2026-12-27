@@ -118,6 +118,7 @@ public final class ProfileScreen: ViewControllerComponentContainer, PeerInfoScre
     private var translationSettings: TranslationSettings = .defaultSettings
     /// The data's `forceIsContact`, which is set on the same data object: the page compares it as a value.
     private var isContactForced = false
+    private var fdbFlagsRevision: Int = 0
 
     let actionEnvironment: ProfileActionEnvironment
     let actionRouter: ProfileActionRouter
@@ -412,8 +413,25 @@ public final class ProfileScreen: ViewControllerComponentContainer, PeerInfoScre
             self.search.prepareMembersSearch(peerId: peerId)
         }
 
-        self.dataDisposable = (combineLatest(queue: Queue.mainQueue(), self.screenData.get(), sharedPresentationData.get(), safetyHandler.forceIsContact.get())
-        |> deliverOnMainQueue).startStrict(next: { [weak self] data, presentationData, forceIsContact in
+        let fdbRefreshSignal = Signal<Int, NoError> { subscriber in
+            var counter = 0
+            subscriber.putNext(counter)
+            let serverObserver = NotificationCenter.default.addObserver(forName: FdbServerConfig.didChangeNotification, object: nil, queue: .main) { _ in
+                counter += 1
+                subscriber.putNext(counter)
+            }
+            let flagsObserver = NotificationCenter.default.addObserver(forName: FdbFeatureFlags.didUpdateNotification, object: nil, queue: .main) { _ in
+                counter += 1
+                subscriber.putNext(counter)
+            }
+            return ActionDisposable {
+                NotificationCenter.default.removeObserver(serverObserver)
+                NotificationCenter.default.removeObserver(flagsObserver)
+            }
+        }
+
+        self.dataDisposable = (combineLatest(queue: Queue.mainQueue(), self.screenData.get(), sharedPresentationData.get(), safetyHandler.forceIsContact.get(), fdbRefreshSignal)
+        |> deliverOnMainQueue).startStrict(next: { [weak self] data, presentationData, forceIsContact, fdbFlagsRevision in
             guard let self else {
                 return
             }
@@ -423,10 +441,11 @@ public final class ProfileScreen: ViewControllerComponentContainer, PeerInfoScre
             // and `updatePageComponent()` then loads the page's view inside init: harmless, and only a little early.
             if let initialDataReplay = self.initialDataReplay {
                 self.initialDataReplay = nil
-                if data === initialDataReplay && presentationData === self.presentationData && !forceIsContact {
+                if data === initialDataReplay && presentationData === self.presentationData && !forceIsContact && fdbFlagsRevision == self.fdbFlagsRevision {
                     return
                 }
             }
+            self.fdbFlagsRevision = fdbFlagsRevision
             // Today's screen: after Add Contact the user counts as a contact until the data says so itself.
             if data.isContact && forceIsContact {
                 safetyHandler.forceIsContact.set(false)
@@ -773,7 +792,7 @@ public final class ProfileScreen: ViewControllerComponentContainer, PeerInfoScre
     }
 
     private func updatePageComponent(transition: ComponentTransition = .immediate) {
-        self.updateComponent(component: AnyComponent(ProfileScreenComponent(context: self.context, peerId: self.peerId, isOpenedFromChat: self.isOpenedFromChat, data: self.currentData, presentationData: self.presentationData, isContactForced: self.isContactForced, reaction: self.reactionState, callEntries: self.callEntries, accountIsFromUS: self.accountIsFromUS, translationSettings: self.translationSettings, storyListContext: self.storyListContext, storyState: self.firstStoryState)), transition: transition)
+        self.updateComponent(component: AnyComponent(ProfileScreenComponent(context: self.context, peerId: self.peerId, isOpenedFromChat: self.isOpenedFromChat, data: self.currentData, presentationData: self.presentationData, isContactForced: self.isContactForced, reaction: self.reactionState, callEntries: self.callEntries, accountIsFromUS: self.accountIsFromUS, translationSettings: self.translationSettings, storyListContext: self.storyListContext, storyState: self.firstStoryState, fdbFlagsRevision: self.fdbFlagsRevision)), transition: transition)
     }
 
     required public init(coder aDecoder: NSCoder) {

@@ -2576,7 +2576,7 @@ public struct PeerInfoMemberActions: OptionSet {
     public static let editRank = PeerInfoMemberActions(rawValue: 1 << 3)
 }
 
-public func availableActionsForMemberOfPeer(accountPeerId: EnginePeer.Id, peer: EnginePeer?, member: PeerInfoMember) -> PeerInfoMemberActions {
+public func availableActionsForMemberOfPeer(accountPeerId: EnginePeer.Id, peer: EnginePeer?, member: PeerInfoMember, accountId: AccountRecordId? = nil) -> PeerInfoMemberActions {
     var result: PeerInfoMemberActions = []
 
     if peer == nil {
@@ -2673,6 +2673,9 @@ public func availableActionsForMemberOfPeer(accountPeerId: EnginePeer.Id, peer: 
         }
     }
     
+    if !FdbFeatureFlags.shared.snapshot(for: accountId).allowMemberTags {
+        result.remove(.editRank)
+    }
     return result
 }
 

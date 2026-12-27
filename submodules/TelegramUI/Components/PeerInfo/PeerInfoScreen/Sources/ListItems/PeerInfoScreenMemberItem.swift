@@ -143,7 +143,7 @@ private final class PeerInfoScreenMemberItemNode: PeerInfoScreenItemNode {
                         canEditRank = true
                     }
                 }
-                if canEditRank {
+                if canEditRank && FdbFeatureFlags.shared.snapshot(for: context.account.id).allowMemberTags {
                     label = presentationData.strings.GroupInfo_AddRank
                     labelColor = presentationData.theme.list.itemAccentColor
                 } else {
@@ -163,7 +163,7 @@ private final class PeerInfoScreenMemberItemNode: PeerInfoScreenItemNode {
             break
         }
         
-        let actions = availableActionsForMemberOfPeer(accountPeerId: item.context.accountPeerId, peer: item.enclosingPeer, member: item.member)
+        let actions = availableActionsForMemberOfPeer(accountPeerId: item.context.accountPeerId, peer: item.enclosingPeer, member: item.member, accountId: context.account.id)
         
         var options: [ItemListPeerItemRevealOption] = []
         if actions.contains(.promote), case .channel = item.enclosingPeer {

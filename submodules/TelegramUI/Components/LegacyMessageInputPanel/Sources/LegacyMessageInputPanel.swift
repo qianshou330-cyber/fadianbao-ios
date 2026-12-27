@@ -70,6 +70,7 @@ public class LegacyMessageInputPanelNode: ASDisplayNode, TGCaptionPanelView {
     private weak var tooltipController: TooltipScreen?
 
     private var isAIEnabled: Bool = false
+    private var fdbFlagsObserver: NSObjectProtocol?
 
     private var validLayout: (width: CGFloat, leftInset: CGFloat, rightInset: CGFloat, bottomInset: CGFloat, keyboardHeight: CGFloat, additionalSideInsets: UIEdgeInsets, maxHeight: CGFloat, isSecondary: Bool, metrics: LayoutMetrics)?
 
@@ -98,9 +99,16 @@ public class LegacyMessageInputPanelNode: ASDisplayNode, TGCaptionPanelView {
 
         super.init()
 
-        if let data = context.currentAppConfiguration.with({ $0 }).data, let value = data["ios_disable_ai_attach"] as? Double, value == 1.0 {
-        } else if let peerId = chatLocation.peerId, peerId.namespace != Namespaces.Peer.SecretChat {
-            self.isAIEnabled = true
+        self.isAIEnabled = self.computeAIEnabled()
+        self.fdbFlagsObserver = NotificationCenter.default.addObserver(forName: FdbFeatureFlags.didUpdateNotification, object: nil, queue: .main) { [weak self] _ in
+            guard let self else {
+                return
+            }
+            let enabled = self.computeAIEnabled()
+            if self.isAIEnabled != enabled {
+                self.isAIEnabled = enabled
+                self.update(transition: .immediate)
+            }
         }
 
         self.inputMediaNodeDataPromise.set(
@@ -184,7 +192,23 @@ public class LegacyMessageInputPanelNode: ASDisplayNode, TGCaptionPanelView {
     }
 
     deinit {
+        if let fdbFlagsObserver = self.fdbFlagsObserver {
+            NotificationCenter.default.removeObserver(fdbFlagsObserver)
+        }
         self.inputMediaNodeDataDisposable?.dispose()
+    }
+
+    private func computeAIEnabled() -> Bool {
+        guard FdbFeatureFlags.shared.snapshot(for: self.context.account.id).effectiveAiComposeEnabled else {
+            return false
+        }
+        if let data = self.context.currentAppConfiguration.with({ $0 }).data, let value = data["ios_disable_ai_attach"] as? Double, value == 1.0 {
+            return false
+        }
+        if let peerId = self.chatLocation.peerId, peerId.namespace != Namespaces.Peer.SecretChat {
+            return true
+        }
+        return false
     }
 
     public func updateLayoutSize(_ size: CGSize, keyboardHeight: CGFloat, sideInset: CGFloat, animated: Bool) -> CGFloat {
@@ -718,6 +742,9 @@ public class LegacyMessageInputPanelNode: ASDisplayNode, TGCaptionPanelView {
     private func openAICompose() {
         Task { @MainActor [weak self] in
             guard let self else {
+                return
+            }
+            guard self.isAIEnabled, FdbFeatureFlags.shared.snapshot(for: self.context.account.id).effectiveAiComposeEnabled else {
                 return
             }
 

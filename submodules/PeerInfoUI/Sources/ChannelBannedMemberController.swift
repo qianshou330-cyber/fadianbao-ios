@@ -440,7 +440,7 @@ func completeRights(_ flags: TelegramChatBannedRightsFlags) -> TelegramChatBanne
     return result
 }
 
-private func channelBannedMemberControllerEntries(presentationData: PresentationData, state: ChannelBannedMemberControllerState, accountPeerId: EnginePeer.Id, channelPeer: EnginePeer?, memberPeer: EnginePeer?, memberPresence: EnginePeer.Presence?, initialParticipant: ChannelParticipant?, initialBannedBy: EnginePeer?, editMember: Bool) -> [ChannelBannedMemberEntry] {
+private func channelBannedMemberControllerEntries(presentationData: PresentationData, state: ChannelBannedMemberControllerState, accountPeerId: EnginePeer.Id, channelPeer: EnginePeer?, memberPeer: EnginePeer?, memberPresence: EnginePeer.Presence?, initialParticipant: ChannelParticipant?, initialBannedBy: EnginePeer?, editMember: Bool, allowMemberTags: Bool) -> [ChannelBannedMemberEntry] {
     var entries: [ChannelBannedMemberEntry] = []
     
     if case let .channel(channel) = channelPeer, let defaultBannedRights = channel.defaultBannedRights, let member = memberPeer {
@@ -496,20 +496,22 @@ private func channelBannedMemberControllerEntries(presentationData: Presentation
         }
         
         if editMember {
-            let currentRank: String?
-            if let updatedRank = state.updatedRank {
-                currentRank = updatedRank
-            } else if let initialParticipant = initialParticipant {
-                currentRank = initialParticipant.rank
-            } else {
-                currentRank = nil
+            if allowMemberTags {
+                let currentRank: String?
+                if let updatedRank = state.updatedRank {
+                    currentRank = updatedRank
+                } else if let initialParticipant = initialParticipant {
+                    currentRank = initialParticipant.rank
+                } else {
+                    currentRank = nil
+                }
+                
+                let rankEnabled = !state.updating
+                entries.append(.rankTitle(presentationData.theme, presentationData.strings.Group_EditAdmin_MemberTagTitle.uppercased(), rankEnabled && state.focusedOnRank ? Int32(currentRank?.count ?? 0) : nil, rankMaxLength))
+                entries.append(.rankPreview(presentationData.theme, presentationData.strings, member, currentRank ?? "0️⃣", false))
+                entries.append(.rank(presentationData.theme, presentationData.strings, presentationData.strings.EditRank_Placeholder, currentRank ?? "", rankEnabled))
+                entries.append(.rankInfo(presentationData.theme, presentationData.strings.Group_EditAdmin_MemberTagInfo(member.compactDisplayTitle).string, false))
             }
-            
-            let rankEnabled = !state.updating
-            entries.append(.rankTitle(presentationData.theme, presentationData.strings.Group_EditAdmin_MemberTagTitle.uppercased(), rankEnabled && state.focusedOnRank ? Int32(currentRank?.count ?? 0) : nil, rankMaxLength))
-            entries.append(.rankPreview(presentationData.theme, presentationData.strings, member, currentRank ?? "0️⃣", false))
-            entries.append(.rank(presentationData.theme, presentationData.strings, presentationData.strings.EditRank_Placeholder, currentRank ?? "", rankEnabled))
-            entries.append(.rankInfo(presentationData.theme, presentationData.strings.Group_EditAdmin_MemberTagInfo(member.compactDisplayTitle).string, false))
         } else {
             entries.append(.timeout(presentationData.theme, presentationData.strings.GroupPermission_Duration, currentTimeoutString))
             
@@ -573,21 +575,22 @@ private func channelBannedMemberControllerEntries(presentationData: Presentation
         }
         
         if editMember {
-            let currentRank: String?
-            if let updatedRank = state.updatedRank {
-                currentRank = updatedRank
-            } else if let initialParticipant = initialParticipant {
-                currentRank = initialParticipant.rank
-            } else {
-                currentRank = nil
+            if allowMemberTags {
+                let currentRank: String?
+                if let updatedRank = state.updatedRank {
+                    currentRank = updatedRank
+                } else if let initialParticipant = initialParticipant {
+                    currentRank = initialParticipant.rank
+                } else {
+                    currentRank = nil
+                }
+                
+                let rankEnabled = !state.updating
+                entries.append(.rankTitle(presentationData.theme, presentationData.strings.Group_EditAdmin_MemberTagTitle.uppercased(), rankEnabled && state.focusedOnRank ? Int32(currentRank?.count ?? 0) : nil, rankMaxLength))
+                entries.append(.rankPreview(presentationData.theme, presentationData.strings, member, currentRank ?? "0️⃣", false))
+                entries.append(.rank(presentationData.theme, presentationData.strings, presentationData.strings.EditRank_Placeholder, currentRank ?? "", rankEnabled))
+                entries.append(.rankInfo(presentationData.theme, presentationData.strings.Group_EditAdmin_MemberTagInfo(member.compactDisplayTitle).string, false))
             }
-            
-            let rankEnabled = !state.updating
-            entries.append(.rankTitle(presentationData.theme, presentationData.strings.Group_EditAdmin_MemberTagTitle.uppercased(), rankEnabled && state.focusedOnRank ? Int32(currentRank?.count ?? 0) : nil, rankMaxLength))
-            entries.append(.rankPreview(presentationData.theme, presentationData.strings, member, currentRank ?? "0️⃣", false))
-            entries.append(.rank(presentationData.theme, presentationData.strings, presentationData.strings.EditRank_Placeholder, currentRank ?? "", rankEnabled))
-            entries.append(.rankInfo(presentationData.theme, presentationData.strings.Group_EditAdmin_MemberTagInfo(member.compactDisplayTitle).string, false))
-            
         } else {
             entries.append(.timeout(presentationData.theme, presentationData.strings.GroupPermission_Duration, currentTimeoutString))
             
@@ -858,6 +861,9 @@ public func channelBannedMemberController(context: AccountContext, updatedPresen
             }
         })
     }, updateRank: { previousRank, updatedRank in
+        guard editMember && FdbFeatureFlags.shared.snapshot(for: context.account.id).allowMemberTags else {
+            return
+        }
         if updatedRank != previousRank {
             updateState { state in
                 var state = state
@@ -866,13 +872,14 @@ public func channelBannedMemberController(context: AccountContext, updatedPresen
             }
         }
     }, updateFocusedOnRank: { focusedOnRank in
+        let effectiveFocus = focusedOnRank && editMember && FdbFeatureFlags.shared.snapshot(for: context.account.id).allowMemberTags
         updateState { state in
             var state = state
-            state.focusedOnRank = focusedOnRank
+            state.focusedOnRank = effectiveFocus
             return state
         }
         
-        if focusedOnRank {
+        if effectiveFocus {
             scrollToRankImpl?()
         }
     }, dismissInput: {
@@ -895,10 +902,40 @@ public func channelBannedMemberController(context: AccountContext, updatedPresen
     
     let canEdit = true
     
+    let fdbRefreshSignal = Signal<Int, NoError> { subscriber in
+        var counter = 0
+        subscriber.putNext(counter)
+        let flagsObserver = NotificationCenter.default.addObserver(forName: FdbFeatureFlags.didUpdateNotification, object: nil, queue: .main) { _ in
+            counter += 1
+            subscriber.putNext(counter)
+        }
+        return ActionDisposable {
+            NotificationCenter.default.removeObserver(flagsObserver)
+        }
+    }
+    
     let presentationData = updatedPresentationData?.signal ?? context.sharedContext.presentationData
-    let signal = combineLatest(presentationData, statePromise.get(), peersMap)
+    let signal = combineLatest(presentationData, statePromise.get(), peersMap, fdbRefreshSignal)
     |> deliverOnMainQueue
-    |> map { presentationData, state, peersMap -> (ItemListControllerState, (ItemListNodeState, Any)) in
+    |> map { presentationData, state, peersMap, _ -> (ItemListControllerState, (ItemListNodeState, Any)) in
+        let allowMemberTags = FdbFeatureFlags.shared.snapshot(for: context.account.id).allowMemberTags
+        if !allowMemberTags && (state.focusedOnRank || state.updatedRank != nil) {
+            let shouldDismissInput = state.focusedOnRank
+            Queue.mainQueue().async {
+                updateState { current in
+                    if current.focusedOnRank || current.updatedRank != nil {
+                        var current = current
+                        current.focusedOnRank = false
+                        current.updatedRank = nil
+                        return current
+                    }
+                    return current
+                }
+                if shouldDismissInput {
+                    dismissInputImpl?()
+                }
+            }
+        }
         let channelPeer = peersMap.0[peerId].flatMap { $0 }
         let memberPeer = peersMap.0[memberId].flatMap { $0 }
         var initialBannedByPeer: EnginePeer?
@@ -926,14 +963,17 @@ public func channelBannedMemberController(context: AccountContext, updatedPresen
                     return
                 }
                 
+                let currentAllowMemberTags = FdbFeatureFlags.shared.snapshot(for: context.account.id).allowMemberTags
                 var updateRank: String?
-                updateState { current in
-                    updateRank = current.updatedRank?.trimmingCharacters(in: .whitespacesAndNewlines)
-                    return current
-                }
-                if let updateRank = updateRank, updateRank.count > rankMaxLength || updateRank.containsGraphicEmoji {
-                    errorImpl?()
-                    return
+                if editMember && currentAllowMemberTags {
+                    updateState { current in
+                        updateRank = current.updatedRank?.trimmingCharacters(in: .whitespacesAndNewlines)
+                        return current
+                    }
+                    if let updateRank = updateRank, updateRank.count > rankMaxLength || updateRank.containsGraphicEmoji {
+                        errorImpl?()
+                        return
+                    }
                 }
                 
                 var resolvedRights: TelegramChatBannedRights?
@@ -1005,7 +1045,7 @@ public func channelBannedMemberController(context: AccountContext, updatedPresen
                 }
                 
                 let updateRankSignal: (EnginePeer.Id) -> Signal<Void, NoError>
-                if let updateRank {
+                if editMember && currentAllowMemberTags, let updateRank {
                     updateRankSignal = { peerId in
                         return context.peerChannelMemberCategoriesContextsManager.updateMemberRank(engine: context.engine, peerId: peerId, memberId: memberId, rank: updateRank)
                         |> `catch` { _ -> Signal<Void, NoError> in
@@ -1126,7 +1166,7 @@ public func channelBannedMemberController(context: AccountContext, updatedPresen
         
         let rightNavigationButton: ItemListNavigationButton?
         let footerItem: ItemListControllerFooterItem?
-        if state.focusedOnRank {
+        if editMember && allowMemberTags && state.focusedOnRank {
             rightNavigationButton = ItemListNavigationButton(content: .icon(.done), style: .bold, enabled: true, action: {
                 rightButtonActionImpl()
             })
@@ -1140,7 +1180,7 @@ public func channelBannedMemberController(context: AccountContext, updatedPresen
         
         let controllerState = ItemListControllerState(presentationData: ItemListPresentationData(presentationData), title: .text(title), leftNavigationButton: nil, rightNavigationButton: rightNavigationButton, backNavigationButton: ItemListBackButton(title: presentationData.strings.Common_Back), animateChanges: false)
         
-        let listState = ItemListNodeState(presentationData: ItemListPresentationData(presentationData), entries: channelBannedMemberControllerEntries(presentationData: presentationData, state: state, accountPeerId: context.account.peerId, channelPeer: channelPeer, memberPeer: memberPeer, memberPresence: memberPresence, initialParticipant: initialParticipant, initialBannedBy: initialBannedByPeer, editMember: editMember), style: .blocks, emptyStateItem: nil, footerItem: footerItem, animateChanges: true)
+        let listState = ItemListNodeState(presentationData: ItemListPresentationData(presentationData), entries: channelBannedMemberControllerEntries(presentationData: presentationData, state: state, accountPeerId: context.account.peerId, channelPeer: channelPeer, memberPeer: memberPeer, memberPresence: memberPresence, initialParticipant: initialParticipant, initialBannedBy: initialBannedByPeer, editMember: editMember, allowMemberTags: allowMemberTags), style: .blocks, emptyStateItem: nil, footerItem: footerItem, animateChanges: true)
         
         return (controllerState, (listState, arguments))
     }

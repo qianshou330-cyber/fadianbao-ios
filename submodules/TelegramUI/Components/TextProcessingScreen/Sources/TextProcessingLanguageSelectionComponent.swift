@@ -281,7 +281,7 @@ final class TextProcessingLanguageSelectionComponent: Component {
                         if let styleValue = component.displayStyles?.first(where: { $0.reference.id == style }) {
                             mappedStyle = .style(styleValue.reference)
                         } else {
-                            return
+                            mappedStyle = .neutral
                         }
                     }
                     component.completion(component.selectedLanguageCode, mappedStyle)
@@ -322,7 +322,7 @@ final class TextProcessingLanguageSelectionComponent: Component {
                     if let styleValue = component.displayStyles?.first(where: { $0.reference.id == style }) {
                         mappedStyle = .style(styleValue.reference)
                     } else {
-                        return
+                        mappedStyle = .neutral
                     }
                 }
                 component.completion(self.updatedLanguage ?? component.selectedLanguageCode, mappedStyle)
@@ -717,6 +717,9 @@ final class TextProcessingLanguageSelectionComponent: Component {
                     let targetOffsetY = min(max(0.0, selectedStyleItemFrame.midY - visibleHeight * 0.5), maxOffsetY)
                     self.stylesScrollView.contentOffset = CGPoint(x: 0.0, y: targetOffsetY)
                 }
+            } else if self.stylesBackground.superview != nil {
+                self.stylesBackground.removeFromSuperview()
+                self.updatedStyle = nil
             }
             
             transition.setFrame(view: self.dimView, frame: CGRect(origin: CGPoint(), size: availableSize))

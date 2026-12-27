@@ -653,8 +653,12 @@ final class RichTextAttachmentScreenComponent: Component {
         private var preuploadNeeds: MediaPreuploadNeeds?
         /// One progress subscription per medium currently in the document.
         private var preuploadObservers: [EngineMedia.Id: Disposable] = [:]
+        private var fdbFlagsObserver: NSObjectProtocol?
 
         deinit {
+            if let fdbFlagsObserver = self.fdbFlagsObserver {
+                NotificationCenter.default.removeObserver(fdbFlagsObserver)
+            }
             for (_, disposable) in self.preuploadObservers {
                 disposable.dispose()
             }
@@ -824,6 +828,13 @@ final class RichTextAttachmentScreenComponent: Component {
             self.navigationTapView = UIView()
             
             super.init(frame: frame)
+
+            self.fdbFlagsObserver = NotificationCenter.default.addObserver(forName: FdbFeatureFlags.didUpdateNotification, object: nil, queue: .main) { [weak self] _ in
+                guard let self, !self.isUpdating else {
+                    return
+                }
+                self.componentState?.updated(transition: .immediate)
+            }
         }
 
         required init?(coder: NSCoder) {
@@ -2224,8 +2235,9 @@ final class RichTextAttachmentScreenComponent: Component {
             
             let actionBarSpacing: CGFloat = 6.0
             
+            let allowAICompose = !self.isSecretChat && FdbFeatureFlags.shared.snapshot(for: component.context.account.id).effectiveAiComposeEnabled
             let aiButtonSize: CGSize
-            if self.isSecretChat {
+            if !allowAICompose {
                 self.aiButton.view?.removeFromSuperview()
                 aiButtonSize = .zero
             } else {
@@ -2239,6 +2251,9 @@ final class RichTextAttachmentScreenComponent: Component {
                             GlassControlGroupComponent.Item(id: 0, content: .icon("Chat/Input/Text/InputAIIcon"), action: { [weak self] in
                                 Task { @MainActor in
                                     guard let self, let component = self.component, let environment = self.environment else {
+                                        return
+                                    }
+                                    guard FdbFeatureFlags.shared.snapshot(for: component.context.account.id).effectiveAiComposeEnabled else {
                                         return
                                     }
                                     guard let controller = environment.controller() as? RichTextAttachmentScreen else {
@@ -2390,7 +2405,7 @@ final class RichTextAttachmentScreenComponent: Component {
             var bottomInset = max(environment.inputHeight, emojiPanelHeight, environment.safeInsets.bottom)
             
             let aiButtonFrame = CGRect(origin: CGPoint(x: sideInset + bottomRowInsets.left, y: availableSize.height - bottomInset - 6.0 - aiButtonSize.height), size: aiButtonSize)
-            if !self.isSecretChat, let aiButtonView = self.aiButton.view {
+            if allowAICompose, let aiButtonView = self.aiButton.view {
                 if aiButtonView.superview == nil {
                     self.addSubview(aiButtonView)
                 }

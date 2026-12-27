@@ -285,6 +285,7 @@ final class ComposePollScreenComponent: Component {
         
         private var reorderRecognizer: ReorderGestureRecognizer?
         private var reorderingItem: (id: AnyHashable, snapshotView: UIView, backgroundView: UIView, initialPosition: CGPoint, position: CGPoint)?
+        private var fdbFlagsObserver: NSObjectProtocol?
         
         override init(frame: CGRect) {
             self.scrollView = ScrollView()
@@ -341,6 +342,19 @@ final class ComposePollScreenComponent: Component {
             )
             self.reorderRecognizer = reorderRecognizer
             self.addGestureRecognizer(reorderRecognizer)
+            
+            self.fdbFlagsObserver = NotificationCenter.default.addObserver(forName: FdbFeatureFlags.didUpdateNotification, object: nil, queue: .main) { [weak self] _ in
+                guard let self, let component = self.component else {
+                    return
+                }
+                if !FdbFeatureFlags.shared.snapshot(for: component.context.account.id).allowPollExtensions {
+                    self.canAddOptions = false
+                    self.canRevote = true
+                    self.shuffleOptions = false
+                    self.hideResults = false
+                }
+                self.state?.updated(transition: .easeInOut(duration: 0.2))
+            }
         }
         
         required init?(coder: NSCoder) {
@@ -348,6 +362,9 @@ final class ComposePollScreenComponent: Component {
         }
         
         deinit {
+            if let fdbFlagsObserver = self.fdbFlagsObserver {
+                NotificationCenter.default.removeObserver(fdbFlagsObserver)
+            }
             self.pollDescriptionMedia?.uploadDisposable?.dispose()
             self.quizAnswerMedia?.uploadDisposable?.dispose()
             for option in self.pollOptions {
@@ -629,13 +646,14 @@ final class ComposePollScreenComponent: Component {
                 return .isUploading
             }
             
+            let allowPollExtensions = FdbFeatureFlags.shared.snapshot(for: self.component?.context.account.id).allowPollExtensions
             return .ready(ComposedPoll(
                 publicity: self.isAnonymous ? .anonymous : .public,
                 kind: mappedKind,
-                openAnswers: self.canAddOptions,
-                revotingDisabled: !self.canRevote,
-                shuffleAnswers: self.shuffleOptions,
-                hideResultsUntilClose: self.hideResults,
+                openAnswers: allowPollExtensions ? self.canAddOptions : false,
+                revotingDisabled: allowPollExtensions ? !self.canRevote : false,
+                shuffleAnswers: allowPollExtensions ? self.shuffleOptions : false,
+                hideResultsUntilClose: allowPollExtensions ? self.hideResults : false,
                 restrictToSubscribers: self.restrictToSubscribers,
                 limitToCountries: self.limitByCountry ? self.limitToCountries : [],
                 text: ComposedPoll.Text(string: self.pollTextInputState.text.string, entities: textEntities),
@@ -1395,6 +1413,7 @@ final class ComposePollScreenComponent: Component {
                 isChannel = true
             }
             
+            let allowPollExtensions = FdbFeatureFlags.shared.snapshot(for: component.context.account.id).allowPollExtensions
             if self.component == nil {
                 self.currentLocale = localeWithStrings(environment.strings)
                 
@@ -1405,10 +1424,10 @@ final class ComposePollScreenComponent: Component {
                 if !isChannel {
                     self.isAnonymous = false
                     if !self.isQuiz {
-                        self.canAddOptions = true
+                        self.canAddOptions = allowPollExtensions
                     }
                 } else {
-                    self.shuffleOptions = true
+                    self.shuffleOptions = allowPollExtensions
                 }
                 self.canRevote = true
                 
@@ -2128,7 +2147,7 @@ final class ComposePollScreenComponent: Component {
                 action: nil
             ))))
             
-            if !isChannel {
+            if !isChannel && allowPollExtensions {
                 pollSettingsSectionItems.append(AnyComponentWithIdentity(id: "adding", component: AnyComponent(ListActionItemComponent(
                     theme: theme,
                     style: .glass,
@@ -2170,79 +2189,81 @@ final class ComposePollScreenComponent: Component {
                 ))))
             }
             
-            pollSettingsSectionItems.append(AnyComponentWithIdentity(id: "revoting", component: AnyComponent(ListActionItemComponent(
-                theme: theme,
-                style: .glass,
-                title: AnyComponent(VStack([
-                    AnyComponentWithIdentity(id: AnyHashable(0), component: AnyComponent(MultilineTextComponent(
-                        text: .plain(NSAttributedString(
-                            string: environment.strings.CreatePoll_Revoting,
-                            font: Font.regular(presentationData.listsFontSize.baseDisplaySize),
-                            textColor: theme.list.itemPrimaryTextColor
-                        )),
-                        maximumNumberOfLines: 2
-                    ))),
-                    AnyComponentWithIdentity(id: AnyHashable(1), component: AnyComponent(MultilineTextComponent(
-                        text: .plain(NSAttributedString(
-                            string: environment.strings.CreatePoll_RevotingInfo,
-                            font: Font.regular(presentationData.listsFontSize.baseDisplaySize * 13.0 / 17.0),
-                            textColor: theme.list.itemSecondaryTextColor
-                        )),
-                        maximumNumberOfLines: 3,
-                        lineSpacing: 0.1
-                    )))
-                ], alignment: .left, spacing: 4.0)),
-                verticalAlignment: .middle,
-                contentInsets: UIEdgeInsets(top: 10.0, left: 0.0, bottom: 10.0, right: 0.0),
-                leftIcon: .custom(AnyComponentWithIdentity(id: 0, component: AnyComponent(
-                    Image(image: self.cachedRevoteIcon, size: CGSize(width: 30.0, height: 30.0))
-                )), false),
-                accessory: .toggle(ListActionItemComponent.Toggle(style: .regular, isOn: self.canRevote, action: { [weak self] _ in
-                    guard let self else {
-                        return
-                    }
-                    self.canRevote = !self.canRevote
-                    self.state?.updated(transition: .spring(duration: 0.4))
-                })),
-                action: nil
-            ))))
-            
-            pollSettingsSectionItems.append(AnyComponentWithIdentity(id: "shuffle", component: AnyComponent(ListActionItemComponent(
-                theme: theme,
-                style: .glass,
-                title: AnyComponent(VStack([
-                    AnyComponentWithIdentity(id: AnyHashable(0), component: AnyComponent(MultilineTextComponent(
-                        text: .plain(NSAttributedString(
-                            string: environment.strings.CreatePoll_ShuffleOptions,
-                            font: Font.regular(presentationData.listsFontSize.baseDisplaySize),
-                            textColor: theme.list.itemPrimaryTextColor
-                        )),
-                        maximumNumberOfLines: 2
-                    ))),
-                    AnyComponentWithIdentity(id: AnyHashable(1), component: AnyComponent(MultilineTextComponent(
-                        text: .plain(NSAttributedString(
-                            string: environment.strings.CreatePoll_ShuffleOptionsInfo,
-                            font: Font.regular(presentationData.listsFontSize.baseDisplaySize * 13.0 / 17.0),
-                            textColor: theme.list.itemSecondaryTextColor
-                        )),
-                        maximumNumberOfLines: 3,
-                        lineSpacing: 0.1
-                    )))
-                ], alignment: .left, spacing: 4.0)),
-                verticalAlignment: .middle,
-                contentInsets: UIEdgeInsets(top: 10.0, left: 0.0, bottom: 10.0, right: 0.0),
-                leftIcon: .custom(AnyComponentWithIdentity(id: 0, component: AnyComponent(
-                    Image(image: self.cachedShuffleIcon, size: CGSize(width: 30.0, height: 30.0))
-                )), false),
-                accessory: .toggle(ListActionItemComponent.Toggle(style: .regular, isOn: self.shuffleOptions, action: { [weak self] _ in
-                    guard let self else {
-                        return
-                    }
-                    self.shuffleOptions = !self.shuffleOptions
-                    self.state?.updated(transition: .spring(duration: 0.4))
-                })),
-                action: nil
-            ))))
+            if allowPollExtensions {
+                pollSettingsSectionItems.append(AnyComponentWithIdentity(id: "revoting", component: AnyComponent(ListActionItemComponent(
+                    theme: theme,
+                    style: .glass,
+                    title: AnyComponent(VStack([
+                        AnyComponentWithIdentity(id: AnyHashable(0), component: AnyComponent(MultilineTextComponent(
+                            text: .plain(NSAttributedString(
+                                string: environment.strings.CreatePoll_Revoting,
+                                font: Font.regular(presentationData.listsFontSize.baseDisplaySize),
+                                textColor: theme.list.itemPrimaryTextColor
+                            )),
+                            maximumNumberOfLines: 2
+                        ))),
+                        AnyComponentWithIdentity(id: AnyHashable(1), component: AnyComponent(MultilineTextComponent(
+                            text: .plain(NSAttributedString(
+                                string: environment.strings.CreatePoll_RevotingInfo,
+                                font: Font.regular(presentationData.listsFontSize.baseDisplaySize * 13.0 / 17.0),
+                                textColor: theme.list.itemSecondaryTextColor
+                            )),
+                            maximumNumberOfLines: 3,
+                            lineSpacing: 0.1
+                        )))
+                    ], alignment: .left, spacing: 4.0)),
+                    verticalAlignment: .middle,
+                    contentInsets: UIEdgeInsets(top: 10.0, left: 0.0, bottom: 10.0, right: 0.0),
+                    leftIcon: .custom(AnyComponentWithIdentity(id: 0, component: AnyComponent(
+                        Image(image: self.cachedRevoteIcon, size: CGSize(width: 30.0, height: 30.0))
+                    )), false),
+                    accessory: .toggle(ListActionItemComponent.Toggle(style: .regular, isOn: self.canRevote, action: { [weak self] _ in
+                        guard let self else {
+                            return
+                        }
+                        self.canRevote = !self.canRevote
+                        self.state?.updated(transition: .spring(duration: 0.4))
+                    })),
+                    action: nil
+                ))))
+                
+                pollSettingsSectionItems.append(AnyComponentWithIdentity(id: "shuffle", component: AnyComponent(ListActionItemComponent(
+                    theme: theme,
+                    style: .glass,
+                    title: AnyComponent(VStack([
+                        AnyComponentWithIdentity(id: AnyHashable(0), component: AnyComponent(MultilineTextComponent(
+                            text: .plain(NSAttributedString(
+                                string: environment.strings.CreatePoll_ShuffleOptions,
+                                font: Font.regular(presentationData.listsFontSize.baseDisplaySize),
+                                textColor: theme.list.itemPrimaryTextColor
+                            )),
+                            maximumNumberOfLines: 2
+                        ))),
+                        AnyComponentWithIdentity(id: AnyHashable(1), component: AnyComponent(MultilineTextComponent(
+                            text: .plain(NSAttributedString(
+                                string: environment.strings.CreatePoll_ShuffleOptionsInfo,
+                                font: Font.regular(presentationData.listsFontSize.baseDisplaySize * 13.0 / 17.0),
+                                textColor: theme.list.itemSecondaryTextColor
+                            )),
+                            maximumNumberOfLines: 3,
+                            lineSpacing: 0.1
+                        )))
+                    ], alignment: .left, spacing: 4.0)),
+                    verticalAlignment: .middle,
+                    contentInsets: UIEdgeInsets(top: 10.0, left: 0.0, bottom: 10.0, right: 0.0),
+                    leftIcon: .custom(AnyComponentWithIdentity(id: 0, component: AnyComponent(
+                        Image(image: self.cachedShuffleIcon, size: CGSize(width: 30.0, height: 30.0))
+                    )), false),
+                    accessory: .toggle(ListActionItemComponent.Toggle(style: .regular, isOn: self.shuffleOptions, action: { [weak self] _ in
+                        guard let self else {
+                            return
+                        }
+                        self.shuffleOptions = !self.shuffleOptions
+                        self.state?.updated(transition: .spring(duration: 0.4))
+                    })),
+                    action: nil
+                ))))
+            }
             
             pollSettingsSectionItems.append(AnyComponentWithIdentity(id: "quiz", component: AnyComponent(ListActionItemComponent(
                 theme: theme,
@@ -2376,41 +2397,43 @@ final class ComposePollScreenComponent: Component {
                     }
                 ))))
                 
-                pollSettingsSectionItems.append(AnyComponentWithIdentity(id: "hideResults", component: AnyComponent(ListActionItemComponent(
-                    theme: theme,
-                    style: .glass,
-                    title: AnyComponent(VStack([
-                        AnyComponentWithIdentity(id: AnyHashable(0), component: AnyComponent(MultilineTextComponent(
-                            text: .plain(NSAttributedString(
-                                string: environment.strings.CreatePoll_LimitDuration_HideResults,
-                                font: Font.regular(presentationData.listsFontSize.baseDisplaySize),
-                                textColor: theme.list.itemPrimaryTextColor
-                            )),
-                            maximumNumberOfLines: 2
-                        )))
-                    ], alignment: .left, spacing: 4.0)),
-                    verticalAlignment: .middle,
-                    leftIcon: .custom(AnyComponentWithIdentity(id: 0, component: AnyComponent(
-                        Image(image: self.cachedEmptyIcon, size: CGSize(width: 30.0, height: 30.0))
-                    )), false),
-                    accessory: .toggle(ListActionItemComponent.Toggle(style: .regular, isOn: self.hideResults, action: { [weak self] _ in
-                        guard let self else {
-                            return
-                        }
-                        self.hideResults = !self.hideResults
-                        self.state?.updated(transition: .spring(duration: 0.4))
-                    })),
-                    action: nil
-                ))))
-                
-                pollSettingsFooter = AnyComponent(MultilineTextComponent(
-                    text: .plain(NSAttributedString(
-                        string: environment.strings.CreatePoll_LimitDuration_HideResultsInfo,
-                        font: Font.regular(presentationData.listsFontSize.itemListBaseHeaderFontSize),
-                        textColor: theme.list.freeTextColor
-                    )),
-                    maximumNumberOfLines: 0
-                ))
+                if allowPollExtensions {
+                    pollSettingsSectionItems.append(AnyComponentWithIdentity(id: "hideResults", component: AnyComponent(ListActionItemComponent(
+                        theme: theme,
+                        style: .glass,
+                        title: AnyComponent(VStack([
+                            AnyComponentWithIdentity(id: AnyHashable(0), component: AnyComponent(MultilineTextComponent(
+                                text: .plain(NSAttributedString(
+                                    string: environment.strings.CreatePoll_LimitDuration_HideResults,
+                                    font: Font.regular(presentationData.listsFontSize.baseDisplaySize),
+                                    textColor: theme.list.itemPrimaryTextColor
+                                )),
+                                maximumNumberOfLines: 2
+                            )))
+                        ], alignment: .left, spacing: 4.0)),
+                        verticalAlignment: .middle,
+                        leftIcon: .custom(AnyComponentWithIdentity(id: 0, component: AnyComponent(
+                            Image(image: self.cachedEmptyIcon, size: CGSize(width: 30.0, height: 30.0))
+                        )), false),
+                        accessory: .toggle(ListActionItemComponent.Toggle(style: .regular, isOn: self.hideResults, action: { [weak self] _ in
+                            guard let self else {
+                                return
+                            }
+                            self.hideResults = !self.hideResults
+                            self.state?.updated(transition: .spring(duration: 0.4))
+                        })),
+                        action: nil
+                    ))))
+                    
+                    pollSettingsFooter = AnyComponent(MultilineTextComponent(
+                        text: .plain(NSAttributedString(
+                            string: environment.strings.CreatePoll_LimitDuration_HideResultsInfo,
+                            font: Font.regular(presentationData.listsFontSize.itemListBaseHeaderFontSize),
+                            textColor: theme.list.freeTextColor
+                        )),
+                        maximumNumberOfLines: 0
+                    ))
+                }
             }
             
             if isChannel {

@@ -130,6 +130,9 @@ public enum AddPollOptionError {
 }
 
 func _internal_addPollOption(account: Account, messageId: MessageId, text: String, entities: [MessageTextEntity], mediaReference: AnyMediaReference?) -> Signal<Never, AddPollOptionError> {
+    if !FdbFeatureFlags.shared.snapshot(for: account.id).allowPollExtensions {
+        return .fail(.generic)
+    }
     return account.postbox.loadedPeerWithId(messageId.peerId)
     |> take(1)
     |> castError(AddPollOptionError.self)
@@ -161,6 +164,9 @@ public enum DeletePollOptionError {
 }
 
 func _internal_deletePollOption(account: Account, messageId: MessageId, opaqueIdentifier: Data) -> Signal<Never, DeletePollOptionError> {
+    if !FdbFeatureFlags.shared.snapshot(for: account.id).allowPollExtensions {
+        return .fail(.generic)
+    }
     return account.postbox.loadedPeerWithId(messageId.peerId)
     |> take(1)
     |> castError(DeletePollOptionError.self)

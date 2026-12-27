@@ -13,6 +13,9 @@ public enum SummarizeError {
 }
 
 func _internal_summarizeMessage(account: Account, messageId: EngineMessage.Id, translateToLang: String?) -> Signal<Never, SummarizeError> {
+    guard FdbFeatureFlags.shared.snapshot(for: account.id).allowAiTools else {
+        return .fail(.generic)
+    }
     return account.postbox.transaction { transaction -> Api.InputPeer? in
         return transaction.getPeer(messageId.peerId).flatMap(apiInputPeer)
     }

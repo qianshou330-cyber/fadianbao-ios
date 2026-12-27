@@ -136,7 +136,7 @@ final class ProfileMemberHandler: ProfileActionHandler {
             gesture?.cancel()
             return
         }
-        let entries = profileMemberMenu(profileMemberMenuInput(member: member, enclosingPeer: enclosingPeer, accountPeerId: self.environment.context.account.peerId))
+        let entries = profileMemberMenu(profileMemberMenuInput(member: member, enclosingPeer: enclosingPeer, accountPeerId: self.environment.context.account.peerId, accountId: self.environment.context.account.id))
         if entries.isEmpty {
             gesture?.cancel()
             return
@@ -170,6 +170,9 @@ final class ProfileMemberHandler: ProfileActionHandler {
     // MARK: - Rank, Promote, Restrict
 
     private func editRank(member: PeerInfoMember) {
+        guard FdbFeatureFlags.shared.snapshot(for: self.environment.context.account.id).allowMemberTags else {
+            return
+        }
         guard let peer = self.environment.data?.peer else {
             return
         }
@@ -325,8 +328,8 @@ final class ProfileMemberHandler: ProfileActionHandler {
 
 /// What a member's menu and row read (today's `availableActionsForMemberOfPeer`, `PeerInfoData.swift:2575`), as the
 /// model's input.
-func profileMemberMenuInput(member: PeerInfoMember, enclosingPeer: EnginePeer, accountPeerId: EnginePeer.Id) -> ProfileMemberMenuInput {
-    let actions = availableActionsForMemberOfPeer(accountPeerId: accountPeerId, peer: enclosingPeer, member: member)
+func profileMemberMenuInput(member: PeerInfoMember, enclosingPeer: EnginePeer, accountPeerId: EnginePeer.Id, accountId: AccountRecordId? = nil) -> ProfileMemberMenuInput {
+    let actions = availableActionsForMemberOfPeer(accountPeerId: accountPeerId, peer: enclosingPeer, member: member, accountId: accountId)
     let role: ProfileMemberRole
     switch member.role {
     case .creator:

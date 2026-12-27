@@ -2678,6 +2678,9 @@ public final class GroupCallParticipantsContext {
     }
     
     public func updateMessagesEnabled(isEnabled: Bool, sendPaidMessageStars: Int64?) {
+        if isEnabled && !FdbFeatureFlags.shared.snapshot(for: self.account.id).allowGroupCallComments {
+            return
+        }
         if isEnabled == self.stateValue.state.messagesAreEnabled.isEnabled && self.stateValue.state.messagesAreEnabled.sendPaidMessagesStars == sendPaidMessageStars {
             return
         }
@@ -4346,6 +4349,9 @@ public final class GroupCallMessagesContext {
         }
         
         func send(fromId: EnginePeer.Id, isAdmin: Bool, randomId requestedRandomId: Int64?, text: String, entities: [MessageTextEntity], paidStars: Int64?) {
+            guard FdbFeatureFlags.shared.snapshot(for: self.account.id).allowGroupCallComments else {
+                return
+            }
             let _ = (self.account.postbox.transaction { transaction -> Peer? in
                 return transaction.getPeer(fromId)
             }
@@ -4472,6 +4478,10 @@ public final class GroupCallMessagesContext {
         }
         
         func commitSendStars() {
+            guard FdbFeatureFlags.shared.snapshot(for: self.account.id).allowGroupCallComments else {
+                self.cancelSendStars()
+                return
+            }
             guard let pendingSendStars = self.pendingSendStars else {
                 return
             }

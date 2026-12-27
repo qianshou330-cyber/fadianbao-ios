@@ -1101,6 +1101,7 @@ final class AttachmentPanel: ASDisplayNode, ASScrollViewDelegate, ASGestureRecog
     private var peerDisposable: Disposable?
     private var mediaStatusDisposable: Disposable?
     private var playlistPreloadDisposable: Disposable?
+    private var fdbFlagsObserver: NSObjectProtocol?
 
     private var iconDisposables: [EngineMedia.Id: Disposable] = [:]
     private var playlistStateAndType: (SharedMediaPlaylistItem, SharedMediaPlaylistItem?, SharedMediaPlaylistItem?, MusicPlaybackSettingsOrder, MediaManagerPlayerType, Account)?
@@ -1724,9 +1725,25 @@ final class AttachmentPanel: ASDisplayNode, ASScrollViewDelegate, ASGestureRecog
                 self.updateChatPresentationInterfaceState({ $0.updatedSendPaidMessageStars(amount) })
             }))
         }
+
+        self.fdbFlagsObserver = NotificationCenter.default.addObserver(forName: FdbFeatureFlags.didUpdateNotification, object: nil, queue: .main) { [weak self] _ in
+            guard let self else {
+                return
+            }
+            if let textInputPanelNode = self.textInputPanelNode {
+                let enabled = self.isAIEnabledForCurrentState()
+                if textInputPanelNode.isAIEnabled != enabled {
+                    textInputPanelNode.isAIEnabled = enabled
+                    self.requestLayout()
+                }
+            }
+        }
     }
 
     deinit {
+        if let fdbFlagsObserver = self.fdbFlagsObserver {
+            NotificationCenter.default.removeObserver(fdbFlagsObserver)
+        }
         self.presentationDataDisposable?.dispose()
         self.peerDisposable?.dispose()
         self.mediaStatusDisposable?.dispose()
@@ -1734,6 +1751,19 @@ final class AttachmentPanel: ASDisplayNode, ASScrollViewDelegate, ASGestureRecog
         for (_, disposable) in self.iconDisposables {
             disposable.dispose()
         }
+    }
+
+    private func isAIEnabledForCurrentState() -> Bool {
+        guard FdbFeatureFlags.shared.snapshot(for: self.context.account.id).effectiveAiComposeEnabled else {
+            return false
+        }
+        if let data = self.context.currentAppConfiguration.with({ $0 }).data, let value = data["ios_disable_ai_chat"] as? Double, value == 1.0 {
+            return false
+        }
+        if let peerId = self.presentationInterfaceState.chatLocation.peerId, peerId.namespace != Namespaces.Peer.SecretChat {
+            return true
+        }
+        return false
     }
 
     override func didLoad() {
@@ -2417,10 +2447,7 @@ final class AttachmentPanel: ASDisplayNode, ASScrollViewDelegate, ASGestureRecog
             }, getNavigationController: { [weak self] in
                 return self?.getNavigationController()
             }, inputPanelBottomSpacing: self.panelStyle == .glass ? glassTextPanelInset : nil)
-            if let data = self.context.currentAppConfiguration.with({ $0 }).data, let value = data["ios_disable_ai_chat"] as? Double, value == 1.0 {
-            } else if let peerId = self.presentationInterfaceState.chatLocation.peerId, peerId.namespace != Namespaces.Peer.SecretChat {
-                textInputPanelNode.isAIEnabled = true
-            }
+            textInputPanelNode.isAIEnabled = self.isAIEnabledForCurrentState()
             textInputPanelNode.interfaceInteraction = self.interfaceInteraction
             textInputPanelNode.sendMessage = { [weak self] mode, messageEffect in
                 if let strongSelf = self {

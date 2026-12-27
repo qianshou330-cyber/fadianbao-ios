@@ -158,7 +158,7 @@ extension ProfileScreenComponent {
                 openMemberStories?(member.id, sourceView)
             })
             // Its tap and menu read the member (slice 5b).
-            let memberInteraction = profileMemberRowInteraction(profileMemberMenuInput(member: member, enclosingPeer: enclosingPeer, accountPeerId: c.context.account.peerId))
+            let memberInteraction = profileMemberRowInteraction(profileMemberMenuInput(member: member, enclosingPeer: enclosingPeer, accountPeerId: c.context.account.peerId, accountId: c.context.account.id))
             // Today's separators under a member start after the avatar (16 + 49).
             return (ProfileInfoCardView.Row(id: id, label: "", value: NSAttributedString(), hasTap: memberInteraction.tap != .none, hasMenu: !memberInteraction.menu.isEmpty, accessibilityLabel: content.accessibilityText, accessibilityMoreLabel: strings.Common_More, custom: content, separatorInset: 65.0), memberInteraction)
         }

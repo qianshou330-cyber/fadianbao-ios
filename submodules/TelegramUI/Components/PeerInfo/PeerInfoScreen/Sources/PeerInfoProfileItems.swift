@@ -955,7 +955,7 @@ func infoItems(
         for member in memberList {
             let isAccountPeer = member.id == context.account.peerId
             items[.peerMembers]!.append(PeerInfoScreenMemberItem(id: member.id, context: .account(context), enclosingPeer: peer, member: member, isAccount: false, action: isAccountPeer ? { _ in
-                let actions = availableActionsForMemberOfPeer(accountPeerId: context.account.peerId, peer: peer, member: member)
+                let actions = availableActionsForMemberOfPeer(accountPeerId: context.account.peerId, peer: peer, member: member, accountId: context.account.id)
                 if actions.contains(.editRank) {
                     interaction.performMemberAction(member, .editRank)
                 }
@@ -1008,6 +1008,7 @@ func editingItems(data: PeerInfoScreenData?, boostStatus: ChannelBoostStatus?, s
     }
 
     let welcomeMessagesLabel: PeerInfoScreenDisclosureItem.Label = .text(data?.firstWelcomeMessageText ?? presentationData.strings.WelcomeMessages_Off)
+    let allowWelcomeMessages = FdbFeatureFlags.shared.snapshot(for: context.account.id).allowWelcomeMessages
     
     if let data = data {
         if case let .user(user) = data.peer {
@@ -1282,7 +1283,7 @@ func editingItems(data: PeerInfoScreenData?, boostStatus: ChannelBoostStatus?, s
                     }))
                 }
                 
-                if channel.hasPermission(.manageWelcomeMessages) {
+                if allowWelcomeMessages && channel.hasPermission(.manageWelcomeMessages) {
                     items[.peerSettings]!.append(PeerInfoScreenDisclosureItem(id: ItemWelcomeMessages, label: welcomeMessagesLabel, text: presentationData.strings.GroupInfo_WelcomeMessages, icon: PresentationResourcesSettings.welcome, action: {
                         interaction.editingOpenWelcomeMessages()
                     }))
@@ -1546,7 +1547,7 @@ func editingItems(data: PeerInfoScreenData?, boostStatus: ChannelBoostStatus?, s
                         }
                     }
                     
-                    if channel.hasPermission(.manageWelcomeMessages) {
+                    if allowWelcomeMessages && channel.hasPermission(.manageWelcomeMessages) {
                         items[.peerDataSettings]!.append(PeerInfoScreenDisclosureItem(id: ItemWelcomeMessages, label: welcomeMessagesLabel, text: presentationData.strings.GroupInfo_WelcomeMessages, icon: PresentationResourcesSettings.welcome, action: {
                             interaction.editingOpenWelcomeMessages()
                         }))
@@ -1697,7 +1698,7 @@ func editingItems(data: PeerInfoScreenData?, boostStatus: ChannelBoostStatus?, s
             let ItemWelcomeMessages = 112
             
             var canViewAdminsAndBanned = false
-            let canManageWelcomeMessages = group.hasPermission(.manageWelcomeMessages)
+            let canManageWelcomeMessages = allowWelcomeMessages && group.hasPermission(.manageWelcomeMessages)
             
             if case .creator = group.role {
                 if let cachedData = data.cachedData as? CachedGroupData {

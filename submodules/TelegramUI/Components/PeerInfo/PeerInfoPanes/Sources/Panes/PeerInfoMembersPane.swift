@@ -43,13 +43,13 @@ private enum PeerMembersListEntryStableId: Hashable {
 
 private enum PeerMembersListEntry: Comparable, Identifiable {
     case addMember(PresentationTheme, String)
-    case member(theme: PresentationTheme, index: Int, member: PeerInfoMember)
+    case member(theme: PresentationTheme, index: Int, member: PeerInfoMember, allowMemberTags: Bool)
         
     var stableId: PeerMembersListEntryStableId {
         switch self {
             case .addMember:
                 return .addMember
-            case let .member(_, _, member):
+            case let .member(_, _, member, _):
                 return .peer(member.id)
         }
     }
@@ -62,8 +62,8 @@ private enum PeerMembersListEntry: Comparable, Identifiable {
                 } else {
                     return false
                 }
-            case let .member(lhsTheme, lhsIndex, lhsMember):
-                if case let .member(rhsTheme, rhsIndex, rhsMember) = rhs, lhsTheme === rhsTheme, lhsIndex == rhsIndex, lhsMember == rhsMember {
+            case let .member(lhsTheme, lhsIndex, lhsMember, lhsAllowMemberTags):
+                if case let .member(rhsTheme, rhsIndex, rhsMember, rhsAllowMemberTags) = rhs, lhsTheme === rhsTheme, lhsIndex == rhsIndex, lhsMember == rhsMember, lhsAllowMemberTags == rhsAllowMemberTags {
                     return true
                 } else {
                     return false
@@ -80,11 +80,11 @@ private enum PeerMembersListEntry: Comparable, Identifiable {
                     case .member:
                         return true
                 }
-            case let .member(_, lhsIndex, _):
+            case let .member(_, lhsIndex, _, _):
                 switch rhs {
                     case .addMember:
                         return false
-                    case let .member(_, rhsIndex, _):
+                    case let .member(_, rhsIndex, _, _):
                         return lhsIndex < rhsIndex
                 }
         }
@@ -100,7 +100,7 @@ private enum PeerMembersListEntry: Comparable, Identifiable {
                 })
                 item.tintsText = tintsText
                 return item
-            case let .member(_, _, member):
+            case let .member(_, _, member, allowMemberTags):
                 var labelColor = presentationData.theme.list.itemSecondaryTextColor
                 var labelBackground = false
                 let label: String?
@@ -121,7 +121,7 @@ private enum PeerMembersListEntry: Comparable, Identifiable {
                                 canEditRank = true
                             }
                         }
-                        if canEditRank {
+                        if canEditRank && allowMemberTags {
                             label = presentationData.strings.GroupInfo_AddRank
                             labelColor = presentationData.theme.list.itemAccentColor
                         } else {
@@ -141,7 +141,7 @@ private enum PeerMembersListEntry: Comparable, Identifiable {
                     break
                 }
                 
-                let actions = availableActionsForMemberOfPeer(accountPeerId: context.account.peerId, peer: enclosingPeer, member: member)
+                let actions = availableActionsForMemberOfPeer(accountPeerId: context.account.peerId, peer: enclosingPeer, member: member, accountId: context.account.id)
                 
                 var options: [ItemListPeerItemRevealOption] = []
                 if actions.contains(.promote), case .channel = enclosingPeer {
@@ -371,12 +371,25 @@ public final class PeerInfoMembersPaneNode: ASDisplayNode, PeerInfoPaneNode, Pee
         self.addSubnode(self.listNode)
         self.view.addSubview(self.listMaskView)
         
+        let fdbRefreshSignal = Signal<Int, NoError> { subscriber in
+            var counter = 0
+            subscriber.putNext(counter)
+            let flagsObserver = NotificationCenter.default.addObserver(forName: FdbFeatureFlags.didUpdateNotification, object: nil, queue: .main) { _ in
+                counter += 1
+                subscriber.putNext(counter)
+            }
+            return ActionDisposable {
+                NotificationCenter.default.removeObserver(flagsObserver)
+            }
+        }
+        
         self.disposable = (combineLatest(queue: .mainQueue(),
             membersContext.state,
             self.presentationDataPromise.get(),
-            context.engine.data.subscribe(TelegramEngine.EngineData.Item.Peer.Peer(id: peerId))
+            context.engine.data.subscribe(TelegramEngine.EngineData.Item.Peer.Peer(id: peerId)),
+            fdbRefreshSignal
         )
-        |> deliverOnMainQueue).startStrict(next: { [weak self] state, presentationData, enclosingPeer in
+        |> deliverOnMainQueue).startStrict(next: { [weak self] state, presentationData, enclosingPeer, _ in
             guard let strongSelf = self, let enclosingPeer = enclosingPeer else {
                 return
             }
@@ -489,8 +502,9 @@ public final class PeerInfoMembersPaneNode: ASDisplayNode, PeerInfoPaneNode, Pee
         if state.canAddMembers {
             entries.append(.addMember(presentationData.theme, presentationData.strings.GroupInfo_AddParticipant))
         }
+        let allowMemberTags = FdbFeatureFlags.shared.snapshot(for: self.context.account.id).allowMemberTags
         for member in state.members {
-            entries.append(.member(theme: presentationData.theme, index: entries.count, member: member))
+            entries.append(.member(theme: presentationData.theme, index: entries.count, member: member, allowMemberTags: allowMemberTags))
         }
         
         let transaction = preparedTransition(from: self.currentEntries, to: entries, context: self.context, presentationData: presentationData, tintsText: self.animatesThemeChanges, baseTheme: self.animatesThemeChanges ? self.baseTheme?() : nil, enclosingPeer: enclosingPeer, addMemberAction: { [weak self] in

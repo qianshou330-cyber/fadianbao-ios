@@ -4344,6 +4344,9 @@ final class PeerInfoScreenNode: ViewControllerTracingNode, PeerInfoScreenNodePro
     }
 
     private func editingOpenWelcomeMessages() {
+        guard FdbFeatureFlags.shared.snapshot(for: self.context.account.id).allowWelcomeMessages else {
+            return
+        }
         let contents = WelcomeMessageSetupChatContents(context: self.context, peerId: self.peerId)
         let chatController = self.context.sharedContext.makeChatController(
             context: self.context,
@@ -4563,6 +4566,9 @@ final class PeerInfoScreenNode: ViewControllerTracingNode, PeerInfoScreenNodePro
         }
         switch action {
         case .editRank:
+            guard FdbFeatureFlags.shared.snapshot(for: self.context.account.id).allowMemberTags else {
+                return
+            }
             let rank: String?
             let role: ChatRankInfoScreenRole
             switch member {

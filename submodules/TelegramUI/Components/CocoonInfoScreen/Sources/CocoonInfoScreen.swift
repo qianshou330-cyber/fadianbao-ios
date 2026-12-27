@@ -94,17 +94,13 @@ private final class CocoonInfoSheetContent: CombinedComponent {
     static var body: Body {
         let background = Child(GradientBackgroundComponent.self)
         let closeButton = Child(GlassBarButtonComponent.self)
-        let icon = Child(BundleIconComponent.self)
-        let logo = Child(BundleIconComponent.self)
+        let title = Child(MultilineTextComponent.self)
         let text = Child(BalancedTextComponent.self)
         let list = Child(List<Empty>.self)
         let additionalText = Child(MultilineTextComponent.self)
         let button = Child(ButtonComponent.self)
         
-        let navigateDisposable = MetaDisposable()
-        
         return { context in
-            let component = context.component
             let environment = context.environment[ViewControllerComponentContainer.Environment.self].value
             let state = context.state
             
@@ -122,7 +118,7 @@ private final class CocoonInfoSheetContent: CombinedComponent {
             let linkColor = theme.actionSheet.controlAccentColor
             
             let spacing: CGFloat = 16.0
-            var contentSize = CGSize(width: context.availableSize.width, height: 28.0)
+            var contentSize = CGSize(width: context.availableSize.width, height: 48.0)
             
             let descriptionText: String
             if let cachedDescription = state.cachedDescription {
@@ -159,6 +155,16 @@ private final class CocoonInfoSheetContent: CombinedComponent {
                 state.cachedDescription = descriptionText
             }
             
+            let title = title.update(
+                component: MultilineTextComponent(
+                    text: .plain(NSAttributedString(string: strings.CocoonInfo_Title, font: Font.bold(28.0), textColor: .white)),
+                    horizontalAlignment: .center,
+                    maximumNumberOfLines: 0
+                ),
+                availableSize: CGSize(width: context.availableSize.width - textSideInset * 2.0, height: context.availableSize.height),
+                transition: .immediate
+            )
+            
             let attributedText = parseMarkdownIntoAttributedString(
                 descriptionText,
                 attributes: MarkdownAttributes(
@@ -186,38 +192,18 @@ private final class CocoonInfoSheetContent: CombinedComponent {
                         UIColor(rgb: 0x08153d)
                     ]
                 ),
-                availableSize: CGSize(width: context.availableSize.width, height: text.size.height + 220.0),
+                availableSize: CGSize(width: context.availableSize.width, height: contentSize.height + title.size.height + 14.0 + text.size.height + 32.0),
                 transition: context.transition
             )
             context.add(background
                 .position(CGPoint(x: context.availableSize.width / 2.0, y: background.size.height / 2.0))
             )
             
-            let icon = icon.update(
-                component: BundleIconComponent(
-                    name: "Premium/Cocoon", tintColor: nil
-                ),
-                availableSize: context.availableSize,
-                transition: context.transition
+            context.add(title
+                .position(CGPoint(x: context.availableSize.width / 2.0, y: contentSize.height + title.size.height / 2.0))
             )
-            context.add(icon
-                .position(CGPoint(x: context.availableSize.width / 2.0, y: contentSize.height + icon.size.height / 2.0))
-            )
-            contentSize.height += icon.size.height
+            contentSize.height += title.size.height
             contentSize.height += 14.0
-        
-            let logo = logo.update(
-                component: BundleIconComponent(
-                    name: "Premium/CocoonLogo", tintColor: nil
-                ),
-                availableSize: context.availableSize,
-                transition: .immediate
-            )
-            context.add(logo
-                .position(CGPoint(x: context.availableSize.width / 2.0, y: contentSize.height + logo.size.height / 2.0))
-            )
-            contentSize.height += logo.size.height
-            contentSize.height += spacing - 8.0
             
             context.add(text
                 .position(CGPoint(x: context.availableSize.width / 2.0, y: contentSize.height + text.size.height / 2.0))
@@ -269,18 +255,7 @@ private final class CocoonInfoSheetContent: CombinedComponent {
                         accentColor: linkColor,
                         iconName: "Chat/Input/Accessory Panels/Gift",
                         iconColor: linkColor,
-                        action: { attributes, _ in
-                            guard let link = attributes[NSAttributedString.Key(rawValue: TelegramTextAttributes.URL)] as? String, let controller = environment.controller() else {
-                                return
-                            }
-                            switch link {
-                            case "telegram":
-                                component.context.sharedContext.handleTextLinkAction(context: component.context, peerId: nil, navigateDisposable: navigateDisposable, controller: controller, action: .tap, itemLink: .url(url: FdbServerConfig.enterpriseLink("cocoon"), concealed: false), sourceView: nil, sourceRect: nil)
-                            case "web":
-                                component.context.sharedContext.openExternalUrl(context: component.context, urlContext: .generic, url: "https://cocoon.org", forceExternal: true, presentationData: component.context.sharedContext.currentPresentationData.with { $0 }, navigationController: nil, dismissInput: {})
-                            default:
-                                break
-                            }
+                        action: { _, _ in
                         }
                     ))
                 )
@@ -323,10 +298,6 @@ private final class CocoonInfoSheetContent: CombinedComponent {
                         }
                     },
                     tapAction: { _, _ in
-                        guard let controller = environment.controller() else {
-                            return
-                        }
-                        component.context.sharedContext.handleTextLinkAction(context: component.context, peerId: nil, navigateDisposable: navigateDisposable, controller: controller, action: .tap, itemLink: .url(url: FdbServerConfig.enterpriseLink("cocoon?direct"), concealed: false), sourceView: nil, sourceRect: nil)
                     }
                 ),
                 availableSize: CGSize(width: context.availableSize.width - textSideInset * 2.0, height: context.availableSize.height),

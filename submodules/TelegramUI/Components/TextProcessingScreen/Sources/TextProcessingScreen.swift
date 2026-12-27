@@ -448,10 +448,13 @@ final class TextProcessingContentComponent: Component {
                 guard let component = self.component, let environment = self.environment else {
                     return
                 }
+                guard FdbFeatureFlags.shared.snapshot(for: component.context.account.id).effectiveAiComposeEnabled else {
+                    return
+                }
                 guard let style = component.styles.first(where: { .style($0.reference.id) == id.id }) else {
                     return
                 }
-                environment.controller()?.push(await TextStyleEditScreen(
+                let screen = await TextStyleEditScreen(
                     context: component.context,
                     mode: .edit(style.cloudStyle),
                     completion: { [weak self] style in
@@ -466,12 +469,19 @@ final class TextProcessingContentComponent: Component {
                         }
                         component.styleDeleted(style.id.id)
                     }
-                ))
+                )
+                guard FdbFeatureFlags.shared.snapshot(for: component.context.account.id).effectiveAiComposeEnabled else {
+                    return
+                }
+                environment.controller()?.push(screen)
             }
         }
         
         private func requestDeleteStyle(id: TelegramComposeAIMessageMode.StyleReference) {
             guard let component = self.component, let environment = self.environment else {
+                return
+            }
+            guard FdbFeatureFlags.shared.snapshot(for: component.context.account.id).effectiveAiComposeEnabled else {
                 return
             }
             guard let style = component.styles.first(where: { .style($0.reference.id) == id.id }) else {
@@ -492,6 +502,9 @@ final class TextProcessingContentComponent: Component {
                             guard let self, let component = self.component else {
                                 return
                             }
+                            guard FdbFeatureFlags.shared.snapshot(for: component.context.account.id).effectiveAiComposeEnabled else {
+                                return
+                            }
                             let _ = component.context.engine.messages.deleteAITextStyle(id: style.id, accessHash: style.accessHash).startStandalone()
                             component.styleDeleted(id.id)
                         }),
@@ -506,6 +519,9 @@ final class TextProcessingContentComponent: Component {
                         TextAlertAction(type: .genericAction, title: environment.strings.Common_Cancel, action: {}),
                         TextAlertAction(type: .destructiveAction, title: environment.strings.Common_Delete, action: { [weak self] in
                             guard let self, let component = self.component else {
+                                return
+                            }
+                            guard FdbFeatureFlags.shared.snapshot(for: component.context.account.id).effectiveAiComposeEnabled else {
                                 return
                             }
                             let _ = component.context.engine.messages.unsaveAITextStyle(id: style.id, accessHash: style.accessHash).startStandalone()
@@ -1072,53 +1088,32 @@ final class TextProcessingContentComponent: Component {
                             guard let component = self.component, let environment = self.environment else {
                                 return
                             }
+                            guard FdbFeatureFlags.shared.snapshot(for: component.context.account.id).effectiveAiComposeEnabled else {
+                                return
+                            }
                             
-                            let hasPremium = await (component.context.engine.data.get(
-                                TelegramEngine.EngineData.Item.Peer.Peer(id: component.context.account.peerId)
-                            )
-                            |> map { peer -> Bool in
-                                guard case let .user(user) = peer else {
-                                    return false
-                                }
-                                return user.isPremium
-                            }).get()
                             let userLimits = await component.context.engine.data.get(
-                                TelegramEngine.EngineData.Item.Configuration.UserLimits(isPremium: hasPremium)
+                                TelegramEngine.EngineData.Item.Configuration.UserLimits(isPremium: false)
                             ).get()
+                            guard FdbFeatureFlags.shared.snapshot(for: component.context.account.id).effectiveAiComposeEnabled else {
+                                return
+                            }
                             
                             let maxStyles = Int(userLimits.maxOwnedAITextStyles)
                                                         
                             if component.styles.filter({ $0.isAuthor }).count >= maxStyles {
-                                if !hasPremium {
-                                    let context = component.context
-                                    var replaceImpl: ((ViewController) -> Void)?
-                                    let controller = context.sharedContext.makePremiumDemoController(context: context, subject: .aiTools, forceDark: false, action: {
-                                        let controller = context.sharedContext.makePremiumIntroController(context: context, source: .storiesStealthMode, forceDark: false, dismissed: nil)
-                                        replaceImpl?(controller)
-                                    }, dismissed: nil)
-                                    replaceImpl = { [weak self, weak controller] c in
-                                        controller?.dismiss(animated: true, completion: {
-                                            guard let self else {
-                                                return
-                                            }
-                                            self.environment?.controller()?.push(c)
-                                        })
-                                    }
-                                    environment.controller()?.push(controller)
-                                } else {
-                                    environment.controller()?.push(textAlertController(
-                                        context: component.context,
-                                        title: environment.strings.TextProcessing_AlertTooManyStyles_Title,
-                                        text: environment.strings.TextProcessing_AlertTooManyStyles_Text,
-                                        actions: [
-                                            TextAlertAction(type: .defaultAction, title: environment.strings.Common_OK, action: {}),
-                                        ]
-                                    ))
-                                }
+                                environment.controller()?.push(textAlertController(
+                                    context: component.context,
+                                    title: environment.strings.TextProcessing_AlertTooManyStyles_Title,
+                                    text: environment.strings.TextProcessing_AlertTooManyStyles_Text,
+                                    actions: [
+                                        TextAlertAction(type: .defaultAction, title: environment.strings.Common_OK, action: {}),
+                                    ]
+                                ))
                                 return
                             }
                             
-                            environment.controller()?.push(await TextStyleEditScreen(
+                            let screen = await TextStyleEditScreen(
                                 context: component.context,
                                 mode: .create,
                                 completion: { [weak self] style in
@@ -1134,7 +1129,11 @@ final class TextProcessingContentComponent: Component {
                                 },
                                 styleDeleted: {
                                 }
-                            ))
+                            )
+                            guard FdbFeatureFlags.shared.snapshot(for: component.context.account.id).effectiveAiComposeEnabled else {
+                                return
+                            }
+                            environment.controller()?.push(screen)
                         }
                     },
                     openStyleContextMenu: { [weak self] styleId, gesture, sourceView in
@@ -1651,9 +1650,29 @@ private final class TextProcessingSheetComponent: Component {
         
         private var actionDisposable: Disposable?
         private var isPerformingMainAction: Bool = false
+        private var fdbFlagsObserver: NSObjectProtocol?
 
         override init(frame: CGRect) {
             super.init(frame: frame)
+            self.fdbFlagsObserver = NotificationCenter.default.addObserver(forName: FdbFeatureFlags.didUpdateNotification, object: nil, queue: .main) { [weak self] _ in
+                guard let self, let component = self.component else {
+                    return
+                }
+                if case .translate = component.mode, !FdbFeatureFlags.shared.snapshot(for: component.context.account.id).effectiveAiComposeEnabled {
+                    if let menuData = self.languageSelectionMenuData, menuData.displayStyle {
+                        self.languageSelectionMenuData = LanguageSelectionMenuData(
+                            sourceView: menuData.sourceView,
+                            currentLanguage: menuData.currentLanguage,
+                            currentStyle: .neutral,
+                            displayStyle: false,
+                            completion: menuData.completion
+                        )
+                        if !self.isUpdating {
+                            self.state?.updated(transition: .easeInOut(duration: 0.2))
+                        }
+                    }
+                }
+            }
         }
 
         required init?(coder: NSCoder) {
@@ -1661,6 +1680,9 @@ private final class TextProcessingSheetComponent: Component {
         }
         
         deinit {
+            if let fdbFlagsObserver = self.fdbFlagsObserver {
+                NotificationCenter.default.removeObserver(fdbFlagsObserver)
+            }
             self.actionDisposable?.dispose()
             self.styleCreatedToastData?.timer.invalidate()
             self.customToastData?.timer.invalidate()
@@ -1678,13 +1700,6 @@ private final class TextProcessingSheetComponent: Component {
                 let previousSupportedOrientations = controller.supportedOrientations
                 
                 let availableMessageEffects = await (component.context.availableMessageEffects |> take(1)).get()
-                let hasPremium = await (component.context.engine.data.get(TelegramEngine.EngineData.Item.Peer.Peer(id: component.context.account.peerId))
-                |> map { peer -> Bool in
-                    guard case let .user(user) = peer else {
-                        return false
-                    }
-                    return user.isPremium
-                }).get()
                 
                 let peerStatus = await (component.context.engine.data.get(
                     TelegramEngine.EngineData.Item.Peer.Presence(id: peerId)
@@ -1768,15 +1783,11 @@ private final class TextProcessingSheetComponent: Component {
                             }
                         })
                     }, editPrice: { _ in
-                    }, openPremiumPaywall: { [weak self] c in
-                        guard let self else {
-                            return
-                        }
-                        self.environment?.controller()?.push(c)
+                    }, openPremiumPaywall: { _ in
                     },
                     reactionItems: nil,
                     availableMessageEffects: availableMessageEffects,
-                    isPremium: hasPremium
+                    isPremium: true
                 )
                 controller.present(messageActionsController, in: .window(.root))
             }
@@ -1820,27 +1831,23 @@ private final class TextProcessingSheetComponent: Component {
             var hasLongPressActions = false
             var isMainActionEnabled = false
             var actionButtonTitle = ""
-            var actionButtonShowsIncreaseLimit = false
+            let actionButtonShowsIncreaseLimit = false
             
             if self.contentExternalState.nonPremiumFloodTriggered {
                 isMainActionEnabled = true
-                actionButtonTitle = environmentValue.strings.TextProcessing_ActionTitleNonPremium
-                actionButtonShowsIncreaseLimit = true
+                actionButtonTitle = environmentValue.strings.Common_OK
                 performMainAction = { [weak self] in
-                    guard let self, let component = self.component else {
+                    guard let self, let component = self.component, let environment = self.environment else {
                         return
                     }
-                    
-                    let context = component.context
-                    var replaceImpl: ((ViewController) -> Void)?
-                    let controller = component.context.sharedContext.makePremiumDemoController(context: component.context, subject: .aiTools, forceDark: false, action: {
-                        let controller = component.context.sharedContext.makePremiumIntroController(context: context, source: .aiTools, forceDark: false, dismissed: nil)
-                        replaceImpl?(controller)
-                    }, dismissed: nil)
-                    replaceImpl = { [weak controller] c in
-                        controller?.replace(with: c)
-                    }
-                    self.environment?.controller()?.push(controller)
+                    environment.controller()?.present(textAlertController(
+                        context: component.context,
+                        title: environment.strings.TextProcessing_LimitToast_Title,
+                        text: environment.strings.TextProcessing_LimitToast_Text,
+                        actions: [
+                            TextAlertAction(type: .defaultAction, title: environment.strings.Common_OK, action: {})
+                        ]
+                    ), in: .window(.root))
                 }
             } else {
                 var isPrompt = false
@@ -1990,7 +1997,6 @@ private final class TextProcessingSheetComponent: Component {
                 }
             }
 
-            var displayInfoButton = true
             let titleString: String
             switch component.mode {
             case .edit:
@@ -1999,10 +2005,8 @@ private final class TextProcessingSheetComponent: Component {
                 titleString = environmentValue.strings.TextProcessing_TitleTranslate
             case .preview:
                 titleString = ""
-                displayInfoButton = false
             case .generate:
                 titleString = environmentValue.strings.TextProcessing_TitleAICompose
-                displayInfoButton = false
             }
             
 
@@ -2161,27 +2165,8 @@ private final class TextProcessingSheetComponent: Component {
                             }
                         )
                     ),
-                    rightItem: displayInfoButton ? AnyComponent(
-                        GlassBarButtonComponent(
-                            size: CGSize(width: 44.0, height: 44.0),
-                            backgroundColor: nil,
-                            isDark: theme.overallDarkAppearance,
-                            state: .glass,
-                            component: AnyComponentWithIdentity(id: "info", component: AnyComponent(
-                                BundleIconComponent(
-                                    name: "Navigation/Info",
-                                    tintColor: theme.chat.inputPanel.panelControlColor
-                                )
-                            )),
-                            action: { [weak self] _ in
-                                guard let self, let component = self.component, let environment = self.environment else {
-                                    return
-                                }
-                                environment.controller()?.push(component.context.sharedContext.makeCocoonInfoScreen(context: component.context))
-                            }
-                        )
-                    ) : nil,
-                    hasTopEdgeEffect: displayInfoButton,
+                    rightItem: nil,
+                    hasTopEdgeEffect: false,
                     bottomItem: AnyComponent(
                         ActionButtonsComponent(
                             theme: theme,
@@ -2262,7 +2247,7 @@ private final class TextProcessingSheetComponent: Component {
                     transition: toastTransition,
                     component: AnyComponent(ToastContentComponent(
                         icon: AnyComponent(LottieComponent(
-                            content: LottieComponent.AppBundleContent(name: "PremiumStar"),
+                            content: LottieComponent.AppBundleContent(name: "anim_infotip"),
                             startingPosition: .begin,
                             size: CGSize(width: 32.0, height: 32.0),
                             playOnce: playOnce
@@ -2578,6 +2563,8 @@ public class TextProcessingScreen: ViewControllerComponentContainer {
     }
     
     private let context: AccountContext
+    private let isTranslateOnly: Bool
+    private var fdbFlagsObserver: NSObjectProtocol?
 
     /// `translateRichMessageId`: the received rich message `inputText` is the page of. Translating it without emojify or
     /// a style then goes by id through `messages.translateRichMessage`, as the chat's automatic translation and Android
@@ -2592,6 +2579,11 @@ public class TextProcessingScreen: ViewControllerComponentContainer {
         translateChat: ((String) -> Void)?
     ) async {
         self.context = context
+        if case .translate = mode {
+            self.isTranslateOnly = true
+        } else {
+            self.isTranslateOnly = false
+        }
         
         let rawStyles = await context.engine.messages.composeAIMessageStyles().get()
         var styles: [Style] = []
@@ -2692,6 +2684,23 @@ public class TextProcessingScreen: ViewControllerComponentContainer {
         self.statusBar.statusBarStyle = .Ignore
         self.navigationPresentation = .flatModal
         self.blocksBackgroundWhenInOverlay = true
+
+        let accountId = context.account.id
+        let isTranslateOnly = self.isTranslateOnly
+        self.fdbFlagsObserver = NotificationCenter.default.addObserver(forName: FdbFeatureFlags.didUpdateNotification, object: nil, queue: .main) { [weak self] _ in
+            guard let self else {
+                return
+            }
+            let flags = FdbFeatureFlags.shared.snapshot(for: accountId)
+            let allowed = isTranslateOnly ? flags.allowMessageTranslate : flags.effectiveAiComposeEnabled
+            if !allowed {
+                if self.isNodeLoaded {
+                    self.dismissAnimated()
+                } else {
+                    self.dismiss()
+                }
+            }
+        }
     }
 
     required public init(coder aDecoder: NSCoder) {
@@ -2699,11 +2708,26 @@ public class TextProcessingScreen: ViewControllerComponentContainer {
     }
 
     deinit {
+        if let fdbFlagsObserver = self.fdbFlagsObserver {
+            NotificationCenter.default.removeObserver(fdbFlagsObserver)
+        }
+    }
+
+    public override func viewDidAppear(_ animated: Bool) {
+        super.viewDidAppear(animated)
+
+        let flags = FdbFeatureFlags.shared.snapshot(for: self.context.account.id)
+        let allowed = self.isTranslateOnly ? flags.allowMessageTranslate : flags.effectiveAiComposeEnabled
+        if !allowed {
+            self.dismissAnimated()
+        }
     }
 
     public func dismissAnimated() {
         if let view = self.node.hostView.findTaggedView(tag: ResizableSheetComponent<ViewControllerComponentContainer.Environment>.View.Tag()) as? ResizableSheetComponent<ViewControllerComponentContainer.Environment>.View {
             view.dismissAnimated()
+        } else {
+            self.dismiss()
         }
     }
 }

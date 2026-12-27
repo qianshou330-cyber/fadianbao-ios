@@ -220,7 +220,7 @@ private func profileChannelEditFacts(data: PeerInfoScreenData, channel: Telegram
         canChangeInfo: channel.hasPermission(.changeInfo),
         adminCanInviteUsers: channel.adminRights?.rights.contains(.canInviteUsers) == true,
         canBanMembers: channel.hasPermission(.banMembers),
-        canManageWelcomeMessages: channel.hasPermission(.manageWelcomeMessages),
+        canManageWelcomeMessages: FdbFeatureFlags.shared.snapshot(for: context.account.id).allowWelcomeMessages && channel.hasPermission(.manageWelcomeMessages),
         canViewStats: cachedData?.flags.contains(.canViewStats) ?? false,
         inviteCount: data.invitations.map { Int($0.count) } ?? 0,
         welcomeText: data.firstWelcomeMessageText,

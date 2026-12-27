@@ -64,8 +64,9 @@ final class ProfileScreenComponent: Component {
     let storyState: PeerExpiringStoryListContext.State?
     /// The initial data's mark files (`ProfileScreenInitialData.markFiles`): the header keeps them for its first layout.
     let markFiles: [Int64: TelegramMediaFile]
+    let fdbFlagsRevision: Int
 
-    init(context: AccountContext, peerId: EnginePeer.Id, isOpenedFromChat: Bool, data: PeerInfoScreenData?, presentationData: PresentationData, isContactForced: Bool, reaction: ProfileReactionState?, callEntries: [ProfileCallEntry], accountIsFromUS: Bool, translationSettings: TranslationSettings, storyListContext: PeerExpiringStoryListContext?, storyState: PeerExpiringStoryListContext.State?, markFiles: [Int64: TelegramMediaFile] = [:]) {
+    init(context: AccountContext, peerId: EnginePeer.Id, isOpenedFromChat: Bool, data: PeerInfoScreenData?, presentationData: PresentationData, isContactForced: Bool, reaction: ProfileReactionState?, callEntries: [ProfileCallEntry], accountIsFromUS: Bool, translationSettings: TranslationSettings, storyListContext: PeerExpiringStoryListContext?, storyState: PeerExpiringStoryListContext.State?, markFiles: [Int64: TelegramMediaFile] = [:], fdbFlagsRevision: Int = 0) {
         self.context = context
         self.peerId = peerId
         self.isOpenedFromChat = isOpenedFromChat
@@ -79,6 +80,7 @@ final class ProfileScreenComponent: Component {
         self.storyListContext = storyListContext
         self.storyState = storyState
         self.markFiles = markFiles
+        self.fdbFlagsRevision = fdbFlagsRevision
     }
 
     static func ==(lhs: ProfileScreenComponent, rhs: ProfileScreenComponent) -> Bool {
@@ -119,6 +121,9 @@ final class ProfileScreenComponent: Component {
             return false
         }
         if Set(lhs.markFiles.keys) != Set(rhs.markFiles.keys) {
+            return false
+        }
+        if lhs.fdbFlagsRevision != rhs.fdbFlagsRevision {
             return false
         }
         return true
@@ -3323,6 +3328,10 @@ final class ProfileScreenComponent: Component {
                 }
             case .channelDiscussion, .groupLinkedChannel:
                 if !fdbFlags.allowChannelComments {
+                    return nil
+                }
+            case .groupWelcomeMessages:
+                if !fdbFlags.allowWelcomeMessages {
                     return nil
                 }
             default:

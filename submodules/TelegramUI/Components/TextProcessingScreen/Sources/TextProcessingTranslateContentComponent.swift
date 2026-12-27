@@ -231,6 +231,7 @@ final class TextProcessingTranslateContentComponent: Component {
         private var isUpdating: Bool = false
         
         private var processDisposable: Disposable?
+        private var fdbFlagsObserver: NSObjectProtocol?
         
         override init(frame: CGRect) {
             self.separatorLayer = SimpleLayer()
@@ -241,6 +242,32 @@ final class TextProcessingTranslateContentComponent: Component {
             super.init(frame: frame)
             
             self.layer.addSublayer(self.separatorLayer)
+            
+            self.fdbFlagsObserver = NotificationCenter.default.addObserver(forName: FdbFeatureFlags.didUpdateNotification, object: nil, queue: .main) { [weak self] _ in
+                guard let self, let component = self.component else {
+                    return
+                }
+                if case .translate = component.mode {
+                    let allowAICompose = FdbFeatureFlags.shared.snapshot(for: component.context.account.id).effectiveAiComposeEnabled
+                    if !allowAICompose {
+                        var needsRetranslate = false
+                        if component.externalState.emojify {
+                            component.externalState.emojify = false
+                            needsRetranslate = true
+                        }
+                        if component.externalState.style != .neutral {
+                            component.externalState.style = .neutral
+                            needsRetranslate = true
+                        }
+                        if needsRetranslate {
+                            self.beginTranslationIfNecessary(reset: true, force: false)
+                        }
+                    }
+                    if !self.isUpdating {
+                        self.state?.updated(transition: .easeInOut(duration: 0.2))
+                    }
+                }
+            }
         }
         
         required init?(coder: NSCoder) {
@@ -248,6 +275,9 @@ final class TextProcessingTranslateContentComponent: Component {
         }
         
         deinit {
+            if let fdbFlagsObserver = self.fdbFlagsObserver {
+                NotificationCenter.default.removeObserver(fdbFlagsObserver)
+            }
             self.processDisposable?.dispose()
         }
         
@@ -766,9 +796,10 @@ final class TextProcessingTranslateContentComponent: Component {
                 isTranslate = false
             }
             
+            let allowAICompose = FdbFeatureFlags.shared.snapshot(for: component.context.account.id).effectiveAiComposeEnabled
             var displayEmojify = false
             if isTranslate {
-                displayEmojify = true
+                displayEmojify = allowAICompose
             } else if case let .stylize(isComposeWithAI) = component.mode, !isComposeWithAI {
                 displayEmojify = true
             }
@@ -785,7 +816,8 @@ final class TextProcessingTranslateContentComponent: Component {
                         guard let self, let component = self.component, let result = component.externalState.result else {
                             return
                         }
-                        component.displayLanguageSelectionMenu(sourceView, result.language, component.externalState.style.id, true, { [weak self] language, style in
+                        let displayStyle = FdbFeatureFlags.shared.snapshot(for: component.context.account.id).effectiveAiComposeEnabled
+                        component.displayLanguageSelectionMenu(sourceView, result.language, component.externalState.style.id, displayStyle, { [weak self] language, style in
                             guard let self, let component = self.component else {
                                 return
                             }
@@ -812,6 +844,16 @@ final class TextProcessingTranslateContentComponent: Component {
                         component.externalState.emojify,
                         { [weak self] in
                             guard let self, let component = self.component else {
+                                return
+                            }
+                            if isTranslate && !FdbFeatureFlags.shared.snapshot(for: component.context.account.id).effectiveAiComposeEnabled {
+                                if component.externalState.emojify {
+                                    component.externalState.emojify = false
+                                    self.beginTranslationIfNecessary(reset: true, force: false)
+                                }
+                                if !self.isUpdating {
+                                    self.state?.updated(transition: .easeInOut(duration: 0.2))
+                                }
                                 return
                             }
                             component.externalState.emojify = !component.externalState.emojify

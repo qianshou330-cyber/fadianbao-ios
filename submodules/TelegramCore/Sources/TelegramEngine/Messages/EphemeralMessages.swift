@@ -481,6 +481,9 @@ private func performPreparedEphemeralMessageSend(account: Account, prepared: Pre
         flags |= (1 << 6)
     }
     if prepared.isWelcomeTemplate {
+        if !FdbFeatureFlags.shared.snapshot(for: account.id).allowWelcomeMessages {
+            return failPendingEphemeralMessage(account: account, peerId: prepared.peerId, localId: prepared.localId, randomId: prepared.randomId)
+        }
         flags |= (1 << 7)
     }
 
@@ -596,6 +599,9 @@ private func updateCachedWelcomeMessagesFlag(transaction: Transaction, peerId: P
 }
 
 func _internal_refreshWelcomeMessages(account: Account, peerId: PeerId) -> Signal<Void, NoError> {
+    if !FdbFeatureFlags.shared.snapshot(for: account.id).allowWelcomeMessages {
+        return .complete()
+    }
     return account.postbox.transaction { transaction -> Api.InputPeer? in
         return transaction.getPeer(peerId).flatMap(apiInputPeer)
     }
@@ -653,6 +659,9 @@ func _internal_refreshWelcomeMessages(account: Account, peerId: PeerId) -> Signa
 }
 
 func _internal_deleteAllWelcomeMessages(account: Account, peerId: PeerId) -> Signal<Void, NoError> {
+    if !FdbFeatureFlags.shared.snapshot(for: account.id).allowWelcomeMessages {
+        return .complete()
+    }
     return account.postbox.transaction { transaction -> Api.InputPeer? in
         return transaction.getPeer(peerId).flatMap(apiInputPeer)
     }

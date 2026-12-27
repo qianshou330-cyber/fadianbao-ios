@@ -13,7 +13,6 @@ import ChatInputDictation
 import TextFormat
 import GlassBackgroundComponent
 import AlertComponent
-import PremiumAlertController
 
 /// "Always use in this chat" (the AI Editor's switch): a message sent in the chat is rewritten with the saved parameters
 /// first, with a light going through the field and the plane in flight on the send button.
@@ -327,28 +326,17 @@ extension ChatTextInputPanelDictation {
         guard let panel = self.panel, let context = panel.context, let strings = panel.presentationInterfaceState?.strings else {
             return
         }
-        let alert = premiumAlertController(
+        let alert = AlertScreen(
             context: context,
+            configuration: AlertScreen.Configuration(actionAlignment: .vertical),
             title: strings.Chat_AlwaysUseAI_LimitTitle,
             text: strings.Chat_AlwaysUseAI_LimitText,
             actions: [
-                AlertScreen.Action(title: strings.Chat_AlwaysUseAI_LimitGetPremium, type: .default, action: { [weak panel] in
-                    // As the AI Editor does at its limit: the AI tools' page, then the subscription.
-                    var replaceImpl: ((ViewController) -> Void)?
-                    let controller = context.sharedContext.makePremiumDemoController(context: context, subject: .aiTools, forceDark: false, action: {
-                        let controller = context.sharedContext.makePremiumIntroController(context: context, source: .aiTools, forceDark: false, dismissed: nil)
-                        replaceImpl?(controller)
-                    }, dismissed: nil)
-                    replaceImpl = { [weak controller] c in
-                        controller?.replace(with: c)
-                    }
-                    panel?.interfaceInteraction?.getNavigationController()?.pushViewController(controller)
-                }),
+                AlertScreen.Action(title: strings.Common_OK, type: .default),
                 AlertScreen.Action(title: strings.Chat_SendMessageMenu_AIRewriteTurnOff, action: { [weak panel] in
                     panel?.turnOffAlwaysAI(noticeDelay: 0.3)
                 })
-            ],
-            actionAlignment: .vertical
+            ]
         )
         panel.interfaceInteraction?.presentController(alert, nil)
     }

@@ -402,7 +402,18 @@ public class ChatTextInputPanelNode: ChatInputPanelNode, ASEditableTextNodeDeleg
     
     private let hapticFeedback = HapticFeedback()
     
-    public var isAIEnabled: Bool = false
+    public var isAIEnabled: Bool = false {
+        didSet {
+            if self.isAIEnabled != oldValue {
+                self.dictationStorage?.updateLiveEnhanceAvailability(self.isAIEnabled)
+            }
+            if !self.isAIEnabled && oldValue {
+                self.dictationStorage?.cancelAISend()
+                self.dictationStorage?.dismissEnhance()
+                self.dictationStorage?.dismissAlwaysAINotice()
+            }
+        }
+    }
 
     /// A control floating over the panel (the dictation's Enhance control), in the panel: the chat lines its own
     /// floating buttons up with it.

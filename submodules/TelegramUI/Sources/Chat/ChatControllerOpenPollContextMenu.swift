@@ -181,7 +181,7 @@ extension ChatControllerImpl {
             
             if let addedByPeer, let date = pollOption.date {
                 var canRemove = false
-                if !poll.isClosed {
+                if !poll.isClosed && FdbFeatureFlags.shared.snapshot(for: self.context.account.id).allowPollExtensions {
                     if poll.isCreator {
                         canRemove = true
                     } else if addedByPeer.id == self.context.account.peerId {

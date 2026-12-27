@@ -56,7 +56,7 @@ final class ProfileMemberRowContent: ProfileInfoRowCustomContent {
     private var coloredTheme: (base: PresentationTheme, value: UIColor, label: UIColor, accent: UIColor, clearsBackground: Bool, theme: PresentationTheme)?
 
     /// Today's label: the rank, else Owner / Admin, else "Add rank" (accent) on the viewer's own row where allowed.
-    static func label(member: PeerInfoMember, enclosingPeer: EnginePeer, accountPeerId: EnginePeer.Id, strings: PresentationStrings, accentColor: UIColor, secondaryColor: UIColor) -> ItemListPeerItemLabel {
+    static func label(member: PeerInfoMember, enclosingPeer: EnginePeer, accountPeerId: EnginePeer.Id, accountId: AccountRecordId? = nil, strings: PresentationStrings, accentColor: UIColor, secondaryColor: UIColor) -> ItemListPeerItemLabel {
         var labelColor = secondaryColor
         var labelBackground = false
         let label: String?
@@ -77,7 +77,7 @@ final class ProfileMemberRowContent: ProfileInfoRowCustomContent {
                         canEditRank = true
                     }
                 }
-                if canEditRank {
+                if canEditRank && FdbFeatureFlags.shared.snapshot(for: accountId).allowMemberTags {
                     label = strings.GroupInfo_AddRank
                     labelColor = accentColor
                 } else {
@@ -136,7 +136,7 @@ final class ProfileMemberRowContent: ProfileInfoRowCustomContent {
         if let badge = state.badge {
             return "\(name), \(badge)"
         }
-        if case let .text(text, _, _, _) = ProfileMemberRowContent.label(member: state.member, enclosingPeer: state.enclosingPeer, accountPeerId: state.context.account.peerId, strings: state.presentationData.strings, accentColor: .clear, secondaryColor: .clear) {
+        if case let .text(text, _, _, _) = ProfileMemberRowContent.label(member: state.member, enclosingPeer: state.enclosingPeer, accountPeerId: state.context.account.peerId, accountId: state.context.account.id, strings: state.presentationData.strings, accentColor: .clear, secondaryColor: .clear) {
             return "\(name), \(text)"
         }
         return name
@@ -164,7 +164,7 @@ final class ProfileMemberRowContent: ProfileInfoRowCustomContent {
                 presentationData = presentationData.withUpdated(theme: colored)
             }
         }
-        let label = ProfileMemberRowContent.label(member: state.member, enclosingPeer: state.enclosingPeer, accountPeerId: state.context.account.peerId, strings: presentationData.strings, accentColor: presentationData.theme.list.itemAccentColor, secondaryColor: presentationData.theme.list.itemSecondaryTextColor)
+        let label = ProfileMemberRowContent.label(member: state.member, enclosingPeer: state.enclosingPeer, accountPeerId: state.context.account.peerId, accountId: state.context.account.id, strings: presentationData.strings, accentColor: presentationData.theme.list.itemAccentColor, secondaryColor: presentationData.theme.list.itemSecondaryTextColor)
         var height: ItemListPeerItemHeight = .peerList
         var text: ItemListPeerItemText = .presence
         var synchronousLoads = false

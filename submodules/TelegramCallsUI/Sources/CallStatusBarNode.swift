@@ -198,6 +198,7 @@ public class CallStatusBarNodeImpl: CallStatusBarNode {
     private var messagesState: GroupCallMessagesContext.State?
     private let messagesStateDisposable = MetaDisposable()
     private var currentMessageId: GroupCallMessagesContext.Message.Id?
+    private var fdbFlagsObserver: NSObjectProtocol?
     
     private let hierarchyTrackingNode: HierarchyTrackingNode
     private var isCurrentlyInHierarchy = true
@@ -235,9 +236,16 @@ public class CallStatusBarNodeImpl: CallStatusBarNode {
                 }
             }
         }
+        
+        self.fdbFlagsObserver = NotificationCenter.default.addObserver(forName: FdbFeatureFlags.didUpdateNotification, object: nil, queue: .main) { [weak self] _ in
+            self?.update()
+        }
     }
     
     deinit {
+        if let fdbFlagsObserver = self.fdbFlagsObserver {
+            NotificationCenter.default.removeObserver(fdbFlagsObserver)
+        }
         self.presentationDataDisposable.dispose()
         self.audioLevelDisposable.dispose()
         self.stateDisposable.dispose()
@@ -581,7 +589,7 @@ public class CallStatusBarNodeImpl: CallStatusBarNode {
         
         var isDisplayingMessage = false
         let componentTransition: ComponentTransition = .easeInOut(duration: 0.25)
-        if case let .groupCall(_, account, call) = self.currentContent, let message = self.messagesState?.messages.last(where: { $0.author?.id != account.peerId }), let author = message.author, let groupCall = call as? PresentationGroupCallImpl {
+        if case let .groupCall(_, account, call) = self.currentContent, FdbFeatureFlags.shared.snapshot(for: account.id).allowGroupCallComments, let message = self.messagesState?.messages.last(where: { $0.author?.id != account.peerId }), let author = message.author, let groupCall = call as? PresentationGroupCallImpl {
             if self.currentMessageId != message.id {
                 self.currentMessageId = message.id
                 

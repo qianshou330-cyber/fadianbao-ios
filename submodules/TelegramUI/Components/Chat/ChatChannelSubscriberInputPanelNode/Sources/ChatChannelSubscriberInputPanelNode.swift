@@ -529,10 +529,10 @@ public final class ChatChannelSubscriberInputPanelNode: ChatInputPanelNode {
                     } else if let group = peer as? TelegramGroup, !group.hasBannedPermission(.banEditRank) {
                         canEditRank = true
                     }
-                    if canEditRank {
+                    if canEditRank && FdbFeatureFlags.shared.snapshot(for: context.account.id).allowMemberTags {
                         let presentationData = context.sharedContext.currentPresentationData.with { $0 }
                         let controller = UndoOverlayController(presentationData: presentationData, content: .actionSucceeded(title: nil, text: presentationData.strings.Chat_JoinedGroup_Text, cancel: presentationData.strings.Chat_JoinedGroup_AddTag, destructive: false), elevatedLayout: true, action: { action in
-                            if case .undo = action {
+                            if case .undo = action, FdbFeatureFlags.shared.snapshot(for: context.account.id).allowMemberTags {
                                 let tagController = context.sharedContext.makeChatCustomRankSetupScreen(context: context, peerId: peer.id, participantId: context.account.peerId, rank: nil, role: .member)
                                 self.interfaceInteraction?.getNavigationController()?.pushViewController(tagController)
                             }

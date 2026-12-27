@@ -352,6 +352,7 @@ final class VideoChatScreenComponent: Component {
         var callState: PresentationGroupCallState?
         var stateDisposable: Disposable?
         var conferenceCallStateDisposable: Disposable?
+        private var fdbFlagsObserver: NSObjectProtocol?
         
         var audioOutputState: ([AudioSessionOutput], AudioSessionOutput?)?
         var audioOutputStateDisposable: Disposable?
@@ -418,6 +419,19 @@ final class VideoChatScreenComponent: Component {
             self.addGestureRecognizer(panGestureRecognizer)
             
             self.verticalPanState = PanState(fraction: 1.0, scrollView: nil)
+            
+            self.fdbFlagsObserver = NotificationCenter.default.addObserver(forName: FdbFeatureFlags.didUpdateNotification, object: nil, queue: .main) { [weak self] _ in
+                guard let self else {
+                    return
+                }
+                let allowComments = self.currentCall.map { FdbFeatureFlags.shared.snapshot(for: $0.accountContext.account.id).allowGroupCallComments } ?? true
+                if !allowComments && self.inputPanelIsActive {
+                    self.deactivateInput()
+                }
+                if !self.isUpdating {
+                    self.state?.updated(transition: .spring(duration: 0.4))
+                }
+            }
         }
         
         required init?(coder: NSCoder) {
@@ -425,6 +439,9 @@ final class VideoChatScreenComponent: Component {
         }
         
         deinit {
+            if let fdbFlagsObserver = self.fdbFlagsObserver {
+                NotificationCenter.default.removeObserver(fdbFlagsObserver)
+            }
             self.stateDisposable?.dispose()
             self.membersDisposable?.dispose()
             self.invitedPeersDisposable?.dispose()
@@ -1100,7 +1117,8 @@ final class VideoChatScreenComponent: Component {
         }
         
         private func onMessagePressed() {
-            if let callState = self.callState, callState.messagesAreEnabled {
+            let allowComments = self.currentCall.map { FdbFeatureFlags.shared.snapshot(for: $0.accountContext.account.id).allowGroupCallComments } ?? true
+            if allowComments, let callState = self.callState, callState.messagesAreEnabled {
                 self.inputPanelIsActive = true
                 self.state?.updated()
                 self.activateInput()
@@ -1233,6 +1251,7 @@ final class VideoChatScreenComponent: Component {
                 EngineDataList((conferenceSource as! PresentationCallImpl).pendingInviteToConferencePeerIds.map { TelegramEngine.EngineData.Item.Peer.Peer(id: $0.id) })
             )
             
+            let accountId = conferenceSource.context.account.id
             let accountPeerId = conferenceSource.context.account.peerId
             let conferenceSourcePeerId = conferenceSource.peerId
             
@@ -1258,7 +1277,7 @@ final class VideoChatScreenComponent: Component {
                     adminIds: Set([accountPeerId, conferenceSourcePeerId]),
                     muteState: isMuted ? GroupCallParticipantsContext.Participant.MuteState(canUnmute: true, mutedByYou: true) : nil,
                     defaultParticipantMuteState: nil,
-                    messagesAreEnabled: true,
+                    messagesAreEnabled: FdbFeatureFlags.shared.snapshot(for: accountId).allowGroupCallComments,
                     canEnableMessages: false,
                     sendPaidMessageStars: nil,
                     recordingStartTimestamp: nil,
@@ -1486,6 +1505,10 @@ final class VideoChatScreenComponent: Component {
                 return
             }
             guard case let .group(groupCall) = self.currentCall, let call = groupCall as? PresentationGroupCallImpl else {
+                return
+            }
+            guard FdbFeatureFlags.shared.snapshot(for: call.accountContext.account.id).allowGroupCallComments else {
+                self.deactivateInput()
                 return
             }
             
@@ -1805,6 +1828,9 @@ final class VideoChatScreenComponent: Component {
                         }
                         if self.callState != callState {
                             self.callState = callState
+                            if !callState.messagesAreEnabled && self.inputPanelIsActive {
+                                self.deactivateInput()
+                            }
                             
                             if !self.isUpdating {
                                 self.state?.updated(transition: .spring(duration: 0.4))
@@ -2784,7 +2810,8 @@ final class VideoChatScreenComponent: Component {
                 }
             }
             
-            if let callState = self.callState, !callState.messagesAreEnabled {
+            let allowComments = FdbFeatureFlags.shared.snapshot(for: call.accountContext.account.id).allowGroupCallComments
+            if !allowComments || (self.callState?.messagesAreEnabled == false) {
                 if let _ = self.inviteLinks {
                     messageButtonContent = .share
                 } else {
@@ -3500,7 +3527,18 @@ final class VideoChatScreenComponent: Component {
             
             var inputPanelBottomInset: CGFloat = 0.0
             var inputPanelSize: CGSize = .zero
-            if self.inputPanelIsActive {
+            if self.inputPanelIsActive && !allowComments {
+                self.inputPanelIsActive = false
+                self.currentInputMode = .text
+                if hasFirstResponder(self) {
+                    if let view = self.inputPanel.view as? MessageInputPanelComponent.View, view.isActive {
+                        view.deactivateInput(force: true)
+                    } else {
+                        self.endEditing(true)
+                    }
+                }
+            }
+            if self.inputPanelIsActive && allowComments {
                 if self.inputDimView.superview == nil {
                     self.inputDimView.backgroundColor = UIColor(rgb: 0x000000, alpha: 0.4)
                     self.inputDimView.addTarget(self, action: #selector(self.deactivateInput), for: .touchUpInside)
@@ -3814,7 +3852,7 @@ final class VideoChatScreenComponent: Component {
                 effectiveDisplayReactions = true
             }
             
-            if let reactionContextNode = self.reactionContextNode, self.willDismissReactionContextNode !== reactionContextNode, (reactionContextNode.isReactionSearchActive && !reactionContextNode.isAnimatingOutToReaction && !reactionContextNode.isAnimatingOut) {
+            if allowComments, let reactionContextNode = self.reactionContextNode, self.willDismissReactionContextNode !== reactionContextNode, (reactionContextNode.isReactionSearchActive && !reactionContextNode.isAnimatingOutToReaction && !reactionContextNode.isAnimatingOut) {
                 effectiveDisplayReactions = true
             }
             
@@ -3963,6 +4001,9 @@ final class VideoChatScreenComponent: Component {
                             guard case let .group(groupCall) = self.currentCall, let call = groupCall as? PresentationGroupCallImpl else {
                                 return
                             }
+                            guard FdbFeatureFlags.shared.snapshot(for: call.accountContext.account.id).allowGroupCallComments else {
+                                return
+                            }
                             call.sendMessage(fromId: nil, isAdmin: false, text: text, entities: entities, paidStars: nil)
                         })
                     }
@@ -4050,7 +4091,7 @@ final class VideoChatScreenComponent: Component {
             }
             
             var messageItems: [MessageListComponent.Item] = []
-            if let messagesState = self.messagesState {
+            if allowComments, let messagesState = self.messagesState {
                 for message in messagesState.messages.reversed() {
                     guard let author = message.author else {
                         continue

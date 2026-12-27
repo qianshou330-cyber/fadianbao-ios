@@ -1815,6 +1815,9 @@ func openResolvedUrlImpl(
                 navigationController?.pushViewController(controller)
             }
         case let .textStyle(style, initialPreview):
+            guard FdbFeatureFlags.shared.snapshot(for: context.account.id).effectiveAiComposeEnabled else {
+                return
+            }
             Task { @MainActor in
                 var authorPeer: EnginePeer?
                 if let authorId = style.authorId {
