@@ -123,6 +123,19 @@ private final class ChatMessageBubbleClippingNode: ASDisplayNode {
     }
 }
 
+private func chatMessageItemFirstFailedMessage(_ item: ChatMessageItem) -> Message? {
+    let timestamp = item.context.account.network.getApproximateRemoteTimestamp()
+    switch item.content {
+    case let .message(message, _, _, _, _):
+        return message.effectivelyFailed(timestamp: timestamp) ? message : nil
+    case let .group(messages):
+        if let failed = messages.first(where: { $0.0.flags.contains(.Failed) })?.0 {
+            return failed
+        }
+        return messages.first(where: { $0.0.effectivelyFailed(timestamp: timestamp) })?.0
+    }
+}
+
 private func contentNodeMessagesAndClassesForItem(_ item: ChatMessageItem) -> ([(Message, AnyClass, ChatMessageEntryAttributes, BubbleItemAttributes)], Bool, Bool, Bool) {
     var result: [(Message, AnyClass, ChatMessageEntryAttributes, BubbleItemAttributes)] = []
     var skipText = false
@@ -2076,7 +2089,7 @@ public class ChatMessageBubbleItemNode: ChatMessageItemView, ChatMessagePreviewI
             avatarInset = 0.0
         }
         
-        let isFailed = item.content.firstMessage.effectivelyFailed(timestamp: item.context.account.network.getApproximateRemoteTimestamp())
+        let isFailed = chatMessageItemFirstFailedMessage(item) != nil
 
         // Resolved here rather than at its point of use below, because allowFullWidth and
         // needsShareButton are both consumed before the bubble width is computed. The function
@@ -4578,7 +4591,7 @@ public class ChatMessageBubbleItemNode: ChatMessageItemView, ChatMessagePreviewI
         strongSelf.updateAttachedAvatarNodeIsHidden(isHidden: isSidePanelOpen, transition: animation.transition)
         strongSelf.updateAttachedDateHeader(hasDate: inputParams.dateHeaderAtBottom.hasDate, hasPeer: inputParams.dateHeaderAtBottom.hasTopic)
         
-        let isFailed = item.content.firstMessage.effectivelyFailed(timestamp: item.context.account.network.getApproximateRemoteTimestamp())
+        let isFailed = chatMessageItemFirstFailedMessage(item) != nil
         if isFailed {
             let deliveryFailedNode: ChatMessageDeliveryFailedNode
             var isAppearing = false
@@ -4588,7 +4601,8 @@ public class ChatMessageBubbleItemNode: ChatMessageItemView, ChatMessagePreviewI
                 isAppearing = true
                 deliveryFailedNode = ChatMessageDeliveryFailedNode(tapped: { [weak strongSelf] in
                     if let item = strongSelf?.item {
-                        item.controllerInteraction.requestRedeliveryOfFailedMessages(item.content.firstMessage.id)
+                        let failedMessage = chatMessageItemFirstFailedMessage(item) ?? item.content.firstMessage
+                        item.controllerInteraction.requestRedeliveryOfFailedMessages(failedMessage.id)
                     }
                 })
                 strongSelf.deliveryFailedNode = deliveryFailedNode

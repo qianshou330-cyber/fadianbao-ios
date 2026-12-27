@@ -33,10 +33,27 @@ final class ChatMediaSendPlanTests: XCTestCase {
     }
 
     func testGroupKeyRegenerationIsEagerAfterTenth() {
-        var calls = 0
-        let result = plan(Array(repeating: item(), count: 10), global(), onMakeKey: { calls += 1 })
-        XCTAssertEqual(Set(result.compactMap { $0.groupingKey }), [1])
-        XCTAssertEqual(calls, 2)
+        var callsForTen = 0
+        let tenResult = plan(Array(repeating: item(), count: 10), global(), onMakeKey: { callsForTen += 1 })
+        XCTAssertEqual(Set(tenResult.compactMap { $0.groupingKey }), [1])
+        XCTAssertEqual(callsForTen, 1)
+
+        var callsForTwelve = 0
+        let twelveResult = plan(Array(repeating: item(), count: 12), global(), onMakeKey: { callsForTwelve += 1 })
+        XCTAssertEqual(twelveResult.map { $0.groupingKey }, Array(repeating: Optional(Int64(1)), count: 10) + [2, 2])
+        XCTAssertEqual(callsForTwelve, 2)
+    }
+
+    func testElevenItemsAvoidSingletonGroup() {
+        var callsForEleven = 0
+        let eleven = plan(Array(repeating: item(), count: 11), global(), onMakeKey: { callsForEleven += 1 })
+        XCTAssertEqual(eleven.map { $0.groupingKey }, Array(repeating: Optional(Int64(1)), count: 10) + [nil])
+        XCTAssertEqual(callsForEleven, 1)
+
+        var callsForTwentyOne = 0
+        let twentyOne = plan(Array(repeating: item(), count: 21), global(), onMakeKey: { callsForTwentyOne += 1 })
+        XCTAssertEqual(twentyOne.map { $0.groupingKey }, Array(repeating: Optional(Int64(1)), count: 10) + Array(repeating: Optional(Int64(2)), count: 10) + [nil])
+        XCTAssertEqual(callsForTwentyOne, 2)
     }
 
     func testSingleItemNoKey() {
@@ -67,7 +84,10 @@ final class ChatMediaSendPlanTests: XCTestCase {
         XCTAssertFalse(item(gif: true).isAnimation)
 
         let many = plan((0 ..< 12).map { item(gif: $0 == 3) }, global())
-        XCTAssertEqual(many.map { $0.groupingKey }, [1, 1, 1, nil, 1, 1, 1, 1, 1, 1, 2, 2])
+        XCTAssertEqual(many.map { $0.groupingKey }, [1, 1, 1, nil, 1, 1, 1, 1, 1, 1, 1, nil])
+
+        let thirteenWithGif = plan((0 ..< 13).map { item(gif: $0 == 3) }, global())
+        XCTAssertEqual(thirteenWithGif.map { $0.groupingKey }, [1, 1, 1, nil, 1, 1, 1, 1, 1, 1, 1, 2, 2])
 
         let forced = plan([item(gif: true), item(), item()], global(forced: "F"))
         XCTAssertEqual(forced.map { $0.caption?.string }, ["F", nil, nil])
@@ -77,7 +97,23 @@ final class ChatMediaSendPlanTests: XCTestCase {
 
     func testGifCountsTowardAlbumOfTenLikeLegacy() {
         let result = plan([item(gif: true)] + Array(repeating: item(), count: 10), global())
-        XCTAssertEqual(result.map { $0.groupingKey }, [nil] + Array(repeating: Optional(Int64(1)), count: 9) + [2])
+        XCTAssertEqual(result.map { $0.groupingKey }, [nil] + Array(repeating: Optional(Int64(1)), count: 10))
+    }
+
+    func testMixedGifAndPhotosNeverEmitSingletonGroup() {
+        let nineGifsTwoPhotos = plan(Array(repeating: item(gif: true), count: 9) + Array(repeating: item(), count: 2), global())
+        let nineNils: [Int64?] = Array(repeating: nil, count: 9)
+        XCTAssertEqual(nineGifsTwoPhotos.map { $0.groupingKey }, nineNils + [1, 1])
+
+        let photoNineGifsPhoto = plan([item()] + Array(repeating: item(gif: true), count: 9) + [item()], global())
+        XCTAssertEqual(photoNineGifsPhoto.map { $0.groupingKey }, [1] + nineNils + [1])
+
+        let tenPhotosNineGifsPhoto = plan(Array(repeating: item(), count: 10) + Array(repeating: item(gif: true), count: 9) + [item()], global())
+        let tenOnes: [Int64?] = Array(repeating: 1, count: 10)
+        XCTAssertEqual(tenPhotosNineGifsPhoto.map { $0.groupingKey }, tenOnes + nineNils + [nil])
+
+        let singlePhotoAndGif = plan([item(), item(gif: true)], global())
+        XCTAssertEqual(singlePhotoAndGif.map { $0.groupingKey }, [nil, nil])
     }
 
     func testAnimatedPaintingDisablesGrouping() {

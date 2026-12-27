@@ -86,8 +86,15 @@ public func chatMediaSendPlan(items: [ChatMediaSendItemOptions], global: ChatMed
         }
     }
 
+    var remainingGroupable = 0
+    for (index, item) in items.enumerated() {
+        if timers[index] == nil && !item.excludedFromGrouping {
+            remainingGroupable += 1
+        }
+    }
+
     var groupingKey: Int64?
-    if grouping && items.count > 1 {
+    if grouping && remainingGroupable > 1 {
         groupingKey = makeGroupingKey()
     }
 
@@ -105,12 +112,15 @@ public func chatMediaSendPlan(items: [ChatMediaSendItemOptions], global: ChatMed
             }
         }
 
-        result.append(ChatMediaSendPlannedItem(index: index, caption: caption, groupingKey: timers[index] == nil && !item.excludedFromGrouping ? groupingKey : nil, timer: timers[index], spoiler: item.spoiler, price: price))
-
-        counter += 1
-        if groupingKey != nil && counter == 10 {
-            counter = 0
-            groupingKey = makeGroupingKey()
+        let isGroupable = timers[index] == nil && !item.excludedFromGrouping
+        result.append(ChatMediaSendPlannedItem(index: index, caption: caption, groupingKey: isGroupable ? groupingKey : nil, timer: timers[index], spoiler: item.spoiler, price: price))
+        if isGroupable {
+            remainingGroupable -= 1
+            counter += 1
+            if groupingKey != nil && counter >= 10 {
+                counter = 0
+                groupingKey = remainingGroupable > 1 ? makeGroupingKey() : nil
+            }
         }
     }
     return result

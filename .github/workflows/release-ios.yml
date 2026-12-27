@@ -4,13 +4,13 @@ on:
   workflow_dispatch:
     inputs:
       version:
-        description: "Release version (e.g. 4.0.27)"
+        description: "Release version (e.g. 4.0.28)"
         required: false
-        default: "4.0.27"
+        default: "4.0.28"
       build_number:
-        description: "Numeric build number (e.g. 4000027)"
+        description: "Numeric build number (e.g. 4000028)"
         required: false
-        default: "4000027"
+        default: "4000028"
       publish_release:
         description: "Publish GitHub Release with unsigned arm64 IPA and SHA256SUMS"
         type: boolean
@@ -70,8 +70,8 @@ jobs:
           FDB_MTPROTO_PORT: ${{ secrets.FDB_MTPROTO_PORT }}
           FDB_PUBLIC_BASE_URL: ${{ secrets.FDB_PUBLIC_BASE_URL }}
           FDB_RSA_PUBKEY_PEM: ${{ secrets.FDB_RSA_PUBKEY_PEM }}
-          FDB_APP_VERSION: ${{ inputs.version || '4.0.27' }}
-          FDB_VERSION_CODE: ${{ inputs.build_number || '4000027' }}
+          FDB_APP_VERSION: ${{ inputs.version || '4.0.28' }}
+          FDB_VERSION_CODE: ${{ inputs.build_number || '4000028' }}
         run: |
           set -e
           cd /Users/Shared/fadianbao-ios
@@ -600,9 +600,9 @@ jobs:
             "- **应用标识**：\`com.fadianbao.im\`（发电报 · 仅注册 \`fdb://\` 协议，与官方 Telegram 零冲突共存）" \
             "- **架构**：原生 Swift/ObjC \`arm64\`（\`${FDB_IPA_SUFFIX}\` 纯净单主包 IPA，已彻底清除主程序与 6 个 Framework 的 Mach-O \`LC_CODE_SIGNATURE\`、\`_CodeSignature\` 与占位 \`embedded.mobileprovision\`，并通过 CI \`com.resign.gate.test\` 7/7 递归重签名严格验签门禁）" \
             "- **核心升级特性 (${TAG})**：" \
-            "  - **主发送链路与核心总控 100% 闭环加固 (Round 28)**：统一收口键盘发送、语音/视频录制与 Core \`enqueueMessages\` 兜底校验（全媒体类型、收藏夹、转发、链接预览剥离、阅后即焚、位置/名片、快捷回复、陌生人私聊）；封堵未登录/已登录与 VoIP 自定义代理启动与动态撤销绕过；封堵 Mini App 文件下载/保存与 \`invokeCustomMethod\` 锁定及错误回调；补齐消息置顶/取消置顶、日期定时提醒、\`ShareScreen .mapMedia\`、待办清单 Core RPC、云端草稿清理入口及登录后首帧 AppConfiguration 预填充；全部 51 处 \`isCopyProtected(accountId:)\` 强制传入具体账号 ID" \
-            "  - **实时撤销与零商业化订阅全熔断**：新增 \`FdbFeatureFlags.didUpdateNotification\` 实时撤销监听（关闭 \`allowGroupCall\` 立即离会、关闭 \`allowScreenShare\` 立即断流、关闭 \`allowMiniApps\` 自动关闭 Mini App）；彻底熔断 \`PremiumIntroScreen\` / \`PremiumDemoScreen\` / \`PremiumLimitScreen\` 与 \`web_app_open_invoice\` 为纯净中文提示弹窗，覆盖全部 144 处入口零 IAP 付费墙" \
-            "  - **中国内地地图与定位体验深度精修**：补齐 \`NSLocationAlwaysAndWhenInUseUsageDescription\` 实时位置权限描述；修复拒权页黑屏遮罩与悬浮按钮交互；内置离线 WGS-84 → GCJ-02/BD-09 坐标纠偏，原生接入高德/百度/腾讯地图外部导航并清除 \`telegram://\` 回调与 \`telegram_*\` 导出文件名残留；在设置页及 1v1 \`/\` 入口直达「快捷回复」管理；修复 \`WebAppUtils\` IPv6 URL 误编码与 \`MapResources\` 快照完成泄露" \
+            "  - **收藏夹超 10 项图+视频混发与重发状态反转专项根治 (Stage 1)**：\`PendingMessageManager\` 新增 \`failPendingGroup\` 原子取消并标红同组全部成员且立即唤醒后续批次，统一 \`updateWaitingUploads\` 复用 \`beginUploadingMessage\` 消除吞错死锁与状态更新错位" \
+            "  - **超 10 项相册切片、串行依赖链与稳定提交加固**：修复 \`ChatMediaSendPlan\`、\`TGMediaAssetsController\`（含剪贴板路径重复 \`i++\`）与 \`ChatControllerOpenAttachmentMenu\` 文件/音频/iCloud 选单余 1 项误建单元素相册及 \`% 10\` 切片缺陷；\`PendingMessageManager\` 按 \`messageId\` 稳定排序、单元素相册自动降级单条 \`sendMedia\` 并为 \`sendMultiMedia\` 补齐 \`PendingMessageRequestDependencyTag\` 串行依赖" \
+            "  - **失败相册整组感知、独立重发与直传 4xx 自动回退**：\`resendMessages\` 为重发分组铸造全新 \`localGroupingKey\`（单项置空），UI 气泡与 \`ChatMessageItemImpl\` 检测组内任意失败成员并传递真实失败消息 ID 匹配 Postbox 重发查询，禁止失败本地消息粘连已上云相册，删除失败相册同步清理整组；直传产物遭 \`messages.uploadMedia\` 4xx 拒绝时自动清除缓存并单次回退标准 MTProto 分片重传" \
             "  - **商业红线全绿坚守**：保持单主包 \`0 .appex\`、仅注册 \`fdb://\` 协议、\`NSAllowsArbitraryLoads=false\`、4 类 \`PrivacyInfo.xcprivacy\` 完整声明、Swift 6 严格并发 \`-warnings-as-errors\` 零告警与 7/7 重签名门禁" \
             "- **安装包体积**：${SIZE}" \
             "- **SHA-256**：\`${SHA}\`" \
@@ -668,8 +668,8 @@ jobs:
           FDB_MTPROTO_PORT: ${{ secrets.FDB_MTPROTO_PORT }}
           FDB_PUBLIC_BASE_URL: ${{ secrets.FDB_PUBLIC_BASE_URL }}
           FDB_RSA_PUBKEY_PEM: ${{ secrets.FDB_RSA_PUBKEY_PEM }}
-          FDB_APP_VERSION: ${{ inputs.version || '4.0.27' }}
-          FDB_VERSION_CODE: ${{ inputs.build_number || '4000027' }}
+          FDB_APP_VERSION: ${{ inputs.version || '4.0.28' }}
+          FDB_VERSION_CODE: ${{ inputs.build_number || '4000028' }}
         run: |
           set -e
           cd /Users/Shared/fadianbao-ios-sim
@@ -1319,7 +1319,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: ios-v${{ env.APP_VERSION || inputs.version || '4.0.27' }}-screenshots
+          name: ios-v${{ env.APP_VERSION || inputs.version || '4.0.28' }}-screenshots
           path: /Users/Shared/fdb-ios-screenshots/*.png
           retention-days: 30
           if-no-files-found: warn

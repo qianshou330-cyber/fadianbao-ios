@@ -872,6 +872,34 @@ public func resendMessages(account: Account, messageIds: [MessageId]) -> Signal<
                 }
             }
             
+            var groupingKeyCounts: [Int64: Int] = [:]
+            for id in ids {
+                if let message = transaction.getMessage(id), !message.flags.contains(.Incoming) {
+                    var isForward = false
+                    for attribute in message.attributes {
+                        if attribute is ForwardSourceInfoAttribute {
+                            isForward = true
+                            break
+                        }
+                    }
+                    if !isForward, let groupingKey = message.groupingKey {
+                        groupingKeyCounts[groupingKey, default: 0] += 1
+                    }
+                }
+            }
+            var usedGroupingKeys = Set<Int64>(groupingKeyCounts.keys)
+            var newGroupingKeyByOldKey: [Int64: Int64] = [:]
+            for (oldKey, count) in groupingKeyCounts {
+                if count > 1 {
+                    var freshKey = Int64.random(in: Int64.min ... Int64.max)
+                    while freshKey == 0 || usedGroupingKeys.contains(freshKey) {
+                        freshKey = Int64.random(in: Int64.min ... Int64.max)
+                    }
+                    usedGroupingKeys.insert(freshKey)
+                    newGroupingKeyByOldKey[oldKey] = freshKey
+                }
+            }
+
             var messages: [EnqueueMessage] = []
             for id in ids {
                 if let message = transaction.getMessage(id), !message.flags.contains(.Incoming) {
@@ -904,7 +932,8 @@ public func resendMessages(account: Account, messageIds: [MessageId]) -> Signal<
                     if let forwardSource = forwardSource {
                         messages.append(.forward(source: forwardSource, threadId: nil, grouping: .auto, attributes: filteredAttributes, correlationId: nil))
                     } else {
-                        messages.append(.message(text: message.text, attributes: filteredAttributes, inlineStickers: [:], mediaReference: message.media.first.flatMap(AnyMediaReference.standalone), threadId: message.threadId, replyToMessageId: replyToMessageId, replyToStoryId: replyToStoryId, localGroupingKey: message.groupingKey, correlationId: nil, bubbleUpEmojiOrStickersets: bubbleUpEmojiOrStickersets))
+                        let localGroupingKey = message.groupingKey.flatMap { newGroupingKeyByOldKey[$0] }
+                        messages.append(.message(text: message.text, attributes: filteredAttributes, inlineStickers: [:], mediaReference: message.media.first.flatMap(AnyMediaReference.standalone), threadId: message.threadId, replyToMessageId: replyToMessageId, replyToStoryId: replyToStoryId, localGroupingKey: localGroupingKey, correlationId: nil, bubbleUpEmojiOrStickersets: bubbleUpEmojiOrStickersets))
                     }
                 }
             }

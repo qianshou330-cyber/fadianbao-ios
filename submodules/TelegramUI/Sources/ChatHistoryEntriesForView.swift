@@ -276,34 +276,47 @@ func chatHistoryEntriesForView(
                 
                 let attributes = ChatMessageEntryAttributes(rank: adminRank, isContact: entry.attributes.authorIsContact, contentTypeHint: contentTypeHint, updatingMedia: updatingMedia[message.id], isPlaying: message.index == associatedData.currentlyPlayingMessageId, isCentered: isCentered, authorStoryStats: message.author.flatMap { view.peerStoryStats[$0.id] }, displayContinueThreadFooter: false, pinToTop: pinToTop)
                 
-                let groupStableId = currentState.messageGroupStableId(messageStableId: message.stableId, groupId: messageGroupingKey, isLocal: Namespaces.Message.allLocal.contains(message.id.namespace))
+                let isLocal = Namespaces.Message.allLocal.contains(message.id.namespace)
+                let isFailedLocal = isLocal && message.flags.contains(.Failed)
+                let baseGroupStableId = currentState.messageGroupStableId(messageStableId: message.stableId, groupId: messageGroupingKey, isLocal: isLocal)
+                let groupStableId = isFailedLocal ? (baseGroupStableId ^ 1) : baseGroupStableId
                 var found = false
                 for i in 0 ..< entries.count {
-                    if case let .MessageEntry(currentMessage, _, currentIsRead, currentLocation, currentSelection, currentAttributes) = entries[i], let currentGroupingKey = currentMessage.groupingKey, currentState.messageGroupStableId(messageStableId: currentMessage.stableId, groupId: currentGroupingKey, isLocal: Namespaces.Message.allLocal.contains(currentMessage.id.namespace)) == groupStableId {
-                        found = true
-                        
-                        var currentMessages: [(Message, Bool, ChatHistoryMessageSelection, ChatMessageEntryAttributes, MessageHistoryEntryLocation?)] = []
-                        
-                        var currentAttributes = currentAttributes
-                        currentAttributes.groupStableId = nil
-                        currentMessages.append((currentMessage, currentIsRead, currentSelection, currentAttributes, currentLocation))
-                        if reverseGroupedMessages {
-                            currentMessages.insert((message, isRead, selection, attributes, entry.location), at: 0)
-                        } else {
-                            currentMessages.append((message, isRead, selection, attributes, entry.location))
+                    if case let .MessageEntry(currentMessage, _, currentIsRead, currentLocation, currentSelection, currentAttributes) = entries[i], let currentGroupingKey = currentMessage.groupingKey {
+                        let currentIsLocal = Namespaces.Message.allLocal.contains(currentMessage.id.namespace)
+                        let currentIsFailedLocal = currentIsLocal && currentMessage.flags.contains(.Failed)
+                        let currentBaseGroupStableId = currentState.messageGroupStableId(messageStableId: currentMessage.stableId, groupId: currentGroupingKey, isLocal: currentIsLocal)
+                        let currentGroupStableId = currentIsFailedLocal ? (currentBaseGroupStableId ^ 1) : currentBaseGroupStableId
+                        if currentGroupStableId == groupStableId && (currentMessage.id.namespace == message.id.namespace || currentMessage.flags.contains(.Failed) == message.flags.contains(.Failed)) {
+                            found = true
+                            
+                            var currentMessages: [(Message, Bool, ChatHistoryMessageSelection, ChatMessageEntryAttributes, MessageHistoryEntryLocation?)] = []
+                            
+                            var currentAttributes = currentAttributes
+                            currentAttributes.groupStableId = nil
+                            currentMessages.append((currentMessage, currentIsRead, currentSelection, currentAttributes, currentLocation))
+                            if reverseGroupedMessages {
+                                currentMessages.insert((message, isRead, selection, attributes, entry.location), at: 0)
+                            } else {
+                                currentMessages.append((message, isRead, selection, attributes, entry.location))
+                            }
+                            
+                            entries[i] = .MessageGroupEntry(groupStableId, currentMessages, presentationData)
+                            break
                         }
-                        
-                        entries[i] = .MessageGroupEntry(groupStableId, currentMessages, presentationData)
                     } else if case let .MessageGroupEntry(currentGroupStableId, currentMessages, _) = entries[i], currentGroupStableId == groupStableId {
-                        found = true
-                        
-                        var currentMessages = currentMessages
-                        if reverseGroupedMessages {
-                            currentMessages.insert((message, isRead, selection, attributes, entry.location), at: 0)
-                        } else {
-                            currentMessages.append((message, isRead, selection, attributes, entry.location))
+                        if currentMessages.allSatisfy({ $0.0.id.namespace == message.id.namespace || $0.0.flags.contains(.Failed) == message.flags.contains(.Failed) }) {
+                            found = true
+                            
+                            var currentMessages = currentMessages
+                            if reverseGroupedMessages {
+                                currentMessages.insert((message, isRead, selection, attributes, entry.location), at: 0)
+                            } else {
+                                currentMessages.append((message, isRead, selection, attributes, entry.location))
+                            }
+                            entries[i] = .MessageGroupEntry(currentGroupStableId, currentMessages, presentationData)
+                            break
                         }
-                        entries[i] = .MessageGroupEntry(currentGroupStableId, currentMessages, presentationData)
                     }
                 }
                 if !found {

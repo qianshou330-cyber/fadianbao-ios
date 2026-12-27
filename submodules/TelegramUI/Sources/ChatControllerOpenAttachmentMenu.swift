@@ -658,8 +658,9 @@ extension ChatControllerImpl {
                             }
 
                             for mediaReference in mediaReferences {
-                                if messages.count == 10 {
-                                    groupingKey = Int64.random(in: .min ..< .max)
+                                if messages.count > 0 && messages.count % 10 == 0 {
+                                    let remaining = mediaReferences.count - messages.count
+                                    groupingKey = remaining > 1 ? Int64.random(in: .min ..< .max) : nil
                                 }
                                 let isLast = mediaReference == mediaReferences.last
                                 
@@ -744,8 +745,9 @@ extension ChatControllerImpl {
                             }
                             
                             for mediaReference in mediaReferences {
-                                if messages.count == 10 {
-                                    groupingKey = Int64.random(in: .min ..< .max)
+                                if messages.count > 0 && messages.count % 10 == 0 {
+                                    let remaining = mediaReferences.count - messages.count
+                                    groupingKey = remaining > 1 ? Int64.random(in: .min ..< .max) : nil
                                 }
                                 let isLast = mediaReference == mediaReferences.last
                                 
@@ -1532,9 +1534,11 @@ extension ChatControllerImpl {
 
                             var groupingKey: Int64?
                             var fileTypes: (music: Bool, other: Bool) = (false, false)
+                            var validItemCount = 0
                             if results.count > 1 {
                                 for item in results {
                                     if let item = item {
+                                        validItemCount += 1
                                         let pathExtension = (item.fileName as NSString).pathExtension.lowercased()
                                         if ["mp3", "m4a"].contains(pathExtension) {
                                             fileTypes.music = true
@@ -1544,7 +1548,7 @@ extension ChatControllerImpl {
                                     }
                                 }
                             }
-                            if fileTypes.music != fileTypes.other {
+                            if validItemCount > 1 && fileTypes.music != fileTypes.other {
                                 groupingKey = Int64.random(in: Int64.min ... Int64.max)
                             }
 
@@ -1567,8 +1571,9 @@ extension ChatControllerImpl {
                                     let message: EnqueueMessage = .message(text: "", attributes: [], inlineStickers: [:], mediaReference: .standalone(media: file), threadId: strongSelf.chatLocation.threadId, replyToMessageId: replyMessageSubject?.subjectModel, replyToStoryId: nil, localGroupingKey: groupingKey, correlationId: nil, bubbleUpEmojiOrStickersets: [])
                                     messages.append(message)
                                 }
-                                if let _ = groupingKey, messages.count % 10 == 0 {
-                                    groupingKey = Int64.random(in: Int64.min ... Int64.max)
+                                if let _ = groupingKey, messages.count > 0 && messages.count % 10 == 0 {
+                                    let remaining = validItemCount - messages.count
+                                    groupingKey = remaining > 1 ? Int64.random(in: Int64.min ... Int64.max) : nil
                                 }
                             }
 

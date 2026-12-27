@@ -1085,7 +1085,17 @@ static TGVideoEditAdjustments *TGMediaAssetsPatchedLivePhotoAdjustments(PGPhotoE
         }
     }
     
-    if (grouping && selectedItems.count > 1)
+    NSInteger remainingGroupable = 0;
+    for (TGMediaAsset *item in selectedItems) {
+        TGMediaAsset *asset = item;
+        if ([asset isKindOfClass:[TGCameraCapturedVideo class]]) {
+            asset = ((TGCameraCapturedVideo *)asset).originalAsset;
+        }
+        if (asset.type == TGMediaAssetPhotoType || asset.type == TGMediaAssetVideoType) {
+            remainingGroupable++;
+        }
+    }
+    if (grouping && remainingGroupable > 1)
         groupedId = @([self generateGroupedId]);
     
     for (TGMediaAsset *item in selectedItems)
@@ -1332,8 +1342,6 @@ static TGVideoEditAdjustments *TGMediaAssetsPatchedLivePhotoAdjustments(PGPhotoE
                             }];
                         }]];
                         
-                        i++;
-                        num++;
                     }
                     else
                     {
@@ -1601,7 +1609,6 @@ static TGVideoEditAdjustments *TGMediaAssetsPatchedLivePhotoAdjustments(PGPhotoE
                     return generatedItem;
                 }]];
                 
-                i++;
                 num++;
             }
                 break;
@@ -1610,9 +1617,12 @@ static TGVideoEditAdjustments *TGMediaAssetsPatchedLivePhotoAdjustments(PGPhotoE
                 break;
         }
         
-        if (groupedId != nil && i == 10) {
+        if (asset.type == TGMediaAssetPhotoType || asset.type == TGMediaAssetVideoType) {
+            remainingGroupable--;
+        }
+        if (groupedId != nil && i >= 10) {
             i = 0;
-            groupedId = @([self generateGroupedId]);
+            groupedId = (remainingGroupable > 1) ? @([self generateGroupedId]) : nil;
         }
     }
     return signals;
@@ -1654,7 +1664,13 @@ static TGVideoEditAdjustments *TGMediaAssetsPatchedLivePhotoAdjustments(PGPhotoE
         }
     }
     
-    if (grouping && selectedItems.count > 1)
+    NSInteger remainingGroupable = 0;
+    for (id<TGMediaEditableItem> asset in selectedItems) {
+        if ([asset isKindOfClass:[UIImage class]] || [asset isKindOfClass:[TGCameraCapturedVideo class]]) {
+            remainingGroupable++;
+        }
+    }
+    if (grouping && remainingGroupable > 1)
         groupedId = @([self generateGroupedId]);
     
     for (id<TGMediaEditableItem> asset in selectedItems)
@@ -1849,14 +1865,16 @@ static TGVideoEditAdjustments *TGMediaAssetsPatchedLivePhotoAdjustments(PGPhotoE
             }]];
             
             i++;
-            i++;
             num++;
         }
         
-        if (groupedId != nil && i == 10)
+        if ([asset isKindOfClass:[UIImage class]] || [asset isKindOfClass:[TGCameraCapturedVideo class]]) {
+            remainingGroupable--;
+        }
+        if (groupedId != nil && i >= 10)
         {
             i = 0;
-            groupedId = @([self generateGroupedId]);
+            groupedId = (remainingGroupable > 1) ? @([self generateGroupedId]) : nil;
         }
     }
     return signals;

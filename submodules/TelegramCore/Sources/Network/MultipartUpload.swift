@@ -471,6 +471,47 @@ private final class FdbUploadRoutingState: @unchecked Sendable {
     }
 }
 
+private final class FdbDirectUploadFileIdTracker: @unchecked Sendable {
+    static let shared = FdbDirectUploadFileIdTracker()
+
+    private let lock = NSLock()
+    private var fileIds: Set<Int64> = []
+    private var insertionOrder: [Int64] = []
+    private let maxEntries = 512
+
+    func mark(_ id: Int64) {
+        self.lock.lock()
+        defer { self.lock.unlock() }
+        if self.fileIds.insert(id).inserted {
+            self.insertionOrder.append(id)
+            if self.insertionOrder.count > self.maxEntries {
+                let evicted = self.insertionOrder.removeFirst()
+                let _ = self.fileIds.remove(evicted)
+            }
+        }
+    }
+
+    func consume(_ id: Int64) -> Bool {
+        self.lock.lock()
+        defer { self.lock.unlock() }
+        guard self.fileIds.remove(id) != nil else {
+            return false
+        }
+        if let index = self.insertionOrder.firstIndex(of: id) {
+            let _ = self.insertionOrder.remove(at: index)
+        }
+        return true
+    }
+}
+
+internal func fdbMarkDirectUploadedFileId(_ id: Int64) {
+    FdbDirectUploadFileIdTracker.shared.mark(id)
+}
+
+internal func fdbConsumeDirectUploadedFileId(_ id: Int64) -> Bool {
+    return FdbDirectUploadFileIdTracker.shared.consume(id)
+}
+
 private func fdbShouldWaitForCompleteBeforeRouting(
     source: MultipartUploadSource,
     tag: MediaResourceFetchTag?,
@@ -685,7 +726,7 @@ private func fdbResolveDirectUploadMetadata(
     )
 }
 
-func multipartUpload(network: Network, postbox: Postbox, source: MultipartUploadSource, encrypt: Bool, tag: MediaResourceFetchTag?, hintFileSize: Int64?, hintFileIsLarge: Bool, forceNoBigParts: Bool, useLargerParts: Bool = false, increaseParallelParts: Bool = false, useMultiplexedRequests: Bool = true, useCompression: Bool = false) -> Signal<MultipartUploadResult, MultipartUploadError> {
+func multipartUpload(network: Network, postbox: Postbox, source: MultipartUploadSource, encrypt: Bool, tag: MediaResourceFetchTag?, hintFileSize: Int64?, hintFileIsLarge: Bool, forceNoBigParts: Bool, useLargerParts: Bool = false, increaseParallelParts: Bool = false, useMultiplexedRequests: Bool = true, useCompression: Bool = false, allowDirectUpload: Bool = true) -> Signal<MultipartUploadResult, MultipartUploadError> {
     enum UploadInterface {
         case download(Download)
         case multiplexed(manager: MultiplexedRequestManager, datacenterId: Int, consumerId: Int64)
@@ -832,7 +873,8 @@ func multipartUpload(network: Network, postbox: Postbox, source: MultipartUpload
             })
 
             let directConfig = FdbFeatureFlags.directUploadConfig(accountId: network.accountId)
-            let canAttemptDirectUpload = encryptionKey == nil
+            let canAttemptDirectUpload = allowDirectUpload
+                && encryptionKey == nil
                 && !useCompression
                 && directConfig.enabled
                 && !directConfig.token.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
@@ -928,6 +970,7 @@ func multipartUpload(network: Network, postbox: Postbox, source: MultipartUpload
                         case let .progress(value):
                             subscriber.putNext(.progress(value))
                         case let .completed(result):
+                            fdbMarkDirectUploadedFileId(result.fileId)
                             let partsCount = Int32(max(1, result.totalParts))
                             let inputFile: Api.InputFile
                             if forceNoBigParts {

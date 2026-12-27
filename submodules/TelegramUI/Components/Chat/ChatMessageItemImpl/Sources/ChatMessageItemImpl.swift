@@ -92,7 +92,7 @@ public final class ChatMessageItemImpl: ChatMessageItem, CustomStringConvertible
         case let .message(message, _, _, _, _):
             return message.flags.contains(.Failed)
         case let .group(messages):
-            return messages[0].0.flags.contains(.Failed)
+            return messages.contains(where: { $0.0.flags.contains(.Failed) })
         }
     }
     

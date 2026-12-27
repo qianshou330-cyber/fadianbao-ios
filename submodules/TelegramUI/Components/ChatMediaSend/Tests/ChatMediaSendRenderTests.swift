@@ -374,7 +374,7 @@ final class ChatMediaSendRenderTests: XCTestCase {
         XCTAssertEqual(Set(renderer.renderedIds), ["p0", "p5", "p9"])
         XCTAssertEqual(outcome.droppedUniqueIds, ["p0"])
         XCTAssertEqual(outcome.messages.map { $0.uniqueId }, ["v1"] + (2 ..< 12).map { "p\($0)" })
-        XCTAssertEqual(groupingKeys(outcome), Array(repeating: 101, count: 10) + [102])
+        XCTAssertEqual(groupingKeys(outcome), Array(repeating: Optional(Int64(101)), count: 10) + [nil])
         XCTAssertEqual(outcome.messages.map { text($0) }, ["Hello"] + Array(repeating: "", count: 10))
 
         let file = try XCTUnwrap(media(outcome.messages[0]) as? TelegramMediaFile)

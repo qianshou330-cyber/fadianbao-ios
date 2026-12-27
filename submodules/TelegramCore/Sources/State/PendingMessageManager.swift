@@ -207,9 +207,21 @@ private func shouldPassFetchProgressForMessage(_ message: Message) -> Bool {
     return false
 }
 
-private func failMessages(postbox: Postbox, ids: [MessageId], errorCode: String = "internal") -> Signal<Void, NoError> {
+private func failMessages(postbox: Postbox, ids: [MessageId], pendingSiblingCandidateIds: [MessageId] = [], groupId: Int64? = nil, errorCode: String = "internal") -> Signal<Void, NoError> {
     let modify = postbox.transaction { transaction -> Void in
-        for id in ids {
+        var effectiveIds = Set<MessageId>(ids)
+        if let groupId = groupId {
+            for candidateId in pendingSiblingCandidateIds {
+                if !effectiveIds.contains(candidateId),
+                   Namespaces.Message.allLocal.contains(candidateId.namespace),
+                   let message = transaction.getMessage(candidateId),
+                   message.groupingKey == groupId,
+                   message.flags.contains(.Unsent) {
+                    effectiveIds.insert(candidateId)
+                }
+            }
+        }
+        for id in effectiveIds.sorted() {
             transaction.updateMessage(id, update: { currentMessage in
                 var storeForwardInfo: StoreMessageForwardInfo?
                 if let forwardInfo = currentMessage.forwardInfo {
@@ -675,7 +687,7 @@ public final class PendingMessageManager {
                 Logger.shared.log("PendingMessageManager", "begin sending, continued: \(ids)")
                 Logger.shared.log("PendingMessageManager", "beginSendingMessages messages.count: \(messages.count)")
                 
-                for message in messages.filter({ !$0.flags.contains(.Sending) }).sorted(by: { $0.id < $1.id }) {
+                for message in messages.filter({ !$0.flags.contains(.Sending) && !$0.flags.contains(.Failed) }).sorted(by: { $0.id < $1.id }) {
                     guard let messageContext = strongSelf.messageContexts[message.id] else {
                         continue
                     }
@@ -1007,29 +1019,39 @@ public final class PendingMessageManager {
         if result.isEmpty {
             return nil
         } else {
+            result.sort(by: { $0.messageId < $1.messageId })
             return result
         }
     }
     
     private func commitSendingMessageGroup(groupId: Int64, messages: [(messageContext: PendingMessageContext, messageId: MessageId, content: PendingMessageUploadedContentAndReuploadInfo)]) {
-        let firstMessageId = messages[0].messageId
-        let firstThreadId = messages[0].messageContext.threadId
+        let sortedMessages = messages.sorted(by: { $0.messageId < $1.messageId })
+        guard let firstMessage = sortedMessages.first else {
+            return
+        }
+        let firstMessageId = firstMessage.messageId
+        let firstThreadId = firstMessage.messageContext.threadId
         let key = PeerAndThreadId(peerId: firstMessageId.peerId, threadId: firstThreadId)
         if self.shouldGateSend(messageId: firstMessageId, threadId: firstThreadId) && !self.isSendGateOpen(for: key) {
-            for entry in messages {
+            for entry in sortedMessages {
                 entry.messageContext.state = .waitingForSendGate(groupId: groupId, content: entry.content)
             }
             return
         }
 
-        for (context, _, _) in messages {
+        if sortedMessages.count == 1 {
+            self.commitSendingSingleMessage(messageContext: firstMessage.messageContext, messageId: firstMessage.messageId, content: firstMessage.content)
+            return
+        }
+
+        for (context, _, _) in sortedMessages {
             context.state = .sending(groupId: groupId)
         }
-        let sendMessage: Signal<PendingMessageResult, NoError> = self.sendGroupMessagesContent(network: self.network, postbox: self.postbox, stateManager: self.stateManager, accountPeerId: self.accountPeerId, group: messages.map { ($0.1, $0.2) })
-        |> map { next -> PendingMessageResult in
+        let sendMessage: Signal<PendingMessageResult, NoError> = self.sendGroupMessagesContent(network: self.network, postbox: self.postbox, stateManager: self.stateManager, accountPeerId: self.accountPeerId, group: sortedMessages.map { ($0.messageId, $0.content) })
+        |> map { _ -> PendingMessageResult in
             return .progress(1.0)
         }
-        messages[0].0.sendDisposable.set((sendMessage
+        firstMessage.messageContext.sendDisposable.set((sendMessage
         |> deliverOn(self.queue)).start())
     }
     
@@ -1111,6 +1133,51 @@ public final class PendingMessageManager {
         }
     }
 
+    private func failPendingGroup(failedId: MessageId, groupId: Int64?, code: String = "internal") -> Signal<Void, NoError> {
+        assert(self.queue.isCurrent())
+
+        var targetIds = Set<MessageId>([failedId])
+        if let groupId = groupId {
+            for (id, context) in self.messageContexts {
+                if id.peerId == failedId.peerId && context.state.groupId == groupId {
+                    targetIds.insert(id)
+                }
+            }
+        }
+
+        let sortedTargetIds = Array(targetIds).sorted()
+        for targetId in sortedTargetIds {
+            if let context = self.messageContexts[targetId] {
+                context.state = .none
+                if targetId != failedId {
+                    context.uploadDisposable.set(nil)
+                }
+                context.sendDisposable.set(nil)
+                context.activityDisposable.set(nil)
+                context.postponeDisposable.set(nil)
+                if context.status != nil {
+                    context.status = nil
+                    for subscriber in context.statusSubscribers.copyItems() {
+                        subscriber(nil, context.error)
+                    }
+                }
+            }
+        }
+
+        self.notifyMessageFailure(ids: sortedTargetIds, code: code)
+        self.updateWaitingUploads(peerId: failedId.peerId)
+        self.updatePendingMediaUploads()
+
+        let pendingSiblingCandidateIds: [MessageId]
+        if groupId != nil {
+            pendingSiblingCandidateIds = Array(self.pendingMessageIds.filter { $0.peerId == failedId.peerId })
+        } else {
+            pendingSiblingCandidateIds = []
+        }
+
+        return failMessages(postbox: self.postbox, ids: sortedTargetIds, pendingSiblingCandidateIds: pendingSiblingCandidateIds, groupId: groupId, errorCode: code)
+    }
+
     private func beginUploadingMessage(messageContext: PendingMessageContext, id: MessageId, threadId: Int64?, groupId: Int64?, uploadSignal: Signal<PendingMessageUploadedContentResult, PendingMessageUploadError>) {
         messageContext.state = .uploading(groupId: groupId)
         
@@ -1136,9 +1203,8 @@ public final class PendingMessageManager {
             guard let self else {
                 return .complete()
             }
-            self.notifyMessageFailure(ids: [id], code: "internal")
-            return failMessages(postbox: self.postbox, ids: [id])
-            |> mapToSignal { _ in
+            return self.failPendingGroup(failedId: id, groupId: groupId, code: "internal")
+            |> mapToSignal { _ -> Signal<PendingMessageUploadedContentResult, NoError> in
                 return .complete()
             }
         }
@@ -1148,7 +1214,7 @@ public final class PendingMessageManager {
                 
                 switch next {
                     case let .progress(progress):
-                        if let current = strongSelf.messageContexts[id] {
+                        if let current = strongSelf.messageContexts[id], case .uploading = current.state {
                             let status = PendingMessageStatus(isRunning: true, progress: PendingMessageStatus.Progress(progress))
                             current.status = status
                             for subscriber in current.statusSubscribers.copyItems() {
@@ -1157,7 +1223,7 @@ public final class PendingMessageManager {
                             strongSelf.updatePendingMediaUploads()
                         }
                     case let .content(content):
-                        if let current = strongSelf.messageContexts[id] {
+                        if let current = strongSelf.messageContexts[id], case .uploading = current.state {
                             strongSelf.beginSendingMessage(messageContext: current, messageId: id, groupId: groupId, content: content)
                             strongSelf.updateWaitingUploads(peerId: id.peerId)
                             if let groupId = groupId {
@@ -1183,48 +1249,7 @@ public final class PendingMessageManager {
             let context = self.messageContexts[contextId]!
             if case let .waitingForUploadToStart(groupId, uploadSignal) = context.state {
                 if self.canBeginUploadingMessage(id: contextId, type: context.contentType ?? .media), !context.postponeSending {
-                    context.state = .uploading(groupId: groupId)
-                    let status = PendingMessageStatus(isRunning: true, progress: PendingMessageStatus.Progress(progress: 0.0))
-                    context.status = status
-                    for subscriber in context.statusSubscribers.copyItems() {
-                        subscriber(context.status, context.error)
-                    }
-                    
-                    let activityCategory: PeerActivitySpace.Category
-                    if let threadId = context.threadId {
-                        activityCategory = .thread(threadId)
-                    } else {
-                        activityCategory = .global
-                    }
-                    
-                    self.addContextActivityIfNeeded(context, peerId: PeerActivitySpace(peerId: peerId, category: activityCategory))
-                    self.updatePendingMediaUploads()
-                    context.uploadDisposable.set((uploadSignal
-                    |> deliverOn(self.queue)).start(next: { [weak self] next in
-                        if let strongSelf = self {
-                            assert(strongSelf.queue.isCurrent())
-                            
-                            switch next {
-                                case let .progress(progress):
-                                    if let current = strongSelf.messageContexts[contextId] {
-                                        let status = PendingMessageStatus(isRunning: true, progress: PendingMessageStatus.Progress(progress))
-                                        current.status = status
-                                        for subscriber in current.statusSubscribers.copyItems() {
-                                            subscriber(context.status, context.error)
-                                        }
-                                        strongSelf.updatePendingMediaUploads()
-                                    }
-                                case let .content(content):
-                                    if let current = strongSelf.messageContexts[contextId] {
-                                        strongSelf.beginSendingMessage(messageContext: current, messageId: contextId, groupId: groupId, content: content)
-                                        if let groupId = groupId {
-                                            strongSelf.beginSendingGroupIfPossible(groupId: groupId)
-                                        }
-                                        strongSelf.updateWaitingUploads(peerId: peerId)
-                                    }
-                            }
-                        }
-                    }))
+                    self.beginUploadingMessage(messageContext: context, id: contextId, threadId: context.threadId, groupId: groupId, uploadSignal: uploadSignal)
                 }
                 break loop
             }
@@ -1555,7 +1580,8 @@ public final class PendingMessageManager {
                         flags |= 1 << 21
                     }
                     
-                    sendMessageRequest = network.request(Api.functions.messages.sendMultiMedia(flags: flags, peer: inputPeer, replyTo: replyTo, multiMedia: singleMedias, scheduleDate: scheduleTime, sendAs: sendAsInputPeer, quickReplyShortcut: quickReplyShortcut, effect: messageEffectId, allowPaidStars: allowPaidStars))
+                    let dependencyTag = PendingMessageRequestDependencyTag(messageId: messages.map({ $0.0.id }).min() ?? messages[0].0.id)
+                    sendMessageRequest = network.request(Api.functions.messages.sendMultiMedia(flags: flags, peer: inputPeer, replyTo: replyTo, multiMedia: singleMedias, scheduleDate: scheduleTime, sendAs: sendAsInputPeer, quickReplyShortcut: quickReplyShortcut, effect: messageEffectId, allowPaidStars: allowPaidStars), tag: dependencyTag)
                 }
                 
                 return sendMessageRequest

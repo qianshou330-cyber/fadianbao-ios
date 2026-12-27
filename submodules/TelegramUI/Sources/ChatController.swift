@@ -4283,7 +4283,7 @@ public final class ChatControllerImpl: TelegramBaseController, ChatController, G
                         return generateTintedImage(image: UIImage(bundleImageName: "Chat/Context Menu/Delete"), color: theme.actionSheet.destructiveActionTextColor)
                     }, action: { [weak self] controller, f in
                         if let strongSelf = self {
-                            let _ = strongSelf.context.engine.messages.deleteMessagesInteractively(messageIds: [id], type: .forLocalPeer).startStandalone()
+                            let _ = strongSelf.context.engine.messages.deleteMessagesInteractively(messageIds: selectedGroup.isEmpty ? [id] : selectedGroup.map { $0.id }, type: .forLocalPeer).startStandalone()
                         }
                         f(.dismissWithoutContent)
                     })))
