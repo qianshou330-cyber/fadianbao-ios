@@ -231,7 +231,6 @@ final class TextProcessingTranslateContentComponent: Component {
         private var isUpdating: Bool = false
         
         private var processDisposable: Disposable?
-        private var fdbFlagsObserver: NSObjectProtocol?
         
         override init(frame: CGRect) {
             self.separatorLayer = SimpleLayer()
@@ -243,7 +242,20 @@ final class TextProcessingTranslateContentComponent: Component {
             
             self.layer.addSublayer(self.separatorLayer)
             
-            self.fdbFlagsObserver = NotificationCenter.default.addObserver(forName: FdbFeatureFlags.didUpdateNotification, object: nil, queue: .main) { [weak self] _ in
+            NotificationCenter.default.addObserver(self, selector: #selector(self.handleFdbFlagsUpdated), name: FdbFeatureFlags.didUpdateNotification, object: nil)
+        }
+
+        required init?(coder: NSCoder) {
+            preconditionFailure()
+        }
+
+        deinit {
+            NotificationCenter.default.removeObserver(self, name: FdbFeatureFlags.didUpdateNotification, object: nil)
+            self.processDisposable?.dispose()
+        }
+
+        @objc private func handleFdbFlagsUpdated() {
+            Queue.mainQueue().async { [weak self] in
                 guard let self, let component = self.component else {
                     return
                 }
@@ -268,17 +280,6 @@ final class TextProcessingTranslateContentComponent: Component {
                     }
                 }
             }
-        }
-        
-        required init?(coder: NSCoder) {
-            preconditionFailure()
-        }
-        
-        deinit {
-            if let fdbFlagsObserver = self.fdbFlagsObserver {
-                NotificationCenter.default.removeObserver(fdbFlagsObserver)
-            }
-            self.processDisposable?.dispose()
         }
         
         private func beginTranslationIfNecessary(reset: Bool, force: Bool) {

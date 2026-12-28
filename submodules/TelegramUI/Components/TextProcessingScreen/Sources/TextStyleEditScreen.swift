@@ -899,7 +899,6 @@ public class TextStyleEditScreen: ViewControllerComponentContainer {
     }
     
     private let context: AccountContext
-    private var fdbFlagsObserver: NSObjectProtocol?
 
     public init(
         context: AccountContext,
@@ -933,19 +932,7 @@ public class TextStyleEditScreen: ViewControllerComponentContainer {
         self.navigationPresentation = .flatModal
         self.blocksBackgroundWhenInOverlay = true
 
-        let accountId = context.account.id
-        self.fdbFlagsObserver = NotificationCenter.default.addObserver(forName: FdbFeatureFlags.didUpdateNotification, object: nil, queue: .main) { [weak self] _ in
-            guard let self else {
-                return
-            }
-            if !FdbFeatureFlags.shared.snapshot(for: accountId).effectiveAiComposeEnabled {
-                if self.isNodeLoaded {
-                    self.dismissAnimated()
-                } else {
-                    self.dismiss()
-                }
-            }
-        }
+        NotificationCenter.default.addObserver(self, selector: #selector(self.handleFdbFlagsUpdated), name: FdbFeatureFlags.didUpdateNotification, object: nil)
     }
 
     required public init(coder aDecoder: NSCoder) {
@@ -953,8 +940,21 @@ public class TextStyleEditScreen: ViewControllerComponentContainer {
     }
 
     deinit {
-        if let fdbFlagsObserver = self.fdbFlagsObserver {
-            NotificationCenter.default.removeObserver(fdbFlagsObserver)
+        NotificationCenter.default.removeObserver(self, name: FdbFeatureFlags.didUpdateNotification, object: nil)
+    }
+
+    @objc private func handleFdbFlagsUpdated() {
+        Queue.mainQueue().async { [weak self] in
+            guard let self else {
+                return
+            }
+            if !FdbFeatureFlags.shared.snapshot(for: self.context.account.id).effectiveAiComposeEnabled {
+                if self.isNodeLoaded {
+                    self.dismissAnimated()
+                } else {
+                    self.dismiss()
+                }
+            }
         }
     }
 

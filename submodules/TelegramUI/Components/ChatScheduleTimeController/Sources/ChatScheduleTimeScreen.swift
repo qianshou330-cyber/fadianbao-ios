@@ -118,7 +118,6 @@ private final class ChatScheduleTimeSheetContentComponent: Component {
         private var repeatPeriod: Int32?
         
         private let dateFormatter: DateFormatter
-        private var fdbFlagsObserver: NSObjectProtocol?
         
         override init(frame: CGRect) {
             self.dateFormatter = DateFormatter()
@@ -128,7 +127,19 @@ private final class ChatScheduleTimeSheetContentComponent: Component {
             
             super.init(frame: frame)
             
-            self.fdbFlagsObserver = NotificationCenter.default.addObserver(forName: FdbFeatureFlags.didUpdateNotification, object: nil, queue: .main) { [weak self] _ in
+            NotificationCenter.default.addObserver(self, selector: #selector(self.handleFdbFlagsUpdated), name: FdbFeatureFlags.didUpdateNotification, object: nil)
+        }
+
+        required init?(coder: NSCoder) {
+            fatalError("init(coder:) has not been implemented")
+        }
+
+        deinit {
+            NotificationCenter.default.removeObserver(self, name: FdbFeatureFlags.didUpdateNotification, object: nil)
+        }
+
+        @objc private func handleFdbFlagsUpdated() {
+            Queue.mainQueue().async { [weak self] in
                 guard let self, let component = self.component else {
                     return
                 }
@@ -137,16 +148,6 @@ private final class ChatScheduleTimeSheetContentComponent: Component {
                     self.isPickingRepeatPeriod = false
                 }
                 self.state?.updated(transition: .easeInOut(duration: 0.2))
-            }
-        }
-        
-        required init?(coder: NSCoder) {
-            fatalError("init(coder:) has not been implemented")
-        }
-        
-        deinit {
-            if let fdbFlagsObserver = self.fdbFlagsObserver {
-                NotificationCenter.default.removeObserver(fdbFlagsObserver)
             }
         }
         

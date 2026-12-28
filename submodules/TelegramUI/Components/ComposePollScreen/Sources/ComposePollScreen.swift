@@ -285,7 +285,6 @@ final class ComposePollScreenComponent: Component {
         
         private var reorderRecognizer: ReorderGestureRecognizer?
         private var reorderingItem: (id: AnyHashable, snapshotView: UIView, backgroundView: UIView, initialPosition: CGPoint, position: CGPoint)?
-        private var fdbFlagsObserver: NSObjectProtocol?
         
         override init(frame: CGRect) {
             self.scrollView = ScrollView()
@@ -343,7 +342,25 @@ final class ComposePollScreenComponent: Component {
             self.reorderRecognizer = reorderRecognizer
             self.addGestureRecognizer(reorderRecognizer)
             
-            self.fdbFlagsObserver = NotificationCenter.default.addObserver(forName: FdbFeatureFlags.didUpdateNotification, object: nil, queue: .main) { [weak self] _ in
+            NotificationCenter.default.addObserver(self, selector: #selector(self.handleFdbFlagsUpdated), name: FdbFeatureFlags.didUpdateNotification, object: nil)
+        }
+        
+        required init?(coder: NSCoder) {
+            fatalError("init(coder:) has not been implemented")
+        }
+        
+        deinit {
+            NotificationCenter.default.removeObserver(self, name: FdbFeatureFlags.didUpdateNotification, object: nil)
+            self.pollDescriptionMedia?.uploadDisposable?.dispose()
+            self.quizAnswerMedia?.uploadDisposable?.dispose()
+            for option in self.pollOptions {
+                option.media?.uploadDisposable?.dispose()
+            }
+            self.inputMediaNodeDataDisposable?.dispose()
+        }
+
+        @objc private func handleFdbFlagsUpdated() {
+            Queue.mainQueue().async { [weak self] in
                 guard let self, let component = self.component else {
                     return
                 }
@@ -355,22 +372,6 @@ final class ComposePollScreenComponent: Component {
                 }
                 self.state?.updated(transition: .easeInOut(duration: 0.2))
             }
-        }
-        
-        required init?(coder: NSCoder) {
-            fatalError("init(coder:) has not been implemented")
-        }
-        
-        deinit {
-            if let fdbFlagsObserver = self.fdbFlagsObserver {
-                NotificationCenter.default.removeObserver(fdbFlagsObserver)
-            }
-            self.pollDescriptionMedia?.uploadDisposable?.dispose()
-            self.quizAnswerMedia?.uploadDisposable?.dispose()
-            for option in self.pollOptions {
-                option.media?.uploadDisposable?.dispose()
-            }
-            self.inputMediaNodeDataDisposable?.dispose()
         }
 
         func scrollToTop() {

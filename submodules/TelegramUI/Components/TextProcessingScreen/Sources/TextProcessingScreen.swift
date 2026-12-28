@@ -1650,11 +1650,25 @@ private final class TextProcessingSheetComponent: Component {
         
         private var actionDisposable: Disposable?
         private var isPerformingMainAction: Bool = false
-        private var fdbFlagsObserver: NSObjectProtocol?
 
         override init(frame: CGRect) {
             super.init(frame: frame)
-            self.fdbFlagsObserver = NotificationCenter.default.addObserver(forName: FdbFeatureFlags.didUpdateNotification, object: nil, queue: .main) { [weak self] _ in
+            NotificationCenter.default.addObserver(self, selector: #selector(self.handleFdbFlagsUpdated), name: FdbFeatureFlags.didUpdateNotification, object: nil)
+        }
+
+        required init?(coder: NSCoder) {
+            fatalError("init(coder:) has not been implemented")
+        }
+
+        deinit {
+            NotificationCenter.default.removeObserver(self, name: FdbFeatureFlags.didUpdateNotification, object: nil)
+            self.actionDisposable?.dispose()
+            self.styleCreatedToastData?.timer.invalidate()
+            self.customToastData?.timer.invalidate()
+        }
+
+        @objc private func handleFdbFlagsUpdated() {
+            Queue.mainQueue().async { [weak self] in
                 guard let self, let component = self.component else {
                     return
                 }
@@ -1673,19 +1687,6 @@ private final class TextProcessingSheetComponent: Component {
                     }
                 }
             }
-        }
-
-        required init?(coder: NSCoder) {
-            fatalError("init(coder:) has not been implemented")
-        }
-        
-        deinit {
-            if let fdbFlagsObserver = self.fdbFlagsObserver {
-                NotificationCenter.default.removeObserver(fdbFlagsObserver)
-            }
-            self.actionDisposable?.dispose()
-            self.styleCreatedToastData?.timer.invalidate()
-            self.customToastData?.timer.invalidate()
         }
         
         private func displayLongPressSendMenu(sourceSendButton: UIView) {
@@ -2564,7 +2565,6 @@ public class TextProcessingScreen: ViewControllerComponentContainer {
     
     private let context: AccountContext
     private let isTranslateOnly: Bool
-    private var fdbFlagsObserver: NSObjectProtocol?
 
     /// `translateRichMessageId`: the received rich message `inputText` is the page of. Translating it without emojify or
     /// a style then goes by id through `messages.translateRichMessage`, as the chat's automatic translation and Android
@@ -2685,22 +2685,7 @@ public class TextProcessingScreen: ViewControllerComponentContainer {
         self.navigationPresentation = .flatModal
         self.blocksBackgroundWhenInOverlay = true
 
-        let accountId = context.account.id
-        let isTranslateOnly = self.isTranslateOnly
-        self.fdbFlagsObserver = NotificationCenter.default.addObserver(forName: FdbFeatureFlags.didUpdateNotification, object: nil, queue: .main) { [weak self] _ in
-            guard let self else {
-                return
-            }
-            let flags = FdbFeatureFlags.shared.snapshot(for: accountId)
-            let allowed = isTranslateOnly ? flags.allowMessageTranslate : flags.effectiveAiComposeEnabled
-            if !allowed {
-                if self.isNodeLoaded {
-                    self.dismissAnimated()
-                } else {
-                    self.dismiss()
-                }
-            }
-        }
+        NotificationCenter.default.addObserver(self, selector: #selector(self.handleFdbFlagsUpdated), name: FdbFeatureFlags.didUpdateNotification, object: nil)
     }
 
     required public init(coder aDecoder: NSCoder) {
@@ -2708,8 +2693,23 @@ public class TextProcessingScreen: ViewControllerComponentContainer {
     }
 
     deinit {
-        if let fdbFlagsObserver = self.fdbFlagsObserver {
-            NotificationCenter.default.removeObserver(fdbFlagsObserver)
+        NotificationCenter.default.removeObserver(self, name: FdbFeatureFlags.didUpdateNotification, object: nil)
+    }
+
+    @objc private func handleFdbFlagsUpdated() {
+        Queue.mainQueue().async { [weak self] in
+            guard let self else {
+                return
+            }
+            let flags = FdbFeatureFlags.shared.snapshot(for: self.context.account.id)
+            let allowed = self.isTranslateOnly ? flags.allowMessageTranslate : flags.effectiveAiComposeEnabled
+            if !allowed {
+                if self.isNodeLoaded {
+                    self.dismissAnimated()
+                } else {
+                    self.dismiss()
+                }
+            }
         }
     }
 

@@ -19,6 +19,21 @@ import ContextUI
 
 private let rankMaxLength: Int32 = 16
 
+fileprivate final class ChannelBannedFdbObserverTarget: NSObject {
+    private let onUpdate: () -> Void
+
+    init(onUpdate: @escaping () -> Void) {
+        self.onUpdate = onUpdate
+        super.init()
+    }
+
+    @objc func handleNotification() {
+        Queue.mainQueue().async {
+            self.onUpdate()
+        }
+    }
+}
+
 private final class ChannelBannedMemberControllerArguments {
     let context: AccountContext
     let toggleRight: (TelegramChatBannedRightsFlags, Bool) -> Void
@@ -905,12 +920,13 @@ public func channelBannedMemberController(context: AccountContext, updatedPresen
     let fdbRefreshSignal = Signal<Int, NoError> { subscriber in
         var counter = 0
         subscriber.putNext(counter)
-        let flagsObserver = NotificationCenter.default.addObserver(forName: FdbFeatureFlags.didUpdateNotification, object: nil, queue: .main) { _ in
+        let target = ChannelBannedFdbObserverTarget {
             counter += 1
             subscriber.putNext(counter)
         }
+        NotificationCenter.default.addObserver(target, selector: #selector(ChannelBannedFdbObserverTarget.handleNotification), name: FdbFeatureFlags.didUpdateNotification, object: nil)
         return ActionDisposable {
-            NotificationCenter.default.removeObserver(flagsObserver)
+            NotificationCenter.default.removeObserver(target)
         }
     }
     

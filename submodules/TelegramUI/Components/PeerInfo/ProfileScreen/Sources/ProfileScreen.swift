@@ -20,6 +20,21 @@ import UndoUI
 import UIKitRuntimeUtils
 import PeerInfoVisualMediaPaneNode
 
+fileprivate final class ProfileScreenFdbObserverTarget: NSObject {
+    private let onUpdate: () -> Void
+
+    init(onUpdate: @escaping () -> Void) {
+        self.onUpdate = onUpdate
+        super.init()
+    }
+
+    @objc func handleNotification() {
+        Queue.mainQueue().async {
+            self.onUpdate()
+        }
+    }
+}
+
 /// The v2 profile (spec §4): a ComponentFlow screen fed by today's `peerInfoScreenData`. It owns the actions' plumbing
 /// (spec §4.2.3): the environment the handlers act through, the router, and the one menu presenter.
 /// The tabs call back through one interaction (report K §1), made here with the message handler.
@@ -416,17 +431,14 @@ public final class ProfileScreen: ViewControllerComponentContainer, PeerInfoScre
         let fdbRefreshSignal = Signal<Int, NoError> { subscriber in
             var counter = 0
             subscriber.putNext(counter)
-            let serverObserver = NotificationCenter.default.addObserver(forName: FdbServerConfig.didChangeNotification, object: nil, queue: .main) { _ in
+            let target = ProfileScreenFdbObserverTarget {
                 counter += 1
                 subscriber.putNext(counter)
             }
-            let flagsObserver = NotificationCenter.default.addObserver(forName: FdbFeatureFlags.didUpdateNotification, object: nil, queue: .main) { _ in
-                counter += 1
-                subscriber.putNext(counter)
-            }
+            NotificationCenter.default.addObserver(target, selector: #selector(ProfileScreenFdbObserverTarget.handleNotification), name: FdbServerConfig.didChangeNotification, object: nil)
+            NotificationCenter.default.addObserver(target, selector: #selector(ProfileScreenFdbObserverTarget.handleNotification), name: FdbFeatureFlags.didUpdateNotification, object: nil)
             return ActionDisposable {
-                NotificationCenter.default.removeObserver(serverObserver)
-                NotificationCenter.default.removeObserver(flagsObserver)
+                NotificationCenter.default.removeObserver(target)
             }
         }
 

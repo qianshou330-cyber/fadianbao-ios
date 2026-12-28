@@ -23,6 +23,21 @@ import RankChatPreviewItem
 import ListSectionComponent
 import ListItemComponentAdaptor
 
+fileprivate final class ChatRankInfoFdbObserverTarget: NSObject {
+    private let onUpdate: () -> Void
+
+    init(onUpdate: @escaping () -> Void) {
+        self.onUpdate = onUpdate
+        super.init()
+    }
+
+    @objc func handleNotification() {
+        Queue.mainQueue().async {
+            self.onUpdate()
+        }
+    }
+}
+
 private final class ChatRankInfoSheetContent: CombinedComponent {
     typealias EnvironmentType = ViewControllerComponentContainer.Environment
     
@@ -64,7 +79,7 @@ private final class ChatRankInfoSheetContent: CombinedComponent {
     
     final class State: ComponentState {
         private let context: AccountContext
-        private var fdbFlagsObserver: NSObjectProtocol?
+        private var fdbFlagsObserverTarget: ChatRankInfoFdbObserverTarget?
                 
         fileprivate let playButtonAnimation = ActionSlot<Void>()
         private var didPlayAnimation = false
@@ -76,14 +91,16 @@ private final class ChatRankInfoSheetContent: CombinedComponent {
             
             super.init()
             
-            self.fdbFlagsObserver = NotificationCenter.default.addObserver(forName: FdbFeatureFlags.didUpdateNotification, object: nil, queue: .main) { [weak self] _ in
+            let fdbFlagsObserverTarget = ChatRankInfoFdbObserverTarget { [weak self] in
                 self?.updated(transition: .easeInOut(duration: 0.2))
             }
+            self.fdbFlagsObserverTarget = fdbFlagsObserverTarget
+            NotificationCenter.default.addObserver(fdbFlagsObserverTarget, selector: #selector(ChatRankInfoFdbObserverTarget.handleNotification), name: FdbFeatureFlags.didUpdateNotification, object: nil)
         }
         
         deinit {
-            if let fdbFlagsObserver = self.fdbFlagsObserver {
-                NotificationCenter.default.removeObserver(fdbFlagsObserver)
+            if let fdbFlagsObserverTarget = self.fdbFlagsObserverTarget {
+                NotificationCenter.default.removeObserver(fdbFlagsObserverTarget)
             }
         }
         

@@ -467,7 +467,6 @@ public class ChatParticipantRightsScreen: ViewControllerComponentContainer {
     
     private let context: AccountContext
     private let subject: Subject
-    private var fdbFlagsObserver: NSObjectProtocol?
     
     public init(
         context: AccountContext,
@@ -489,7 +488,19 @@ public class ChatParticipantRightsScreen: ViewControllerComponentContainer {
         
         self.navigationPresentation = .flatModal
         self.supportedOrientations = ViewControllerSupportedOrientations(regularSize: .all, compactSize: .portrait)
-        self.fdbFlagsObserver = NotificationCenter.default.addObserver(forName: FdbFeatureFlags.didUpdateNotification, object: nil, queue: .main) { [weak self] _ in
+        NotificationCenter.default.addObserver(self, selector: #selector(self.handleFdbFlagsUpdated), name: FdbFeatureFlags.didUpdateNotification, object: nil)
+    }
+
+    required public init(coder aDecoder: NSCoder) {
+        fatalError("init(coder:) has not been implemented")
+    }
+
+    deinit {
+        NotificationCenter.default.removeObserver(self, name: FdbFeatureFlags.didUpdateNotification, object: nil)
+    }
+
+    @objc private func handleFdbFlagsUpdated() {
+        Queue.mainQueue().async { [weak self] in
             guard let self else {
                 return
             }
@@ -500,16 +511,6 @@ public class ChatParticipantRightsScreen: ViewControllerComponentContainer {
                     self.dismiss()
                 }
             }
-        }
-    }
-    
-    required public init(coder aDecoder: NSCoder) {
-        fatalError("init(coder:) has not been implemented")
-    }
-    
-    deinit {
-        if let fdbFlagsObserver = self.fdbFlagsObserver {
-            NotificationCenter.default.removeObserver(fdbFlagsObserver)
         }
     }
     

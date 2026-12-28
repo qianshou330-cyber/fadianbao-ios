@@ -70,7 +70,6 @@ public class LegacyMessageInputPanelNode: ASDisplayNode, TGCaptionPanelView {
     private weak var tooltipController: TooltipScreen?
 
     private var isAIEnabled: Bool = false
-    private var fdbFlagsObserver: NSObjectProtocol?
 
     private var validLayout: (width: CGFloat, leftInset: CGFloat, rightInset: CGFloat, bottomInset: CGFloat, keyboardHeight: CGFloat, additionalSideInsets: UIEdgeInsets, maxHeight: CGFloat, isSecondary: Bool, metrics: LayoutMetrics)?
 
@@ -100,16 +99,7 @@ public class LegacyMessageInputPanelNode: ASDisplayNode, TGCaptionPanelView {
         super.init()
 
         self.isAIEnabled = self.computeAIEnabled()
-        self.fdbFlagsObserver = NotificationCenter.default.addObserver(forName: FdbFeatureFlags.didUpdateNotification, object: nil, queue: .main) { [weak self] _ in
-            guard let self else {
-                return
-            }
-            let enabled = self.computeAIEnabled()
-            if self.isAIEnabled != enabled {
-                self.isAIEnabled = enabled
-                self.update(transition: .immediate)
-            }
-        }
+        NotificationCenter.default.addObserver(self, selector: #selector(self.handleFdbFlagsUpdated), name: FdbFeatureFlags.didUpdateNotification, object: nil)
 
         self.inputMediaNodeDataPromise.set(
             ChatEntityKeyboardInputNode.inputData(
@@ -192,10 +182,21 @@ public class LegacyMessageInputPanelNode: ASDisplayNode, TGCaptionPanelView {
     }
 
     deinit {
-        if let fdbFlagsObserver = self.fdbFlagsObserver {
-            NotificationCenter.default.removeObserver(fdbFlagsObserver)
-        }
+        NotificationCenter.default.removeObserver(self, name: FdbFeatureFlags.didUpdateNotification, object: nil)
         self.inputMediaNodeDataDisposable?.dispose()
+    }
+
+    @objc private func handleFdbFlagsUpdated() {
+        Queue.mainQueue().async { [weak self] in
+            guard let self else {
+                return
+            }
+            let enabled = self.computeAIEnabled()
+            if self.isAIEnabled != enabled {
+                self.isAIEnabled = enabled
+                self.update(transition: .immediate)
+            }
+        }
     }
 
     private func computeAIEnabled() -> Bool {

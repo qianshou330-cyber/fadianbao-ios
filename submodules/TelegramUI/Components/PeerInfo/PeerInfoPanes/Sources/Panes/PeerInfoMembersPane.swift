@@ -19,6 +19,21 @@ import PeerInfoPaneNode
 import ContactsPeerItem
 import PeerInfoData
 
+fileprivate final class PeerInfoMembersFdbObserverTarget: NSObject {
+    private let onUpdate: () -> Void
+
+    init(onUpdate: @escaping () -> Void) {
+        self.onUpdate = onUpdate
+        super.init()
+    }
+
+    @objc func handleNotification() {
+        Queue.mainQueue().async {
+            self.onUpdate()
+        }
+    }
+}
+
 private struct PeerMembersListTransaction {
     let deletions: [ListViewDeleteItem]
     let insertions: [ListViewInsertItem]
@@ -374,12 +389,13 @@ public final class PeerInfoMembersPaneNode: ASDisplayNode, PeerInfoPaneNode, Pee
         let fdbRefreshSignal = Signal<Int, NoError> { subscriber in
             var counter = 0
             subscriber.putNext(counter)
-            let flagsObserver = NotificationCenter.default.addObserver(forName: FdbFeatureFlags.didUpdateNotification, object: nil, queue: .main) { _ in
+            let target = PeerInfoMembersFdbObserverTarget {
                 counter += 1
                 subscriber.putNext(counter)
             }
+            NotificationCenter.default.addObserver(target, selector: #selector(PeerInfoMembersFdbObserverTarget.handleNotification), name: FdbFeatureFlags.didUpdateNotification, object: nil)
             return ActionDisposable {
-                NotificationCenter.default.removeObserver(flagsObserver)
+                NotificationCenter.default.removeObserver(target)
             }
         }
         
