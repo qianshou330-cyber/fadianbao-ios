@@ -105,40 +105,55 @@ class SimRecorder:
         self.t0 = 0.0
 
     def start(self) -> None:
+        import select
         self.out_mp4.unlink(missing_ok=True)
         cmd = ["xcrun", "simctl", "io", self.udid, "recordVideo", "--codec=h264", "--force", str(self.out_mp4)]
-        self.t0 = time.monotonic()
         self.proc = subprocess.Popen(
             cmd,
             stdout=subprocess.PIPE,
-            stderr=subprocess.PIPE,
+            stderr=subprocess.STDOUT,
             text=True,
+            bufsize=1,
             preexec_fn=_reset_sigint,
         )
-        time.sleep(0.6)
-        print(f"[REC START] {self.out_mp4.name} (pid={self.proc.pid})", flush=True)
+        # Wait up to 12s for simctl to emit "Recording started" so SIGINT handler is guaranteed active
+        deadline = time.monotonic() + 12.0
+        started_seen = False
+        assert self.proc.stdout is not None
+        fd = self.proc.stdout.fileno()
+        while time.monotonic() < deadline:
+            r, _, _ = select.select([fd], [], [], 0.25)
+            if r:
+                line = self.proc.stdout.readline()
+                if not line:
+                    break
+                if "Recording started" in line:
+                    started_seen = True
+                    break
+        self.t0 = time.monotonic()
+        print(f"[REC START] {self.out_mp4.name} (pid={self.proc.pid}, ready={started_seen})", flush=True)
 
     def stop(self) -> int:
         if self.proc is None:
             return 0
-        out = err = ""
+        out = ""
         try:
             self.proc.send_signal(signal.SIGINT)
-            out, err = self.proc.communicate(timeout=20)
+            out, _ = self.proc.communicate(timeout=20)
         except subprocess.TimeoutExpired:
             print(f"[WARN] SIGINT timed out for {self.out_mp4.name}; sending SIGTERM...", flush=True)
             self.proc.terminate()
             try:
-                out, err = self.proc.communicate(timeout=10)
+                out, _ = self.proc.communicate(timeout=10)
             except subprocess.TimeoutExpired:
                 self.proc.kill()
-                out, err = self.proc.communicate(timeout=5)
+                out, _ = self.proc.communicate(timeout=5)
         elapsed = time.monotonic() - self.t0
         sz = self.out_mp4.stat().st_size if self.out_mp4.is_file() else 0
         has_ftyp = (b"ftyp" in self.out_mp4.read_bytes()[:32]) if sz >= 32 else False
         print(f"[REC DONE]  {self.out_mp4.name} wall={elapsed:.1f}s bytes={sz} ftyp={has_ftyp}", flush=True)
-        if sz < 20_000 and (out.strip() or err.strip()):
-            print(f"[REC LOG]   out={out.strip()[:200]} err={err.strip()[:200]}", flush=True)
+        if sz < 20_000 and out.strip():
+            print(f"[REC LOG]   out={out.strip()[:200]}", flush=True)
         return sz
 
 
@@ -192,6 +207,8 @@ def main() -> int:
     ready_marker = Path(app_data) / "tmp" / "fdb_sim_ready.txt"
     rec_start_marker = Path(app_data) / "tmp" / "fdb_sim_rec_start.txt"
 
+    rec_offsets: dict[str, float] = {}
+
     # ── CLIP 02A: Animated Lottie Launch + Live Light <-> Dark ────────────────
     set_appearance(udid, "light")
     ready_marker.unlink(missing_ok=True)
@@ -202,6 +219,7 @@ def main() -> int:
     time.sleep(0.5)
     rec = SimRecorder(udid, promo_dir / "ch02a_login_theme.mp4")
     rec.start()
+    rec_offsets["ch02a_login_theme.mp4"] = 0.0
     time.sleep(3.5)
     set_appearance(udid, "dark")
     time.sleep(3.8)
@@ -248,16 +266,18 @@ def main() -> int:
         rec_start_marker.unlink(missing_ok=True)
         tok = f"{screen_key}_rec"
         launch_app(udid, {"FDB_SIM_DEMO_SCREEN": screen_key, "FDB_SIM_READY_TOKEN": tok, "FDB_SIM_CHAT_PEER": "test02"})
-        s_ok, s_dt = wait_marker(rec_start_marker, tok, 18.0)
-        print(f"[CH] {fname}: rec_start={s_ok} ({s_dt:.2f}s)", flush=True)
-
+        # Start recorder right after launch so "Recording started" is guaranteed ready BEFORE choreography begins!
         rec = SimRecorder(udid, promo_dir / fname)
         rec.start()
-        t_rec = time.monotonic()
+        s_ok, s_dt = wait_marker(rec_start_marker, tok, 18.0)
+        rec_offsets[fname] = round(max(0.0, time.monotonic() - rec.t0), 2)
+        print(f"[CH] {fname}: rec_start={s_ok} ({s_dt:.2f}s, offset={rec_offsets[fname]}s)", flush=True)
+
+        t_choreo = time.monotonic()
         flipped_dark = False
         flipped_light = False
-        while time.monotonic() - t_rec < max_dur:
-            el = time.monotonic() - t_rec
+        while time.monotonic() - t_choreo < max_dur:
+            el = time.monotonic() - t_choreo
             if flip_dark_at > 0 and not flipped_dark and el >= flip_dark_at:
                 set_appearance(udid, "dark")
                 flipped_dark = True
@@ -271,7 +291,7 @@ def main() -> int:
                 except OSError:
                     pass
             time.sleep(0.15)
-        time.sleep(0.4)
+        time.sleep(0.5)
         rec.stop()
         set_appearance(udid, "light")
 
@@ -280,7 +300,12 @@ def main() -> int:
     for p in sorted(promo_dir.glob("ch*.mp4")):
         sz = p.stat().st_size
         has_ftyp = (b"ftyp" in p.read_bytes()[:32]) if sz >= 32 else False
-        items.append({"file": p.name, "bytes": sz, "has_ftyp": has_ftyp})
+        items.append({
+            "file": p.name,
+            "bytes": sz,
+            "has_ftyp": has_ftyp,
+            "choreo_start_sec": rec_offsets.get(p.name, 0.0),
+        })
     (promo_dir / "promo_manifest.json").write_text(
         json.dumps({"platform": "ios", "version": "4.0.30", "clips": items}, indent=2),
         encoding="utf-8",
