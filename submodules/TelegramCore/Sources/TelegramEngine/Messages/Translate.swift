@@ -1347,7 +1347,7 @@ func _internal_installAIMessageStyle(account: Account, style: TelegramComposeAIM
 /// One refresh of the cloud AI text styles (launch sync time, Part 4b): `aicompose.getTones` with the stored hash when
 /// `sendsHash`, the answer stored, then the outcome; an error stores nothing.
 func synchronizeCloudAITextStylesOnce(postbox: Postbox, network: Network, sendsHash: Bool) -> Signal<RefreshOutcome, NoError> {
-    guard let snapshot = FdbFeatureFlags.shared.existingSnapshot(for: network.accountId) else {
+    guard let accountId = network.accountId, let snapshot = FdbFeatureFlags.shared.existingSnapshot(for: accountId) else {
         // Initial appConfiguration has not been parsed yet; retry shortly instead of locking out for 1 hour.
         return .single(.answered(nextMillis: 15_000))
     }

@@ -1431,7 +1431,10 @@ public final class FdbFeatureFlags: @unchecked Sendable {
         return snap
     }
 
-    public func existingSnapshot(for accountId: AccountRecordId) -> Snapshot? {
+    public func existingSnapshot(for accountId: AccountRecordId?) -> Snapshot? {
+        guard let accountId = accountId else {
+            return nil
+        }
         self.lock.lock()
         let snap = self.accountSnapshots[accountId]
         self.lock.unlock()
