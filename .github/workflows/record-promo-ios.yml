@@ -1,0 +1,361 @@
+name: Record FaDianBao iOS Promo Raw Clips (Apple Silicon Simulator 60fps)
+
+on:
+  push:
+    branches:
+      - 'promo/r30-capture'
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Version string"
+        required: false
+        default: "4.0.30"
+      build_number:
+        description: "Build number"
+        required: false
+        default: "4000030"
+
+concurrency:
+  group: record-promo-ios-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  record-ios-promo:
+    name: Record 10 Native 60fps Promo Clips on iOS Simulator (ios_sim_arm64)
+    runs-on: xcode-27
+    timeout-minutes: 90
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          submodules: 'recursive'
+          fetch-depth: 1
+
+      - name: Select Xcode & verify Simulator runtime
+        run: |
+          set -e
+          XCODE_VERSION=$(python3 -c 'import json; print(json.load(open("versions.json"))["xcode"])')
+          if [ -d "/Applications/Xcode_${XCODE_VERSION}.app/Contents/Developer" ]; then
+            sudo xcode-select -s "/Applications/Xcode_${XCODE_VERSION}.app/Contents/Developer"
+          else
+            LATEST_XCODE=$(ls -d /Applications/Xcode*.app 2>/dev/null | sort -V | tail -n 1 || true)
+            if [ -n "$LATEST_XCODE" ] && [ -d "${LATEST_XCODE}/Contents/Developer" ]; then
+              sudo xcode-select -s "${LATEST_XCODE}/Contents/Developer"
+            fi
+          fi
+          xcodebuild -version
+          xcrun simctl list runtimes available
+
+      - name: Prepare canonical simulator workspace
+        run: |
+          sudo mkdir -p /Users/Shared
+          sudo rm -rf /Users/Shared/fadianbao-ios-sim
+          mkdir -p /Users/Shared/fadianbao-ios-sim
+          rsync -a --exclude='.git' "$GITHUB_WORKSPACE/" /Users/Shared/fadianbao-ios-sim/
+
+      - name: Materialize MTProto build config
+        env:
+          FDB_MTPROTO_HOST: ${{ secrets.FDB_MTPROTO_HOST }}
+          FDB_MTPROTO_PORT: ${{ secrets.FDB_MTPROTO_PORT }}
+          FDB_PUBLIC_BASE_URL: ${{ secrets.FDB_PUBLIC_BASE_URL }}
+          FDB_RSA_PUBKEY_PEM: ${{ secrets.FDB_RSA_PUBKEY_PEM }}
+          FDB_APP_VERSION: ${{ inputs.version || '4.0.30' }}
+          FDB_VERSION_CODE: ${{ inputs.build_number || '4000030' }}
+        run: |
+          set -e
+          cd /Users/Shared/fadianbao-ios-sim
+          python3 scripts/gen_fdb_ios_config.py \
+            --version "${FDB_APP_VERSION}" \
+            --version-code "${FDB_VERSION_CODE}"
+          echo "APP_VERSION=${FDB_APP_VERSION}" >> "$GITHUB_ENV"
+          echo "BUILD_NUMBER=${FDB_VERSION_CODE}" >> "$GITHUB_ENV"
+
+      - name: Restore warmed Simulator Bazel cache from private HK OSS
+        env:
+          OSS_CACHE_BUCKET: ${{ secrets.OSS_CACHE_BUCKET }}
+          OSS_CACHE_ENDPOINT: ${{ secrets.OSS_CACHE_ENDPOINT }}
+          OSS_CACHE_AK: ${{ secrets.OSS_CACHE_AK }}
+          OSS_CACHE_SK: ${{ secrets.OSS_CACHE_SK }}
+        run: |
+          set -e
+          mkdir -p /Users/Shared/bazel-sim-disk-cache
+          DEPS_HASH=$(shasum -a 256 MODULE.bazel .bazelrc | shasum -a 256 | awk '{print substr($1,1,16)}')
+          if [ -z "${OSS_CACHE_BUCKET}" ] || [ -z "${OSS_CACHE_AK}" ]; then
+            echo "[OSS-CACHE] Secrets missing; cold build"
+            exit 0
+          fi
+          command -v zstd >/dev/null 2>&1 || brew install zstd
+          curl -fsSL https://gosspublic.alicdn.com/ossutil/1.7.19/ossutil-v1.7.19-mac-arm64.zip -o /tmp/ossutil.zip
+          rm -rf /tmp/ossutil_dir && unzip -q -o /tmp/ossutil.zip -d /tmp/ossutil_dir
+          OSSBIN=$(find /tmp/ossutil_dir -type f -name 'ossutil*' | head -n 1)
+          chmod +x "$OSSBIN"
+          sudo install -m 0755 "$OSSBIN" /usr/local/bin/ossutil
+          rm -rf /tmp/ossutil.zip /tmp/ossutil_dir
+          EXACT="oss://${OSS_CACHE_BUCKET}/ios-bazel-sim/cache-v1-${DEPS_HASH}.tar.zst"
+          LATEST="oss://${OSS_CACHE_BUCKET}/ios-bazel-sim/cache-v1-latest.tar.zst"
+          if ossutil cp "$EXACT" /tmp/bazel-sim-cache.tar.zst \
+              -e "${OSS_CACHE_ENDPOINT}" -i "${OSS_CACHE_AK}" -k "${OSS_CACHE_SK}" \
+              --region cn-hongkong --sign-version v4 --parallel 8 -f >/dev/null 2>&1; then
+            (set -o pipefail; zstd -d -c /tmp/bazel-sim-cache.tar.zst | tar -xf - -C /Users/Shared/bazel-sim-disk-cache) || true
+            rm -f /tmp/bazel-sim-cache.tar.zst
+            echo "[OSS-CACHE] Restored exact cache: $(du -sh /Users/Shared/bazel-sim-disk-cache | awk '{print $1}')"
+          elif ossutil cp "$LATEST" /tmp/bazel-sim-cache.tar.zst \
+              -e "${OSS_CACHE_ENDPOINT}" -i "${OSS_CACHE_AK}" -k "${OSS_CACHE_SK}" \
+              --region cn-hongkong --sign-version v4 --parallel 8 -f >/dev/null 2>&1; then
+            (set -o pipefail; zstd -d -c /tmp/bazel-sim-cache.tar.zst | tar -xf - -C /Users/Shared/bazel-sim-disk-cache) || true
+            rm -f /tmp/bazel-sim-cache.tar.zst
+            echo "[OSS-CACHE] Restored fallback latest cache: $(du -sh /Users/Shared/bazel-sim-disk-cache | awk '{print $1}')"
+          fi
+
+      - name: Build FaDianBao iOS Simulator App (debug_sim_arm64)
+        run: |
+          set -e
+          cd /Users/Shared/fadianbao-ios-sim
+          mkdir -p /Users/Shared/bazel-sim-disk-cache
+          python3 -u build-system/Make/Make.py \
+            --overrideXcodeVersion \
+            --overrideBazelVersion \
+            --bazelUserRoot="/private/var/tmp/_bazel_fdb_sim" \
+            --cacheDir="/Users/Shared/bazel-sim-disk-cache" \
+            build \
+            --configurationPath="build-system/fadianbao-configuration.json" \
+            --xcodeManagedCodesigning \
+            --disableExtensions \
+            --disableProvisioningProfiles \
+            --configuration=debug_sim_arm64 \
+            --buildNumber="${BUILD_NUMBER}" \
+            --enableParallelSwiftmoduleGeneration \
+            --outputBuildArtifactsPath="/Users/Shared/fadianbao-ios-sim/build/sim-artifacts"
+
+      - name: Boot iPhone Simulator & Record 10 Native 60fps Promo Video Clips
+        env:
+          FDB_CI_TEST_USER: ${{ secrets.FDB_CI_TEST_USER }}
+          FDB_CI_TEST_PASS: ${{ secrets.FDB_CI_TEST_PASS }}
+        run: |
+          set -e
+          cd /Users/Shared/fadianbao-ios-sim
+          SIM_IPA="build/sim-artifacts/Telegram.ipa"
+          if [ ! -f "$SIM_IPA" ]; then
+            SIM_IPA=$(find bazel-out -name "Telegram.ipa" | head -n 1)
+          fi
+          EXTRACT_DIR="/tmp/fdb-sim-app"
+          PROMO_DIR="/Users/Shared/fdb-ios-promo-raw"
+          rm -rf "$EXTRACT_DIR" "$PROMO_DIR"
+          mkdir -p "$EXTRACT_DIR" "$PROMO_DIR"
+          unzip -q "$SIM_IPA" -d "$EXTRACT_DIR"
+          APP_BUNDLE=$(find "$EXTRACT_DIR/Payload" -maxdepth 1 -name "*.app" | head -n 1)
+          test -d "$APP_BUNDLE"
+
+          # Reclaim RAM & disk before booting Simulator
+          pkill -9 -f bazel 2>/dev/null || true
+          pkill -9 -f java 2>/dev/null || true
+          rm -rf /private/var/tmp/_bazel_fdb_sim /Users/Shared/bazel-sim-disk-cache /Users/Shared/fadianbao-ios-sim/bazel-out /Users/Shared/fadianbao-ios-sim/build/sim-artifacts 2>/dev/null || true
+          xcrun simctl shutdown all 2>/dev/null || true
+
+          SIM_UDID=$(python3 - <<'PY'
+          import json, subprocess, sys
+          data = json.loads(subprocess.check_output(["xcrun", "simctl", "list", "devices", "available", "-j"]))
+          candidates = []
+          for runtime, devices in sorted(data.get("devices", {}).items(), reverse=True):
+              if "iOS" not in runtime:
+                  continue
+              for dev in devices:
+                  name = dev.get("name", "")
+                  if dev.get("isAvailable") and "iPhone" in name and "Duo" not in name and "Fold" not in name:
+                      candidates.append((runtime, name, dev["udid"]))
+          for preferred in ("iPhone 17 Pro", "iPhone 17", "iPhone 16 Pro", "iPhone 16", "iPhone 15 Pro", "iPhone 15"):
+              for _, name, udid in candidates:
+                  if name == preferred:
+                      print(udid)
+                      sys.exit(0)
+          print(candidates[0][2])
+          PY
+          )
+          echo "SIM_UDID=${SIM_UDID}" >> "$GITHUB_ENV"
+          echo "Selected Simulator: ${SIM_UDID}"
+
+          xcrun simctl boot "$SIM_UDID" || true
+          xcrun simctl bootstatus "$SIM_UDID" -b
+          xcrun simctl spawn "$SIM_UDID" defaults write "Apple Global Domain" AppleLanguages -array "zh-Hans-CN"
+          xcrun simctl spawn "$SIM_UDID" defaults write "Apple Global Domain" AppleLocale -string "zh_CN"
+          xcrun simctl spawn "$SIM_UDID" defaults write com.apple.Preferences DidShowContinuousPathIntroduction -bool true || true
+          xcrun simctl spawn "$SIM_UDID" defaults write com.apple.Preferences KeyboardDidShowContinuousPathIntroduction -bool true || true
+          xcrun simctl status_bar "$SIM_UDID" override \
+            --time "9:41" \
+            --dataNetwork wifi \
+            --wifiMode active \
+            --wifiBars 3 \
+            --cellularMode active \
+            --cellularBars 4 \
+            --batteryState charged \
+            --batteryLevel 100 || true
+
+          BUNDLE_ID="com.fadianbao.im"
+          xcrun simctl terminate "$SIM_UDID" "$BUNDLE_ID" 2>/dev/null || true
+          xcrun simctl uninstall "$SIM_UDID" "$BUNDLE_ID" 2>/dev/null || true
+          xcrun simctl install "$SIM_UDID" "$APP_BUNDLE"
+          xcrun simctl privacy "$SIM_UDID" grant all "$BUNDLE_ID" 2>/dev/null || true
+          APP_DATA_DIR=$(xcrun simctl get_app_container "$SIM_UDID" "$BUNDLE_ID" data)
+          READY_MARKER="${APP_DATA_DIR}/tmp/fdb_sim_ready.txt"
+          REC_START_MARKER="${APP_DATA_DIR}/tmp/fdb_sim_rec_start.txt"
+
+          wait_marker() {
+            local marker="$1"
+            local token="$2"
+            local max_secs="$3"
+            python3 - "$marker" "$token" "$max_secs" <<'PY'
+          import os, sys, time
+          marker, token, max_s = sys.argv[1], sys.argv[2], float(sys.argv[3])
+          t0 = time.monotonic()
+          while time.monotonic() - t0 < max_s:
+              if os.path.isfile(marker):
+                  try:
+                      if open(marker, "r", encoding="utf-8").read().strip() == token:
+                          print(f"hit in {time.monotonic()-t0:.2f}s")
+                          sys.exit(0)
+                  except OSError:
+                      pass
+              time.sleep(0.15)
+          print(f"timeout {max_s:.1f}s")
+          PY
+          }
+
+          stop_recording() {
+            local pid="$1"
+            kill -INT "$pid" 2>/dev/null || true
+            local i=0
+            while kill -0 "$pid" 2>/dev/null && [ "$i" -lt 30 ]; do
+              sleep 0.5
+              i=$((i + 1))
+            done
+            wait "$pid" 2>/dev/null || true
+          }
+
+          # ------------------------------------------------------------------
+          # CLIP 02A: Animated Lottie Launch Screen + Live Light <-> Dark Switch
+          # ------------------------------------------------------------------
+          xcrun simctl ui "$SIM_UDID" appearance light || true
+          rm -f "$READY_MARKER" "$REC_START_MARKER"
+          SIMCTL_CHILD_FDB_SIM_DEMO_SCREEN="cold_launch_zh" \
+          SIMCTL_CHILD_FDB_SIM_READY_TOKEN="warmup_cold" \
+          xcrun simctl launch --terminate-running-process "$SIM_UDID" "$BUNDLE_ID" || true
+          wait_marker "$READY_MARKER" "warmup_cold" 12
+          sleep 0.6
+
+          xcrun simctl io "$SIM_UDID" recordVideo --codec=h264 --force "${PROMO_DIR}/ch02a_login_theme.mp4" &
+          REC_PID=$!
+          sleep 3.6
+          xcrun simctl ui "$SIM_UDID" appearance dark || true
+          sleep 3.8
+          xcrun simctl ui "$SIM_UDID" appearance light || true
+          sleep 2.8
+          stop_recording "$REC_PID"
+          echo "[CLIP] ch02a_login_theme.mp4 ($(stat -f%z "${PROMO_DIR}/ch02a_login_theme.mp4" 2>/dev/null || echo 0) bytes)"
+
+          # ------------------------------------------------------------------
+          # OFF-CAMERA LOGIN (Clean Demo Account, zero credentials on video)
+          # ------------------------------------------------------------------
+          xcrun simctl terminate "$SIM_UDID" "$BUNDLE_ID" 2>/dev/null || true
+          xcrun simctl ui "$SIM_UDID" appearance light || true
+          rm -f "$READY_MARKER" "$REC_START_MARKER"
+          SIMCTL_CHILD_FDB_SIM_DEMO_SCREEN="chat_list" \
+          SIMCTL_CHILD_FDB_SIM_READY_TOKEN="login_warmup" \
+          SIMCTL_CHILD_FDB_SIM_USER="$FDB_CI_TEST_USER" \
+          SIMCTL_CHILD_FDB_SIM_PASS="$FDB_CI_TEST_PASS" \
+          xcrun simctl launch --terminate-running-process "$SIM_UDID" "$BUNDLE_ID" || true
+          echo "[LOGIN] Warmup: $(wait_marker "$READY_MARKER" "login_warmup" 30)"
+          # Second warmup launch to ensure Postbox + attachMenuBots + 777000 + stickers hydrated
+          rm -f "$READY_MARKER" "$REC_START_MARKER"
+          SIMCTL_CHILD_FDB_SIM_DEMO_SCREEN="chat_list" \
+          SIMCTL_CHILD_FDB_SIM_READY_TOKEN="login_hydrate" \
+          xcrun simctl launch --terminate-running-process "$SIM_UDID" "$BUNDLE_ID" || true
+          echo "[LOGIN] Hydrate: $(wait_marker "$READY_MARKER" "login_hydrate" 15)"
+
+          record_promo_chapter() {
+            local out_name="$1"
+            local screen_key="$2"
+            local max_dur="$3"
+            local theme_flip_sec="${4:-0}"
+            local theme_back_sec="${5:-0}"
+
+            xcrun simctl ui "$SIM_UDID" appearance light || true
+            xcrun simctl terminate "$SIM_UDID" "$BUNDLE_ID" 2>/dev/null || true
+            sleep 0.5
+            rm -f "$READY_MARKER" "$REC_START_MARKER"
+            local tok="${screen_key}_rec"
+            SIMCTL_CHILD_FDB_SIM_DEMO_SCREEN="$screen_key" \
+            SIMCTL_CHILD_FDB_SIM_READY_TOKEN="$tok" \
+            SIMCTL_CHILD_FDB_SIM_CHAT_PEER="test02" \
+            xcrun simctl launch --terminate-running-process "$SIM_UDID" "$BUNDLE_ID" || true
+
+            echo "[CH] ${out_name}: waiting rec_start... $(wait_marker "$REC_START_MARKER" "$tok" 18)"
+            xcrun simctl io "$SIM_UDID" recordVideo --codec=h264 --force "${PROMO_DIR}/${out_name}" &
+            local rpid=$!
+
+            if [ "$theme_flip_sec" -gt 0 ]; then
+              (
+                sleep "$theme_flip_sec"
+                xcrun simctl ui "$SIM_UDID" appearance dark || true
+                if [ "$theme_back_sec" -gt 0 ]; then
+                  sleep "$theme_back_sec"
+                  xcrun simctl ui "$SIM_UDID" appearance light || true
+                fi
+              ) &
+              local tpid=$!
+              echo "[CH] ${out_name}: waiting ready... $(wait_marker "$READY_MARKER" "$tok" "$max_dur")"
+              wait "$tpid" 2>/dev/null || true
+            else
+              echo "[CH] ${out_name}: waiting ready... $(wait_marker "$READY_MARKER" "$tok" "$max_dur")"
+            fi
+
+            sleep 0.4
+            stop_recording "$rpid"
+            xcrun simctl ui "$SIM_UDID" appearance light || true
+            local sz
+            sz=$(stat -f%z "${PROMO_DIR}/${out_name}" 2>/dev/null || echo 0)
+            echo "[CLIP] ${out_name} (${sz} bytes)"
+          }
+
+          record_promo_chapter "ch02b_chatlist_theme.mp4" "promo_ch02_chatlist_theme" 18 3 4
+          record_promo_chapter "ch03_chatlist_search.mp4" "promo_ch03" 22 0 0
+          record_promo_chapter "ch04_chat_stickers.mp4"   "promo_ch04" 24 0 0
+          record_promo_chapter "ch05_voice_saved.mp4"     "promo_ch05" 22 0 0
+          record_promo_chapter "ch06_group_polls.mp4"     "promo_ch06" 22 0 0
+          record_promo_chapter "ch07_stories_miniapp.mp4" "promo_ch07" 24 0 0
+          record_promo_chapter "ch08_qr_card.mp4"         "promo_ch08" 21 6 4
+          record_promo_chapter "ch09_privacy_security.mp4" "promo_ch09" 24 0 0
+          record_promo_chapter "ch10_theme_update.mp4"    "promo_ch10" 22 2 3
+
+          ls -lh "$PROMO_DIR"
+          python3 - "$PROMO_DIR" <<'PY'
+          import json, os, sys
+          from pathlib import Path
+          d = Path(sys.argv[1])
+          items = []
+          for p in sorted(d.glob("ch*.mp4")):
+              sz = p.stat().st_size
+              hdr = p.read_bytes()[:32]
+              items.append({"file": p.name, "bytes": sz, "has_ftyp": b"ftyp" in hdr})
+          (d / "promo_manifest.json").write_text(json.dumps({"platform": "ios", "version": "4.0.30", "clips": items}, indent=2))
+          valid = [i for i in items if i["bytes"] > 50_000 and i["has_ftyp"]]
+          print(f"[SUMMARY] Valid iOS raw promo clips: {len(valid)}/{len(items)}")
+          if len(valid) < 9:
+              sys.exit(1)
+          PY
+
+      - name: Shutdown simulator & clean sensitive configs
+        if: always()
+        run: |
+          if [ -n "${SIM_UDID:-}" ]; then
+            xcrun simctl shutdown "$SIM_UDID" 2>/dev/null || true
+          fi
+          rm -rf /tmp/fdb-sim-app /Users/Shared/fadianbao-ios-sim/submodules/MtProtoKit/Sources/FdbBuildConfig.h /Users/Shared/fadianbao-ios-sim/submodules/TelegramCore/Sources/FdbBuildConfig.swift || true
+
+      - name: Upload iOS Promo Raw Clips Artifact
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: promo-raw-ios-v${{ env.APP_VERSION || inputs.version || '4.0.30' }}
+          path: /Users/Shared/fdb-ios-promo-raw/*
+          retention-days: 14
+          if-no-files-found: warn

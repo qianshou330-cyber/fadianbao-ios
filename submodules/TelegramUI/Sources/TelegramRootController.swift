@@ -400,19 +400,66 @@ public final class TelegramRootController: NavigationController, TelegramRootCon
         })
     }
 
-    private func fdbSimOpenChat(peer: EnginePeer, forceOpen: Bool, afterOpen: ((ChatController?) -> Void)? = nil) {
+    private func fdbSimOpenChat(peer: EnginePeer, forceOpen: Bool, animated: Bool = false, afterOpen: ((ChatController?) -> Void)? = nil) {
         self.context.sharedContext.navigateToChatController(
             NavigateToChatControllerParams(
                 navigationController: self,
                 context: self.context,
                 chatLocation: .peer(peer),
-                animated: false,
+                animated: animated,
                 completion: { chatController in
                     afterOpen?(chatController)
                 },
                 forceOpenChat: forceOpen
             )
         )
+    }
+
+    private func fdbSimSignalRecStart(screen: String) {
+        let token = ProcessInfo.processInfo.environment["FDB_SIM_READY_TOKEN"] ?? screen
+        let path = (NSTemporaryDirectory() as NSString).appendingPathComponent("fdb_sim_rec_start.txt")
+        try? token.write(toFile: path, atomically: true, encoding: .utf8)
+    }
+
+    private func fdbSimSmoothScroll(in rootView: UIView?, dy: CGFloat, duration: TimeInterval = 1.5, horizontal: Bool = false) {
+        guard let rootView else { return }
+        var candidates: [UIScrollView] = []
+        func collect(_ v: UIView) {
+            if v.isHidden || v.alpha < 0.05 { return }
+            if let sv = v as? UIScrollView {
+                if horizontal {
+                    if sv.contentSize.width > sv.bounds.width + 24.0 && sv.bounds.height >= 40.0 {
+                        candidates.append(sv)
+                    }
+                } else {
+                    if sv.contentSize.height > sv.bounds.height + 24.0 && sv.bounds.width >= 120.0 {
+                        candidates.append(sv)
+                    }
+                }
+            }
+            for sub in v.subviews {
+                collect(sub)
+            }
+        }
+        collect(rootView)
+        guard let sv = candidates.max(by: { ($0.bounds.width * $0.bounds.height) < ($1.bounds.width * $1.bounds.height) }) else {
+            return
+        }
+        if horizontal {
+            let minX = -sv.adjustedContentInset.left
+            let maxX = max(minX, sv.contentSize.width - sv.bounds.width + sv.adjustedContentInset.right)
+            let targetX = min(maxX, max(minX, sv.contentOffset.x + dy))
+            UIView.animate(withDuration: duration, delay: 0.0, options: [.curveEaseInOut, .allowUserInteraction]) {
+                sv.contentOffset = CGPoint(x: targetX, y: sv.contentOffset.y)
+            }
+        } else {
+            let minY = -sv.adjustedContentInset.top
+            let maxY = max(minY, sv.contentSize.height - sv.bounds.height + sv.adjustedContentInset.bottom)
+            let targetY = min(maxY, max(minY, sv.contentOffset.y + dy))
+            UIView.animate(withDuration: duration, delay: 0.0, options: [.curveEaseInOut, .allowUserInteraction]) {
+                sv.contentOffset = CGPoint(x: sv.contentOffset.x, y: targetY)
+            }
+        }
     }
 
     private func fdbSimSignalReady(screen: String, settle: TimeInterval = 1.0) {
@@ -1032,6 +1079,445 @@ public final class TelegramRootController: NavigationController, TelegramRootCon
                 self.pushViewController(gridController, animated: false)
                 Logger.shared.log("FdbSim", "stories_my_grid opened peerId=\(self.context.account.peerId.toInt64())")
                 self.fdbSimSignalReady(screen: screen, settle: 1.5)
+            }
+        case "promo_ch02_chatlist_theme":
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.8) { [weak self] in
+                guard let self else { return }
+                self.fdbSimWaitConnected(maxWait: 6.0) { [weak self] _ in
+                    guard let self else { return }
+                    self.openChats()
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.8) { [weak self] in
+                        guard let self else { return }
+                        self.fdbSimSignalRecStart(screen: screen)
+                        // Runner toggles appearance light -> dark -> light while smooth scrolling chat list
+                        DispatchQueue.main.asyncAfter(deadline: .now() + 2.0) { [weak self] in
+                            self?.fdbSimSmoothScroll(in: self?.chatListController?.view, dy: 220.0, duration: 1.5)
+                        }
+                        DispatchQueue.main.asyncAfter(deadline: .now() + 6.0) { [weak self] in
+                            self?.fdbSimSmoothScroll(in: self?.chatListController?.view, dy: -220.0, duration: 1.5)
+                        }
+                        self.fdbSimSignalReady(screen: screen, settle: 11.5)
+                    }
+                }
+            }
+        case "promo_ch03":
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.8) { [weak self] in
+                guard let self else { return }
+                self.fdbSimWaitConnected(maxWait: 6.0) { [weak self] _ in
+                    guard let self else { return }
+                    self.openChats()
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.8) { [weak self] in
+                        guard let self else { return }
+                        self.fdbSimSignalRecStart(screen: screen)
+                        // 1. Smooth scroll chat list
+                        DispatchQueue.main.asyncAfter(deadline: .now() + 1.2) { [weak self] in
+                            self?.fdbSimSmoothScroll(in: self?.chatListController?.view, dy: 260.0, duration: 1.4)
+                        }
+                        DispatchQueue.main.asyncAfter(deadline: .now() + 2.8) { [weak self] in
+                            self?.fdbSimSmoothScroll(in: self?.chatListController?.view, dy: -260.0, duration: 1.2)
+                        }
+                        // 2. Push Chat Folders animated
+                        DispatchQueue.main.asyncAfter(deadline: .now() + 4.3) { [weak self] in
+                            guard let self else { return }
+                            let folders = chatListFilterPresetListController(context: self.context, mode: .default)
+                            self.pushViewController(folders, animated: true)
+                        }
+                        // 3. Pop back & activate Global Search with "test"
+                        DispatchQueue.main.asyncAfter(deadline: .now() + 7.2) { [weak self] in
+                            guard let self else { return }
+                            self.popToRoot(animated: true)
+                            DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) { [weak self] in
+                                self?.openChatsController(activateSearch: true, filter: .chats, query: "test")
+                            }
+                        }
+                        // 4. Open 777000 Official Service Notifications animated
+                        DispatchQueue.main.asyncAfter(deadline: .now() + 11.4) { [weak self] in
+                            guard let self else { return }
+                            let servicePeerId = EnginePeer.Id(namespace: Namespaces.Peer.CloudUser, id: EnginePeer.Id.Id._internalFromInt64Value(777000))
+                            let _ = (self.context.engine.data.get(
+                                TelegramEngine.EngineData.Item.Peer.Peer(id: servicePeerId)
+                            )
+                            |> deliverOnMainQueue).startStandalone(next: { [weak self] peer in
+                                guard let self else { return }
+                                self.popToRoot(animated: false)
+                                if let peer {
+                                    self.fdbSimOpenChat(peer: peer, forceOpen: true, animated: true) { [weak self] _ in
+                                        DispatchQueue.main.asyncAfter(deadline: .now() + 1.2) { [weak self] in
+                                            self?.fdbSimSmoothScroll(in: self?.viewControllers.last?.view, dy: -160.0, duration: 1.3)
+                                        }
+                                    }
+                                }
+                            })
+                        }
+                        self.fdbSimSignalReady(screen: screen, settle: 16.5)
+                    }
+                }
+            }
+        case "promo_ch04":
+            let targetUsername = env["FDB_SIM_CHAT_PEER"].flatMap { $0.isEmpty ? nil : $0 } ?? "test02"
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) { [weak self] in
+                guard let self else { return }
+                self.fdbSimResolvePeer(username: targetUsername) { [weak self] peer in
+                    guard let self, let peer else {
+                        self?.fdbSimSignalRecStart(screen: screen)
+                        self?.fdbSimSignalReady(screen: screen, settle: 3.0)
+                        return
+                    }
+                    self.fdbSimOpenChat(peer: peer, forceOpen: peer.id == self.context.account.peerId, animated: false) { [weak self] chatController in
+                        guard let self else { return }
+                        DispatchQueue.main.asyncAfter(deadline: .now() + 1.2) { [weak self, weak chatController] in
+                            guard let self else { return }
+                            self.fdbSimSignalRecStart(screen: screen)
+                            // 1. Smoothly browse 1v1 chat messages
+                            DispatchQueue.main.asyncAfter(deadline: .now() + 1.0) { [weak self] in
+                                self?.fdbSimSmoothScroll(in: self?.viewControllers.last?.view, dy: -220.0, duration: 1.3)
+                            }
+                            DispatchQueue.main.asyncAfter(deadline: .now() + 2.5) { [weak self] in
+                                self?.fdbSimSmoothScroll(in: self?.viewControllers.last?.view, dy: 220.0, duration: 1.1)
+                            }
+                            // 2. Open 282 Local 60fps Lottie Stickers panel!
+                            DispatchQueue.main.asyncAfter(deadline: .now() + 4.0) { [weak chatController] in
+                                if let chatImpl = chatController as? ChatControllerImpl {
+                                    chatImpl.chatDisplayNode.openStickers(beginWithEmoji: false)
+                                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) { [weak chatImpl] in
+                                        chatImpl?.chatDisplayNode.fdbSelectEntityKeyboardTab("stickers")
+                                    }
+                                }
+                            }
+                            // 3. Smooth scroll inside vibrant animated sticker grid
+                            DispatchQueue.main.asyncAfter(deadline: .now() + 6.6) { [weak self] in
+                                self?.fdbSimSmoothScroll(in: self?.viewControllers.last?.view, dy: 340.0, duration: 1.8)
+                            }
+                            DispatchQueue.main.asyncAfter(deadline: .now() + 9.2) { [weak self] in
+                                self?.fdbSimSmoothScroll(in: self?.viewControllers.last?.view, dy: 320.0, duration: 1.8)
+                            }
+                            // 4. Switch to Custom Animated Emoji tab!
+                            DispatchQueue.main.asyncAfter(deadline: .now() + 11.8) { [weak chatController] in
+                                if let chatImpl = chatController as? ChatControllerImpl {
+                                    chatImpl.chatDisplayNode.fdbSelectEntityKeyboardTab("emoji")
+                                }
+                            }
+                            DispatchQueue.main.asyncAfter(deadline: .now() + 14.0) { [weak self] in
+                                self?.fdbSimSmoothScroll(in: self?.viewControllers.last?.view, dy: 240.0, duration: 1.6)
+                            }
+                            self.fdbSimSignalReady(screen: screen, settle: 17.5)
+                        }
+                    }
+                }
+            }
+        case "promo_ch05":
+            let targetUsername = env["FDB_SIM_CHAT_PEER"].flatMap { $0.isEmpty ? nil : $0 } ?? "test02"
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) { [weak self] in
+                guard let self else { return }
+                self.fdbSimResolvePeer(username: targetUsername) { [weak self] peer in
+                    guard let self, let peer else {
+                        self?.fdbSimSignalRecStart(screen: screen)
+                        self?.fdbSimSignalReady(screen: screen, settle: 3.0)
+                        return
+                    }
+                    self.fdbSimOpenChat(peer: peer, forceOpen: peer.id == self.context.account.peerId, animated: false) { [weak self] _ in
+                        guard let self else { return }
+                        DispatchQueue.main.asyncAfter(deadline: .now() + 1.2) { [weak self] in
+                            guard let self else { return }
+                            self.fdbSimSignalRecStart(screen: screen)
+                            // 1. Showcase media, voice bubbles & rich 1v1 chat history
+                            DispatchQueue.main.asyncAfter(deadline: .now() + 1.0) { [weak self] in
+                                self?.fdbSimSmoothScroll(in: self?.viewControllers.last?.view, dy: -360.0, duration: 1.8)
+                            }
+                            DispatchQueue.main.asyncAfter(deadline: .now() + 3.4) { [weak self] in
+                                self?.fdbSimSmoothScroll(in: self?.viewControllers.last?.view, dy: 360.0, duration: 1.8)
+                            }
+                            // 2. Smoothly transition to Saved Messages (Cloud Favorites)
+                            DispatchQueue.main.asyncAfter(deadline: .now() + 6.2) { [weak self] in
+                                guard let self else { return }
+                                self.popToRoot(animated: true)
+                                DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) { [weak self] in
+                                    guard let self else { return }
+                                    let _ = (self.context.engine.data.get(
+                                        TelegramEngine.EngineData.Item.Peer.Peer(id: self.context.account.peerId)
+                                    )
+                                    |> deliverOnMainQueue).startStandalone(next: { [weak self] selfPeer in
+                                        guard let self, let selfPeer else { return }
+                                        self.fdbSimOpenChat(peer: selfPeer, forceOpen: true, animated: true) { [weak self] _ in
+                                            DispatchQueue.main.asyncAfter(deadline: .now() + 1.4) { [weak self] in
+                                                self?.fdbSimSmoothScroll(in: self?.viewControllers.last?.view, dy: -340.0, duration: 1.8)
+                                            }
+                                            DispatchQueue.main.asyncAfter(deadline: .now() + 3.8) { [weak self] in
+                                                self?.fdbSimSmoothScroll(in: self?.viewControllers.last?.view, dy: 340.0, duration: 1.8)
+                                            }
+                                        }
+                                    })
+                                }
+                            }
+                            self.fdbSimSignalReady(screen: screen, settle: 15.5)
+                        }
+                    }
+                }
+            }
+        case "promo_ch06":
+            let fallbackUser = env["FDB_SIM_CHAT_PEER"].flatMap { $0.isEmpty ? nil : $0 } ?? "admin"
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) { [weak self] in
+                guard let self else { return }
+                self.fdbSimResolvePeer(username: fallbackUser, preferGroup: true) { [weak self] peer in
+                    guard let self, let peer else {
+                        self?.fdbSimSignalRecStart(screen: screen)
+                        self?.fdbSimSignalReady(screen: screen, settle: 3.0)
+                        return
+                    }
+                    self.fdbSimOpenChat(peer: peer, forceOpen: peer.id == self.context.account.peerId, animated: false) { [weak self] _ in
+                        guard let self else { return }
+                        DispatchQueue.main.asyncAfter(deadline: .now() + 1.2) { [weak self] in
+                            guard let self else { return }
+                            self.fdbSimSignalRecStart(screen: screen)
+                            // 1. Scroll through supergroup messages, member tags & polls
+                            DispatchQueue.main.asyncAfter(deadline: .now() + 1.2) { [weak self] in
+                                self?.fdbSimSmoothScroll(in: self?.viewControllers.last?.view, dy: -380.0, duration: 2.0)
+                            }
+                            DispatchQueue.main.asyncAfter(deadline: .now() + 3.8) { [weak self] in
+                                self?.fdbSimSmoothScroll(in: self?.viewControllers.last?.view, dy: 380.0, duration: 1.8)
+                            }
+                            // 2. Push Group Info Screen animated
+                            DispatchQueue.main.asyncAfter(deadline: .now() + 6.6) { [weak self] in
+                                guard let self else { return }
+                                Task { @MainActor [weak self] in
+                                    guard let self else { return }
+                                    self.context.sharedContext.pushPeerInfoController(
+                                        context: self.context,
+                                        peer: peer,
+                                        push: { [weak self] controller in
+                                            guard let self else { return }
+                                            self.pushViewController(controller, animated: true)
+                                            DispatchQueue.main.asyncAfter(deadline: .now() + 1.6) { [weak self] in
+                                                self?.fdbSimSmoothScroll(in: self?.viewControllers.last?.view, dy: 320.0, duration: 1.8)
+                                            }
+                                            DispatchQueue.main.asyncAfter(deadline: .now() + 4.2) { [weak self] in
+                                                self?.fdbSimSmoothScroll(in: self?.viewControllers.last?.view, dy: -320.0, duration: 1.6)
+                                            }
+                                        }
+                                    )
+                                }
+                            }
+                            self.fdbSimSignalReady(screen: screen, settle: 15.5)
+                        }
+                    }
+                }
+            }
+        case "promo_ch07":
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.8) { [weak self] in
+                guard let self else { return }
+                self.fdbSimWaitConnected(maxWait: 6.0) { [weak self] _ in
+                    guard let self else { return }
+                    self.openChats()
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.8) { [weak self] in
+                        guard let self else { return }
+                        self.fdbSimSignalRecStart(screen: screen)
+                        // 1. Smoothly reveal Stories top ribbon
+                        DispatchQueue.main.asyncAfter(deadline: .now() + 0.9) { [weak self] in
+                            self?.chatListController?.scrollToStories(peerId: nil)
+                        }
+                        DispatchQueue.main.asyncAfter(deadline: .now() + 2.0) { [weak self] in
+                            self?.chatListController?.scrollToStories(peerId: nil)
+                        }
+                        // 2. Push My Stories Grid animated
+                        DispatchQueue.main.asyncAfter(deadline: .now() + 4.2) { [weak self] in
+                            guard let self else { return }
+                            let grid = PeerInfoStoryGridScreen(context: self.context, peerId: self.context.account.peerId, scope: .saved)
+                            self.pushViewController(grid, animated: true)
+                        }
+                        // 3. Pop back & open native Half-Sheet Mini App!
+                        DispatchQueue.main.asyncAfter(deadline: .now() + 7.8) { [weak self] in
+                            guard let self else { return }
+                            self.popToRoot(animated: true)
+                            DispatchQueue.main.asyncAfter(deadline: .now() + 0.8) { [weak self] in
+                                guard let self else { return }
+                                let _ = (self.context.engine.messages.attachMenuBots()
+                                |> take(1)
+                                |> deliverOnMainQueue).startStandalone(next: { [weak self] bots in
+                                    guard let self else { return }
+                                    guard let bot = bots.first,
+                                          let parentController = self.viewControllers.last as? ViewController else {
+                                        return
+                                    }
+                                    let _ = (self.context.engine.data.get(
+                                        TelegramEngine.EngineData.Item.Peer.Peer(id: bot.peer.id)
+                                    )
+                                    |> deliverOnMainQueue).startStandalone(next: { [weak self] maybePeer in
+                                        guard let self, let botPeer = maybePeer else { return }
+                                        self.context.sharedContext.openWebApp(
+                                            context: self.context,
+                                            parentController: parentController,
+                                            updatedPresentationData: nil,
+                                            botPeer: botPeer,
+                                            chatPeer: nil,
+                                            threadId: nil,
+                                            buttonText: "",
+                                            url: "",
+                                            simple: true,
+                                            source: .generic,
+                                            skipTermsOfService: true,
+                                            payload: nil,
+                                            verifyAgeCompletion: nil
+                                        )
+                                    })
+                                })
+                            }
+                        }
+                        self.fdbSimSignalReady(screen: screen, settle: 16.5)
+                    }
+                }
+            }
+        case "promo_ch08":
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) { [weak self] in
+                guard let self else { return }
+                self.openSettings(edit: false)
+                let peerId = self.context.account.peerId
+                let _ = (self.context.engine.data.get(
+                    TelegramEngine.EngineData.Item.Peer.Peer(id: peerId)
+                )
+                |> deliverOnMainQueue).startStandalone(next: { [weak self] peer in
+                    guard let self else { return }
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) { [weak self] in
+                        guard let self else { return }
+                        self.fdbSimSignalRecStart(screen: screen)
+                        // Animated push to personal aiwl2027.com QR Studio Card!
+                        DispatchQueue.main.asyncAfter(deadline: .now() + 1.1) { [weak self] in
+                            guard let self, let peer else { return }
+                            let qr = self.context.sharedContext.makeChatQrCodeScreen(context: self.context, peer: peer, threadId: nil, temporary: false)
+                            self.pushViewController(qr, animated: true)
+                        }
+                        // Smoothly scroll horizontal QR gradient theme swatches
+                        DispatchQueue.main.asyncAfter(deadline: .now() + 4.4) { [weak self] in
+                            self?.fdbSimSmoothScroll(in: self?.viewControllers.last?.view, dy: 260.0, duration: 1.6, horizontal: true)
+                        }
+                        DispatchQueue.main.asyncAfter(deadline: .now() + 7.2) { [weak self] in
+                            self?.fdbSimSmoothScroll(in: self?.viewControllers.last?.view, dy: 260.0, duration: 1.6, horizontal: true)
+                        }
+                        DispatchQueue.main.asyncAfter(deadline: .now() + 10.2) { [weak self] in
+                            self?.fdbSimSmoothScroll(in: self?.viewControllers.last?.view, dy: -260.0, duration: 1.6, horizontal: true)
+                        }
+                        self.fdbSimSignalReady(screen: screen, settle: 15.0)
+                    }
+                })
+            }
+        case "promo_ch09":
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) { [weak self] in
+                guard let self else { return }
+                self.fdbSimWaitConnected(maxWait: 6.0) { [weak self] _ in
+                    guard let self else { return }
+                    self.openSettings(edit: false)
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) { [weak self] in
+                        guard let self else { return }
+                        self.fdbSimSignalRecStart(screen: screen)
+                        // 1. Animated push -> Privacy & Security + smooth scroll
+                        DispatchQueue.main.asyncAfter(deadline: .now() + 0.9) { [weak self] in
+                            guard let self else { return }
+                            self.pushViewController(privacyAndSecurityController(context: self.context), animated: true)
+                        }
+                        DispatchQueue.main.asyncAfter(deadline: .now() + 2.8) { [weak self] in
+                            self?.fdbSimSmoothScroll(in: self?.viewControllers.last?.view, dy: 260.0, duration: 1.5)
+                        }
+                        // 2. Push Two-Step Verification (2FA Cloud Password)
+                        DispatchQueue.main.asyncAfter(deadline: .now() + 5.2) { [weak self] in
+                            guard let self else { return }
+                            let dataSignal: Signal<TwoStepVerificationUnlockSettingsControllerData, NoError> =
+                                .single(.access(configuration: .notSet(pendingEmail: nil)))
+                                |> then(
+                                    self.context.engine.auth.twoStepVerificationConfiguration()
+                                    |> map { configuration -> TwoStepVerificationUnlockSettingsControllerData in
+                                        return .access(configuration: TwoStepVerificationAccessConfiguration(configuration: configuration, password: nil))
+                                    }
+                                )
+                            let twoStep = twoStepVerificationUnlockSettingsController(context: self.context, mode: .access(intro: true, data: dataSignal))
+                            self.pushViewController(twoStep, animated: true)
+                        }
+                        // 3. Pop & Push Passcode Lock
+                        DispatchQueue.main.asyncAfter(deadline: .now() + 9.0) { [weak self] in
+                            guard let self else { return }
+                            self.popToRoot(animated: true)
+                            DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) { [weak self] in
+                                guard let self else { return }
+                                self.pushViewController(passcodeOptionsController(context: self.context), animated: true)
+                            }
+                        }
+                        // 4. Present clean "禁止转发" privacy protection alert
+                        DispatchQueue.main.asyncAfter(deadline: .now() + 13.0) { [weak self] in
+                            guard let self else { return }
+                            let alert = UIAlertController(
+                                title: "禁止转发",
+                                message: fdbForwardsRestrictedErrorText,
+                                preferredStyle: .alert
+                            )
+                            alert.addAction(UIAlertAction(title: "确定", style: .default, handler: nil))
+                            self.fdbSimPresentAlert(alert)
+                        }
+                        self.fdbSimSignalReady(screen: screen, settle: 17.0)
+                    }
+                }
+            }
+        case "promo_ch10":
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) { [weak self] in
+                guard let self else { return }
+                self.openSettings(edit: false)
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) { [weak self] in
+                    guard let self else { return }
+                    self.fdbSimSignalRecStart(screen: screen)
+                    // 1. Appearance & Theme + smooth scroll
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.8) { [weak self] in
+                        guard let self else { return }
+                        self.pushViewController(themeSettingsController(context: self.context), animated: true)
+                    }
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 2.4) { [weak self] in
+                        self?.fdbSimSmoothScroll(in: self?.viewControllers.last?.view, dy: 280.0, duration: 1.4)
+                    }
+                    // 2. Data & Storage cache governance
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 4.8) { [weak self] in
+                        guard let self else { return }
+                        self.popToRoot(animated: true)
+                        DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { [weak self] in
+                            guard let self else { return }
+                            self.pushViewController(dataAndStorageController(context: self.context), animated: true)
+                        }
+                    }
+                    // 3. Language & Instant Translation
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 8.4) { [weak self] in
+                        guard let self else { return }
+                        self.popToRoot(animated: true)
+                        DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { [weak self] in
+                            guard let self else { return }
+                            self.pushViewController(self.context.sharedContext.makeLocalizationListController(context: self.context), animated: true)
+                        }
+                    }
+                    // 4. Built-in HTTPS Version Check ("已是最新版本 v4.0.30")
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 11.8) { [weak self] in
+                        guard let self else { return }
+                        self.popToRoot(animated: true)
+                        DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { [weak self] in
+                            guard let self else { return }
+                            FdbUpdater.checkForUpdate { [weak self] result in
+                                guard let self else { return }
+                                let title: String
+                                let message: String
+                                switch result {
+                                case .alreadyChecking:
+                                    return
+                                case let .upToDate(currentVersion):
+                                    title = "已是最新版本"
+                                    message = "当前已安装发电报最新版本 v\(currentVersion)，无需更新。"
+                                case let .updateAvailable(versionName, releaseNotes, _, otaUrl, _):
+                                    title = "发现新版本 v\(versionName)"
+                                    message = FdbUpdater.sideloadGuideMessage(versionName: versionName, releaseNotes: releaseNotes, hasOta: otaUrl != nil)
+                                case let .failed(err):
+                                    title = "检查更新失败"
+                                    message = err
+                                }
+                                let alert = UIAlertController(title: title, message: message, preferredStyle: .alert)
+                                alert.addAction(UIAlertAction(title: "确定", style: .default, handler: nil))
+                                self.fdbSimPresentAlert(alert)
+                            }
+                        }
+                    }
+                    self.fdbSimSignalReady(screen: screen, settle: 16.0)
+                }
             }
         default:
             self.fdbSimSignalReady(screen: screen, settle: 1.0)
