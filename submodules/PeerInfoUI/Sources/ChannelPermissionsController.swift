@@ -21,6 +21,21 @@ import UndoUI
 import OldChannelsController
 import MessagePriceItem
 
+fileprivate final class ChannelPermissionsFdbObserverTarget: NSObject {
+    private let onUpdate: () -> Void
+
+    init(onUpdate: @escaping () -> Void) {
+        self.onUpdate = onUpdate
+        super.init()
+    }
+
+    @objc func handleNotification() {
+        Queue.mainQueue().async {
+            self.onUpdate()
+        }
+    }
+}
+
 private final class ChannelPermissionsControllerArguments {
     let context: AccountContext
     
@@ -606,7 +621,7 @@ private let internal_allPossibleGroupPermissionList: [(TelegramChatBannedRightsF
     (.banEditRank, .editRank)
 ]
 
-public func allGroupPermissionList(peer: EnginePeer, expandMedia: Bool) -> [(TelegramChatBannedRightsFlags, TelegramChannelPermission)] {
+public func allGroupPermissionList(peer: EnginePeer, expandMedia: Bool, allowMemberTags: Bool = true) -> [(TelegramChatBannedRightsFlags, TelegramChannelPermission)] {
     var result: [(TelegramChatBannedRightsFlags, TelegramChannelPermission)]
     if case let .channel(channel) = peer, channel.isForum {
         result = [
@@ -627,6 +642,10 @@ public func allGroupPermissionList(peer: EnginePeer, expandMedia: Bool) -> [(Tel
             (.banEditRank, .editRank),
             (.banChangeInfo, .changeInfo)
         ]
+    }
+    
+    if !allowMemberTags {
+        result.removeAll(where: { $0.0 == .banEditRank })
     }
     
     if expandMedia, let index = result.firstIndex(where: { $0.0 == .banSendMedia }) {
@@ -684,6 +703,7 @@ func groupPermissionDependencies(_ right: TelegramChatBannedRightsFlags) -> Tele
 
 private func channelPermissionsControllerEntries(context: AccountContext, presentationData: PresentationData, view: EngineRawPeerView, state: ChannelPermissionsControllerState, participants: [RenderedChannelParticipant]?, configuration: StarsSubscriptionConfiguration) -> [ChannelPermissionsEntry] {
     var entries: [ChannelPermissionsEntry] = []
+    let allowMemberTags = FdbFeatureFlags.shared.snapshot(for: context.account.id).allowMemberTags
     
     if let channel = view.peers[view.peerId] as? TelegramChannel, let participants = participants, let cachedData = view.cachedData as? CachedChannelData, let defaultBannedRights = channel.defaultBannedRights {
         var isDiscussion = false
@@ -701,7 +721,7 @@ private func channelPermissionsControllerEntries(context: AccountContext, presen
         entries.append(.permissionsHeader(presentationData.theme, presentationData.strings.GroupInfo_Permissions_SectionTitle))
         
         var rightIndex: Int = 0
-        for (rights, correspondingAdminRight) in allGroupPermissionList(peer: .channel(channel), expandMedia: false) {
+        for (rights, correspondingAdminRight) in allGroupPermissionList(peer: .channel(channel), expandMedia: false, allowMemberTags: allowMemberTags) {
             var enabled = true
             if (channel.addressName != nil || channel.flags.contains(.hasGeo) || isDiscussion) && publicGroupRestrictedPermissions.contains(rights) {
                 enabled = false
@@ -797,7 +817,7 @@ private func channelPermissionsControllerEntries(context: AccountContext, presen
         
         entries.append(.permissionsHeader(presentationData.theme, presentationData.strings.GroupInfo_Permissions_SectionTitle))
         var rightIndex: Int = 0
-        for (rights, _) in allGroupPermissionList(peer: .legacyGroup(group), expandMedia: false) {
+        for (rights, _) in allGroupPermissionList(peer: .legacyGroup(group), expandMedia: false, allowMemberTags: allowMemberTags) {
             var isSelected = !effectiveRightsFlags.contains(rights)
             
             var subItems: [SubPermission] = []
@@ -838,15 +858,11 @@ public func channelPermissionsController(context: AccountContext, updatedPresent
     var presentControllerImpl: ((ViewController, Any?) -> Void)?
     var pushControllerImpl: ((ViewController) -> Void)?
     var getControllerImpl: (() -> ViewController?)?
-    var navigateToChatControllerImpl: ((EnginePeer.Id) -> Void)?
     var dismissInputImpl: (() -> Void)?
     var dismissToChatController: (() -> Void)?
     var resetSlowmodeVisualValueImpl: (() -> Void)?
     
     let actionsDisposable = DisposableSet()
-    
-    let resolveDisposable = MetaDisposable()
-    actionsDisposable.add(resolveDisposable)
     
     let updateBannedDisposable = MetaDisposable()
     actionsDisposable.add(updateBannedDisposable)
@@ -1183,18 +1199,6 @@ public func channelPermissionsController(context: AccountContext, updatedPresent
         }
         pushControllerImpl?(controller)
     }, openChannelExample: {
-        resolveDisposable.set((context.engine.peers.resolvePeerByName(name: "durov", referrer: nil)
-        |> mapToSignal { result -> Signal<EnginePeer?, NoError> in
-            guard case let .result(result) = result else {
-                return .complete()
-            }
-            return .single(result)
-        }
-        |> deliverOnMainQueue).start(next: { peer in
-            if let peer = peer {
-                navigateToChatControllerImpl?(peer.id)
-            }
-        }))
     }, updateSlowmode: { value in
         let _ = (peerView.get()
         |> take(1)
@@ -1334,10 +1338,23 @@ public func channelPermissionsController(context: AccountContext, updatedPresent
     
     let previousExpandedPermissionsValue = Atomic<Set<TelegramChatBannedRightsFlags>?>(value: nil)
     
+    let fdbRefreshSignal = Signal<Int, NoError> { subscriber in
+        var counter = 0
+        subscriber.putNext(counter)
+        let target = ChannelPermissionsFdbObserverTarget {
+            counter += 1
+            subscriber.putNext(counter)
+        }
+        NotificationCenter.default.addObserver(target, selector: #selector(ChannelPermissionsFdbObserverTarget.handleNotification), name: FdbFeatureFlags.didUpdateNotification, object: nil)
+        return ActionDisposable {
+            NotificationCenter.default.removeObserver(target)
+        }
+    }
+    
     let presentationData = updatedPresentationData?.signal ?? context.sharedContext.presentationData
-    let signal = combineLatest(queue: .mainQueue(), presentationData, statePromise.get(), viewAndParticipants)
+    let signal = combineLatest(queue: .mainQueue(), presentationData, statePromise.get(), viewAndParticipants, fdbRefreshSignal)
     |> deliverOnMainQueue
-    |> map { presentationData, state, viewAndParticipants -> (ItemListControllerState, (ItemListNodeState, Any)) in
+    |> map { presentationData, state, viewAndParticipants, _ -> (ItemListControllerState, (ItemListNodeState, Any)) in
         let (view, participants) = viewAndParticipants
         
         var rightNavigationButton: ItemListNavigationButton?
@@ -1415,17 +1432,6 @@ public func channelPermissionsController(context: AccountContext, updatedPresent
     }
     getControllerImpl = { [weak controller] in
         return controller
-    }
-    navigateToChatControllerImpl = { [weak controller] peerId in
-        let _ = (context.engine.data.get(TelegramEngine.EngineData.Item.Peer.Peer(id: peerId))
-        |> deliverOnMainQueue).start(next: { peer in
-            guard let peer = peer else {
-                return
-            }
-            if let controller = controller, let navigationController = controller.navigationController as? NavigationController {
-                context.sharedContext.navigateToChatController(NavigateToChatControllerParams(navigationController: navigationController, context: context, chatLocation: .peer(peer), keepStack: .always))
-            }
-        })
     }
     dismissInputImpl = { [weak controller] in
         controller?.view.endEditing(true)

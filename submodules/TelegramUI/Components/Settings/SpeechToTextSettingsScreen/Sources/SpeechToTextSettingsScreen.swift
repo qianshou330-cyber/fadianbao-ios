@@ -337,9 +337,12 @@ final class SpeechToTextSettingsScreenComponent: Component {
         /// Voice Message Transcription's row tapped. Cloud-based without Premium: "Premium Required", whose Add opens
         /// Premium (the design of 2026-11-27, the toast privacy's locked options show).
         private func chooseVoiceMessageTranscription(onDevice: Bool) {
-            let isPremium = self.isPremium
+            let isPremiumDisabled = self.component.map { PremiumConfiguration.with(appConfiguration: $0.context.currentAppConfiguration.with { $0 }).isPremiumDisabled } ?? false
+            let isPremium = self.isPremium || isPremiumDisabled
             guard self.settings.choosingVoiceMessageTranscription(onDevice: onDevice, isPremium: isPremium) != nil else {
-                self.presentPremiumRequired()
+                if !isPremiumDisabled {
+                    self.presentPremiumRequired()
+                }
                 return
             }
             self.updateSettings { current in
@@ -759,11 +762,13 @@ final class SpeechToTextSettingsScreenComponent: Component {
             // switch): On Device or Cloud-based, the server's, which needs Premium. The rows show what transcription does
             // (`transcribesLocally`, as `LocalMessageTranscriptionGate` reads it): Cloud-based checked without Premium
             // only where a value stored before 2026-11-27 says so, and locked otherwise.
-            let onDevice = self.settings.transcribesLocally(isPremium: self.isPremium)
+            let isPremiumDisabled = PremiumConfiguration.with(appConfiguration: component.context.currentAppConfiguration.with { $0 }).isPremiumDisabled
+            let effectiveIsPremium = self.isPremium || isPremiumDisabled
+            let onDevice = self.settings.transcribesLocally(isPremium: effectiveIsPremium)
             let cloudAccessory: ListActionItemComponent.Accessory?
             if !onDevice {
                 cloudAccessory = checkAccessory
-            } else if !self.isPremium, let lock = self.cachedPremiumGlyphs?.lock {
+            } else if !effectiveIsPremium, let lock = self.cachedPremiumGlyphs?.lock {
                 cloudAccessory = .custom(ListActionItemComponent.CustomAccessory(component: AnyComponentWithIdentity(id: "lock", component: AnyComponent(Image(image: lock, size: lock.size))), insets: UIEdgeInsets(top: 0.0, left: 0.0, bottom: 0.0, right: 16.0)))
             } else {
                 cloudAccessory = nil
@@ -771,7 +776,7 @@ final class SpeechToTextSettingsScreenComponent: Component {
             var cloudTitle: [AnyComponentWithIdentity<Empty>] = [
                 AnyComponentWithIdentity(id: "title", component: textItem(strings.SpeechToText_VoiceMessagesCloud, color: theme.list.itemPrimaryTextColor))
             ]
-            if let star = self.cachedPremiumGlyphs?.star {
+            if !isPremiumDisabled, let star = self.cachedPremiumGlyphs?.star {
                 cloudTitle.append(AnyComponentWithIdentity(id: "star", component: AnyComponent(Image(image: star, size: star.size))))
             }
             place(self.voiceMessagesSection, component: ListSectionComponent(

@@ -28,7 +28,8 @@ private enum OptionsId: Hashable {
 }
 
 private func maybePresentForwardRichTextPremiumToast(selfController: ChatControllerImpl, chatController: ChatController, contextController: ContextController, messageIds: [EngineMessage.Id]) -> Disposable? {
-    guard !selfController.context.isPremium, !messageIds.isEmpty else {
+    let isPremiumDisabled = PremiumConfiguration.with(appConfiguration: selfController.context.currentAppConfiguration.with { $0 }).isPremiumDisabled
+    guard !selfController.context.isPremium, !isPremiumDisabled, !messageIds.isEmpty else {
         return nil
     }
 
@@ -185,7 +186,7 @@ private func chatForwardOptions(selfController: ChatControllerImpl, sourceView: 
         messagesCount = .single(1)
     }
     
-    let isPremium = selfController.context.isPremium
+    let isPremium = selfController.context.isPremium || PremiumConfiguration.with(appConfiguration: selfController.context.currentAppConfiguration.with { $0 }).isPremiumDisabled
     let accountPeerId = selfController.context.account.peerId
     let items = combineLatest(forwardOptions, selfController.context.account.postbox.messagesAtIds(messageIds), messagesCount)
     |> deliverOnMainQueue

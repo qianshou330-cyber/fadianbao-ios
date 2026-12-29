@@ -272,33 +272,17 @@ private final class CocoonInfoSheetContent: CombinedComponent {
             contentSize.height += list.size.height
             contentSize.height += spacing - 6.0
             
-            let attributedAdditionalText = parseMarkdownIntoAttributedString(
-                strings.CocoonInfo_IntergrateInfo,
-                attributes: MarkdownAttributes(
-                    body: MarkdownAttributeSet(font: Font.regular(13.0), textColor: secondaryTextColor),
-                    bold: MarkdownAttributeSet(font: Font.semibold(13.0), textColor: secondaryTextColor),
-                    link: MarkdownAttributeSet(font: Font.regular(13.0), textColor: linkColor),
-                    linkAttribute: { contents in
-                        return (TelegramTextAttributes.URL, contents)
-                    }
-                )
+            let attributedAdditionalText = NSAttributedString(
+                string: strings.CocoonInfo_IntergrateInfo,
+                font: Font.regular(13.0),
+                textColor: secondaryTextColor
             )
             let additionalText = additionalText.update(
                 component: MultilineTextComponent(
                     text: .plain(attributedAdditionalText),
                     horizontalAlignment: .center,
                     maximumNumberOfLines: 0,
-                    lineSpacing: 0.2,
-                    highlightColor: linkColor.withAlphaComponent(0.1),
-                    highlightAction: { attributes in
-                        if let _ = attributes[NSAttributedString.Key(rawValue: TelegramTextAttributes.URL)] {
-                            return NSAttributedString.Key(rawValue: TelegramTextAttributes.URL)
-                        } else {
-                            return nil
-                        }
-                    },
-                    tapAction: { _, _ in
-                    }
+                    lineSpacing: 0.2
                 ),
                 availableSize: CGSize(width: context.availableSize.width - textSideInset * 2.0, height: context.availableSize.height),
                 transition: .immediate

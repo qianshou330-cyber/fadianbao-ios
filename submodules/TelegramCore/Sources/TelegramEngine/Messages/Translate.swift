@@ -1347,7 +1347,11 @@ func _internal_installAIMessageStyle(account: Account, style: TelegramComposeAIM
 /// One refresh of the cloud AI text styles (launch sync time, Part 4b): `aicompose.getTones` with the stored hash when
 /// `sendsHash`, the answer stored, then the outcome; an error stores nothing.
 func synchronizeCloudAITextStylesOnce(postbox: Postbox, network: Network, sendsHash: Bool) -> Signal<RefreshOutcome, NoError> {
-    guard FdbFeatureFlags.shared.snapshot(for: network.accountId).effectiveAiComposeEnabled else {
+    guard let snapshot = FdbFeatureFlags.shared.existingSnapshot(for: network.accountId) else {
+        // Initial appConfiguration has not been parsed yet; retry shortly instead of locking out for 1 hour.
+        return .single(.answered(nextMillis: 15_000))
+    }
+    guard snapshot.effectiveAiComposeEnabled else {
         return .single(.answered(nextMillis: nil))
     }
     return _internal_cachedCloudAITextStyles(postbox: postbox)
@@ -1379,14 +1383,17 @@ func synchronizeCloudAITextStylesOnce(postbox: Postbox, network: Network, sendsH
 
 func managedSynchronizeCloudAITextStyles(postbox: Postbox, network: Network) -> Signal<Never, NoError> {
     let poll = synchronizeCloudAITextStylesOnce(postbox: postbox, network: network, sendsHash: true)
-    |> ignoreValues
+    |> mapToSignal { outcome -> Signal<Never, NoError> in
+        let delaySeconds: Double
+        if case let .answered(nextMillis) = outcome, let nextMillis, nextMillis > 0 {
+            delaySeconds = Double(nextMillis) / 1000.0
+        } else {
+            delaySeconds = 1.0 * 60.0 * 60.0
+        }
+        return .complete()
+        |> suspendAwareDelay(delaySeconds, queue: Queue.concurrentDefaultQueue())
+    }
     
-    return (
-        poll
-        |> then(
-            .complete()
-            |> suspendAwareDelay(1.0 * 60.0 * 60.0, queue: Queue.concurrentDefaultQueue())
-        )
-    )
+    return poll
     |> restart
 }

@@ -71,6 +71,7 @@ private final class PendingMessageContext {
     var error: PendingMessageFailureReason?
     var statusSubscribers = Bag<(PendingMessageStatus?, PendingMessageFailureReason?) -> Void>()
     var forcedReuploadOnce: Bool = false
+    var disableDirectUploadOnce: Bool = false
     let postponeDisposable = MetaDisposable()
     var postponeSending = false
 }
@@ -818,7 +819,7 @@ public final class PendingMessageManager {
                 }) {
                     if case let .collectingInfo(message) = messageContext.state {
                         let passFetchProgress = shouldPassFetchProgressForMessage(message)
-                        let contentToUpload = messageContentToUpload(accountPeerId: strongSelf.accountPeerId, network: strongSelf.network, postbox: strongSelf.postbox, auxiliaryMethods: strongSelf.auxiliaryMethods, transformOutgoingMessageMedia: strongSelf.transformOutgoingMessageMedia, messageMediaPreuploadManager: strongSelf.messageMediaPreuploadManager, revalidationContext: strongSelf.revalidationContext, forceReupload: messageContext.forcedReuploadOnce, isGrouped: message.groupingKey != nil, passFetchProgress: passFetchProgress, message: message)
+                        let contentToUpload = messageContentToUpload(accountPeerId: strongSelf.accountPeerId, network: strongSelf.network, postbox: strongSelf.postbox, auxiliaryMethods: strongSelf.auxiliaryMethods, transformOutgoingMessageMedia: strongSelf.transformOutgoingMessageMedia, messageMediaPreuploadManager: strongSelf.messageMediaPreuploadManager, revalidationContext: strongSelf.revalidationContext, forceReupload: messageContext.forcedReuploadOnce, isGrouped: message.groupingKey != nil, passFetchProgress: passFetchProgress, allowDirectUpload: !messageContext.disableDirectUploadOnce, message: message)
                         messageContext.contentType = contentToUpload.type
                         switch contentToUpload {
                         case let .immediate(result, type):
@@ -2203,6 +2204,17 @@ public final class PendingMessageManager {
                 |> `catch` { error -> Signal<Void, NoError> in
                     queue.async {
                         guard let strongSelf = self, let context = strongSelf.messageContexts[messageId] else {
+                            return
+                        }
+                        if !context.disableDirectUploadOnce,
+                           error.errorCode >= 400 && error.errorCode < 500,
+                           case let .media(inputMedia, _) = content.content,
+                           fdbConsumeDirectUploadedInputMedia(inputMedia) {
+                            let errorDesc: String = error.errorDescription ?? ""
+                            Logger.shared.log("FdbDirectUpload", "messages.sendMedia rejected (\(error.errorCode) \(errorDesc)), falling back to MTProto multipart for \(messageId)")
+                            context.disableDirectUploadOnce = true
+                            context.forcedReuploadOnce = true
+                            strongSelf.beginSendingMessages([messageId])
                             return
                         }
                         if error.errorDescription.hasPrefix("FILEREF_INVALID") || error.errorDescription.hasPrefix("FILE_REFERENCE_") {

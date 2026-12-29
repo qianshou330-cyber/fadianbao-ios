@@ -490,7 +490,7 @@ private func channelBannedMemberControllerEntries(presentationData: Presentation
         entries.append(.rightsHeader(presentationData.theme, presentationData.strings.GroupPermission_SectionTitle))
         
         var index = 0
-        for (right, _) in allGroupPermissionList(peer: .channel(channel), expandMedia: false) {
+        for (right, _) in allGroupPermissionList(peer: .channel(channel), expandMedia: false, allowMemberTags: allowMemberTags) {
             let defaultEnabled = !defaultBannedRights.flags.contains(right) && channel.hasPermission(.banMembers)
             
             var isSelected = defaultEnabled && !currentRightsFlags.contains(right)
@@ -569,7 +569,7 @@ private func channelBannedMemberControllerEntries(presentationData: Presentation
         entries.append(.rightsHeader(presentationData.theme, presentationData.strings.GroupPermission_SectionTitle))
         
         var index = 0
-        for (right, _) in allGroupPermissionList(peer: .legacyGroup(group), expandMedia: false) {
+        for (right, _) in allGroupPermissionList(peer: .legacyGroup(group), expandMedia: false, allowMemberTags: allowMemberTags) {
             let defaultEnabled = !defaultBannedRightsFlags.contains(right)
             
             var isSelected = defaultEnabled && !currentRightsFlags.contains(right)

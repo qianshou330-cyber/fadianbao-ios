@@ -150,7 +150,12 @@ open class AlertController: ViewController, StandalonePresentableController, Key
             self.isDismissed = true
             self.dismissed?(false)
         }
-        self.presentingViewController?.dismiss(animated: false, completion: completion)
+        if let navigationController = self.navigationController as? NavigationController {
+            navigationController.filterController(self, animated: false)
+            completion?()
+        } else {
+            self.presentingViewController?.dismiss(animated: false, completion: completion)
+        }
     }
     
     open func dismissAnimated() {

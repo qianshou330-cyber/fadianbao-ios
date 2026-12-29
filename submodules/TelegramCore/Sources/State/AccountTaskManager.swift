@@ -4,6 +4,23 @@ import SwiftSignalKit
 import MtProtoKit
 internal import TelegramApi
 
+fileprivate final class AccountTaskFdbObserverTarget: NSObject {
+    private let queue: Queue
+    private let onUpdate: () -> Void
+
+    init(queue: Queue, onUpdate: @escaping () -> Void) {
+        self.queue = queue
+        self.onUpdate = onUpdate
+        super.init()
+    }
+
+    @objc func handleNotification() {
+        self.queue.async {
+            self.onUpdate()
+        }
+    }
+}
+
 final class AccountTaskManager {
     private final class Impl {
         private let queue: Queue
@@ -28,6 +45,9 @@ final class AccountTaskManager {
         private let launchTasksDisposable = MetaDisposable()
         
         private let managedTopReactionsDisposable = MetaDisposable()
+        private let managedCloudAITextStylesDisposable = MetaDisposable()
+        private var fdbAiComposeEnabled: Bool?
+        private var fdbFlagsObserverTarget: AccountTaskFdbObserverTarget?
         
         private var isUpdating: Bool = false
         
@@ -43,6 +63,25 @@ final class AccountTaskManager {
             self.mediaReferenceRevalidationContext = mediaReferenceRevalidationContext
             self.isMainApp = isMainApp
             self.testingEnvironment = testingEnvironment
+            
+            self.fdbAiComposeEnabled = FdbFeatureFlags.shared.existingSnapshot(for: accountId)?.effectiveAiComposeEnabled
+            let fdbObserverTarget = AccountTaskFdbObserverTarget(queue: queue, onUpdate: { [weak self] in
+                guard let self else {
+                    return
+                }
+                let nowEnabled = FdbFeatureFlags.shared.existingSnapshot(for: self.accountId)?.effectiveAiComposeEnabled
+                let wasEnabled = self.fdbAiComposeEnabled
+                self.fdbAiComposeEnabled = nowEnabled
+                if nowEnabled == true && wasEnabled != true {
+                    if self.isMainApp && self.stateManager.usesLeanSyncCore {
+                        self.stateManager.refreshDue(.cloudAITextStyles)
+                    } else if self.isMainApp && !self.isUpdating {
+                        self.managedCloudAITextStylesDisposable.set(managedSynchronizeCloudAITextStyles(postbox: self.stateManager.postbox, network: self.stateManager.network).start())
+                    }
+                }
+            })
+            self.fdbFlagsObserverTarget = fdbObserverTarget
+            NotificationCenter.default.addObserver(fdbObserverTarget, selector: #selector(AccountTaskFdbObserverTarget.handleNotification), name: FdbFeatureFlags.didUpdateNotification, object: nil)
             
             stateManager.isPremiumUpdated = { [weak self] in
                 guard let self = self else {
@@ -114,6 +153,7 @@ final class AccountTaskManager {
             if isUpdating {
                 self.tasksDisposable.set(nil)
                 self.managedTopReactionsDisposable.set(nil)
+                self.managedCloudAITextStylesDisposable.set(nil)
             } else {
                 let tasks = DisposableSet()
                 
@@ -240,7 +280,7 @@ final class AccountTaskManager {
                         tasks.add(managedEmojiGameUpdates(postbox: self.stateManager.postbox, network: self.stateManager.network).start())
                     }
                     if !refreshOnCore {
-                        tasks.add(managedSynchronizeCloudAITextStyles(postbox: self.stateManager.postbox, network: self.stateManager.network).start())
+                        self.managedCloudAITextStylesDisposable.set(managedSynchronizeCloudAITextStyles(postbox: self.stateManager.postbox, network: self.stateManager.network).start())
                     }
                     
                     if !refreshOnCore {
@@ -346,12 +386,16 @@ final class AccountTaskManager {
         }
         
         deinit {
+            if let fdbFlagsObserverTarget = self.fdbFlagsObserverTarget {
+                NotificationCenter.default.removeObserver(fdbFlagsObserverTarget)
+            }
             self.launchedDisposable.dispose()
             self.launchTasksDisposable.dispose()
             self.stateDisposable?.dispose()
             self.tasksDisposable.dispose()
             self.configurationDisposable.dispose()
             self.managedTopReactionsDisposable.dispose()
+            self.managedCloudAITextStylesDisposable.dispose()
             self.promoDisposable.dispose()
         }
         

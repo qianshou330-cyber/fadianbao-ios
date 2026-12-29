@@ -23,6 +23,21 @@ import AvatarComponent
 
 private let rankMaxLength: Int32 = 16
 
+fileprivate final class ChannelAdminFdbObserverTarget: NSObject {
+    private let onUpdate: () -> Void
+
+    init(onUpdate: @escaping () -> Void) {
+        self.onUpdate = onUpdate
+        super.init()
+    }
+
+    @objc func handleNotification() {
+        Queue.mainQueue().async {
+            self.onUpdate()
+        }
+    }
+}
+
 private final class ChannelAdminControllerArguments {
     let context: AccountContext
     let updateAdminRights: (Bool) -> Void
@@ -837,7 +852,7 @@ private func guardBotReplacementAlertController(context: AccountContext, present
     )
 }
 
-private func channelAdminControllerEntries(presentationData: PresentationData, state: ChannelAdminControllerState, accountPeerId: EnginePeer.Id, channelPeer: EnginePeer?, adminPeer: EnginePeer?, adminPresence: EnginePeer.Presence?, currentGuardBotId: EnginePeer.Id?, initialParticipant: ChannelParticipant?, invite: Bool, canEdit: Bool) -> [ChannelAdminEntry] {
+private func channelAdminControllerEntries(presentationData: PresentationData, state: ChannelAdminControllerState, accountPeerId: EnginePeer.Id, channelPeer: EnginePeer?, adminPeer: EnginePeer?, adminPresence: EnginePeer.Presence?, currentGuardBotId: EnginePeer.Id?, initialParticipant: ChannelParticipant?, invite: Bool, canEdit: Bool, allowMemberTags: Bool) -> [ChannelAdminEntry] {
     var entries: [ChannelAdminEntry] = []
     
     if case let .channel(channel) = channelPeer, let admin = adminPeer {
@@ -1148,7 +1163,7 @@ private func channelAdminControllerEntries(presentationData: PresentationData, s
                 entries.append(.transfer(presentationData.theme, isGroup ? presentationData.strings.Group_EditAdmin_TransferOwnership : presentationData.strings.Channel_EditAdmin_TransferOwnership))
             }
             
-            if case .group = channel.info {
+            if case .group = channel.info, allowMemberTags {
                 let placeholder = isCreator ? presentationData.strings.Group_EditAdmin_RankOwnerPlaceholder : presentationData.strings.Group_EditAdmin_RankAdminPlaceholder
                 
                 let currentRank: String?
@@ -1247,9 +1262,11 @@ private func channelAdminControllerEntries(presentationData: PresentationData, s
         let rankEnabled = !state.updating && canEdit
         
         if isCreator {
-            entries.append(.rankTitle(presentationData.theme, presentationData.strings.Group_EditAdmin_MemberTagTitle.uppercased(), rankEnabled && state.focusedOnRank ? Int32(currentRank?.count ?? 0) : nil, rankMaxLength))
-            entries.append(.rankPreview(presentationData.theme, presentationData.strings, admin, currentRank ?? presentationData.strings.Group_EditAdmin_RankOwnerPlaceholder, true))
-            entries.append(.rank(presentationData.theme, presentationData.strings, presentationData.strings.Group_EditAdmin_RankOwnerPlaceholder, currentRank ?? "", rankEnabled))
+            if allowMemberTags {
+                entries.append(.rankTitle(presentationData.theme, presentationData.strings.Group_EditAdmin_MemberTagTitle.uppercased(), rankEnabled && state.focusedOnRank ? Int32(currentRank?.count ?? 0) : nil, rankMaxLength))
+                entries.append(.rankPreview(presentationData.theme, presentationData.strings, admin, currentRank ?? presentationData.strings.Group_EditAdmin_RankOwnerPlaceholder, true))
+                entries.append(.rank(presentationData.theme, presentationData.strings, presentationData.strings.Group_EditAdmin_RankOwnerPlaceholder, currentRank ?? "", rankEnabled))
+            }
         } else {
             if case let .user(adminPeer) = adminPeer, adminPeer.botInfo != nil, invite {
                 if let initialParticipant = initialParticipant, case let .member(_, _, adminRights, _, _, _) = initialParticipant, adminRights != nil {
@@ -1309,11 +1326,13 @@ private func channelAdminControllerEntries(presentationData: PresentationData, s
                     entries.append(.transfer(presentationData.theme, presentationData.strings.Group_EditAdmin_TransferOwnership))
                 }
                 
-                let placeholder = isCreator ? presentationData.strings.Group_EditAdmin_RankOwnerPlaceholder : presentationData.strings.Group_EditAdmin_RankAdminPlaceholder
-                entries.append(.rankTitle(presentationData.theme, presentationData.strings.Group_EditAdmin_MemberTagTitle.uppercased(), rankEnabled && state.focusedOnRank ? Int32(currentRank?.count ?? 0) : nil, rankMaxLength))
-                entries.append(.rankPreview(presentationData.theme, presentationData.strings, admin, currentRank ?? placeholder, isCreator))
-                entries.append(.rank(presentationData.theme, presentationData.strings, placeholder, currentRank ?? "", rankEnabled))
-                entries.append(.rankInfo(presentationData.theme, presentationData.strings.Group_EditAdmin_MemberTagInfo(admin.compactDisplayTitle).string, invite))
+                if allowMemberTags {
+                    let placeholder = isCreator ? presentationData.strings.Group_EditAdmin_RankOwnerPlaceholder : presentationData.strings.Group_EditAdmin_RankAdminPlaceholder
+                    entries.append(.rankTitle(presentationData.theme, presentationData.strings.Group_EditAdmin_MemberTagTitle.uppercased(), rankEnabled && state.focusedOnRank ? Int32(currentRank?.count ?? 0) : nil, rankMaxLength))
+                    entries.append(.rankPreview(presentationData.theme, presentationData.strings, admin, currentRank ?? placeholder, isCreator))
+                    entries.append(.rank(presentationData.theme, presentationData.strings, placeholder, currentRank ?? "", rankEnabled))
+                    entries.append(.rankInfo(presentationData.theme, presentationData.strings.Group_EditAdmin_MemberTagInfo(admin.compactDisplayTitle).string, invite))
+                }
             }
             
             if let initialParticipant = initialParticipant, case let .member(_, _, adminInfo, _, _, _) = initialParticipant, admin.id != accountPeerId, let adminInfo {
@@ -1534,6 +1553,19 @@ public func channelAdminController(context: AccountContext, updatedPresentationD
         })
     })
     
+    let fdbRefreshSignal = Signal<Int, NoError> { subscriber in
+        var counter = 0
+        subscriber.putNext(counter)
+        let target = ChannelAdminFdbObserverTarget {
+            counter += 1
+            subscriber.putNext(counter)
+        }
+        NotificationCenter.default.addObserver(target, selector: #selector(ChannelAdminFdbObserverTarget.handleNotification), name: FdbFeatureFlags.didUpdateNotification, object: nil)
+        return ActionDisposable {
+            NotificationCenter.default.removeObserver(target)
+        }
+    }
+    
     let presentationData = updatedPresentationData?.signal ?? context.sharedContext.presentationData
     let signal = combineLatest(
         queue: .mainQueue(),
@@ -1549,10 +1581,12 @@ public func channelAdminController(context: AccountContext, updatedPresentationD
         ),
         context.engine.data.subscribe(
             TelegramEngine.EngineData.Item.Peer.CachedData(id: peerId)
-        )
+        ),
+        fdbRefreshSignal
     )
     |> deliverOnMainQueue
-    |> map { presentationData, state, peerInfoData, exportedInvitation, cachedData -> (ItemListControllerState, (ItemListNodeState, Any)) in
+    |> map { presentationData, state, peerInfoData, exportedInvitation, cachedData, _ -> (ItemListControllerState, (ItemListNodeState, Any)) in
+        let allowMemberTags = FdbFeatureFlags.shared.snapshot(for: context.account.id).allowMemberTags
         let channelPeer = peerInfoData.0.flatMap { $0 }
         let adminPeer = peerInfoData.1.flatMap { $0 }
         let adminPresence = peerInfoData.2
@@ -1834,11 +1868,12 @@ public func channelAdminController(context: AccountContext, updatedPresentationD
                     isBroadcast = false
                 }
                 if let initialParticipant = initialParticipant {
+                    let allowMemberTagsNow = FdbFeatureFlags.shared.snapshot(for: context.account.id).allowMemberTags
                     var updateFlags: TelegramChatAdminRightsFlags?
                     var updateRank: String?
                     updateState { current in
                         updateFlags = current.updatedFlags
-                        updateRank = current.updatedRank?.trimmingCharacters(in: .whitespacesAndNewlines)
+                        updateRank = allowMemberTagsNow ? current.updatedRank?.trimmingCharacters(in: .whitespacesAndNewlines) : nil
                         return current
                     }
                     
@@ -1873,7 +1908,7 @@ public func channelAdminController(context: AccountContext, updatedPresentationD
                             currentFlags = adminInfo?.rights.rights
                     }
                     
-                    let effectiveRank = updateRank ?? currentRank
+                    let effectiveRank = allowMemberTagsNow ? (updateRank ?? currentRank) : nil
                     if effectiveRank?.containsGraphicEmoji ?? false {
                         errorImpl?()
                         return
@@ -1913,11 +1948,12 @@ public func channelAdminController(context: AccountContext, updatedPresentationD
                         finishAfterSaving(nil, false)
                     }
                 } else if canEdit {
+                    let allowMemberTagsNow = FdbFeatureFlags.shared.snapshot(for: context.account.id).allowMemberTags
                     var updateFlags: TelegramChatAdminRightsFlags?
                     var updateRank: String?
                     updateState { current in
                         updateFlags = current.updatedFlags
-                        updateRank = current.updatedRank?.trimmingCharacters(in: .whitespacesAndNewlines)
+                        updateRank = allowMemberTagsNow ? current.updatedRank?.trimmingCharacters(in: .whitespacesAndNewlines) : nil
                         return current
                     }
                     
@@ -1966,11 +2002,12 @@ public func channelAdminController(context: AccountContext, updatedPresentationD
                     }
                 }
             } else if case let .legacyGroup(group) = channelPeer {
+                let allowMemberTagsNow = FdbFeatureFlags.shared.snapshot(for: context.account.id).allowMemberTags
                 var updateFlags: TelegramChatAdminRightsFlags?
                 var updateRank: String?
                 updateState { current in
                     updateFlags = current.updatedFlags
-                    if let updatedRank = current.updatedRank, !updatedRank.isEmpty {
+                    if allowMemberTagsNow, let updatedRank = current.updatedRank, !updatedRank.isEmpty {
                         updateRank = updatedRank.trimmingCharacters(in: .whitespacesAndNewlines)
                     }
                     return current
@@ -2166,7 +2203,7 @@ public func channelAdminController(context: AccountContext, updatedPresentationD
         }
         
         let rightNavigationButton: ItemListNavigationButton?
-        if state.focusedOnRank {
+        if allowMemberTags && state.focusedOnRank {
             rightNavigationButton = ItemListNavigationButton(content: .icon(.done), style: .bold, enabled: true, action: {
                 rightButtonActionImpl()
             })
@@ -2177,7 +2214,7 @@ public func channelAdminController(context: AccountContext, updatedPresentationD
         
         let controllerState = ItemListControllerState(presentationData: ItemListPresentationData(presentationData), title: .text(title), leftNavigationButton: nil, rightNavigationButton: rightNavigationButton, backNavigationButton: ItemListBackButton(title: presentationData.strings.Common_Back), animateChanges: false)
         
-        let listState = ItemListNodeState(presentationData: ItemListPresentationData(presentationData), entries: channelAdminControllerEntries(presentationData: presentationData, state: state, accountPeerId: context.account.peerId, channelPeer: channelPeer, adminPeer: adminPeer, adminPresence: adminPresence, currentGuardBotId: currentGuardBotId, initialParticipant: initialParticipant, invite: invite, canEdit: canEdit), style: .blocks, focusItemTag: nil, ensureVisibleItemTag: nil, emptyStateItem: nil, footerItem: footerItem, animateChanges: true)
+        let listState = ItemListNodeState(presentationData: ItemListPresentationData(presentationData), entries: channelAdminControllerEntries(presentationData: presentationData, state: state, accountPeerId: context.account.peerId, channelPeer: channelPeer, adminPeer: adminPeer, adminPresence: adminPresence, currentGuardBotId: currentGuardBotId, initialParticipant: initialParticipant, invite: invite, canEdit: canEdit, allowMemberTags: allowMemberTags), style: .blocks, focusItemTag: nil, ensureVisibleItemTag: nil, emptyStateItem: nil, footerItem: footerItem, animateChanges: true)
         
         return (controllerState, (listState, arguments))
     }

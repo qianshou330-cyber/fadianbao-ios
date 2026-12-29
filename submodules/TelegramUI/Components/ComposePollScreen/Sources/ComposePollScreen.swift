@@ -369,6 +369,14 @@ final class ComposePollScreenComponent: Component {
                     self.canRevote = true
                     self.shuffleOptions = false
                     self.hideResults = false
+                    self.pollDescriptionMedia?.uploadDisposable?.dispose()
+                    self.pollDescriptionMedia = nil
+                    if self.pollOptions.count > 10 {
+                        for option in self.pollOptions[10...] {
+                            option.media?.uploadDisposable?.dispose()
+                        }
+                        self.pollOptions = Array(self.pollOptions.prefix(10))
+                    }
                 }
                 self.state?.updated(transition: .easeInOut(duration: 0.2))
             }
@@ -532,10 +540,17 @@ final class ComposePollScreenComponent: Component {
             if self.pollTextInputState.text.length == 0 {
                 return .questionNeeded
             }
+            
+            let allowPollExtensions = FdbFeatureFlags.shared.snapshot(for: self.component?.context.account.id).allowPollExtensions
+            let rawMaxPollAnswersCount = self.component?.initialData.maxPollAnswersCount ?? 10
+            let effectiveMaxPollAnswersCount = allowPollExtensions ? rawMaxPollAnswersCount : min(rawMaxPollAnswersCount, 10)
                         
             var mappedOptions: [TelegramMediaPollOption] = []
             var selectedQuizOptions: [Data] = []
             for pollOption in self.pollOptions {
+                if mappedOptions.count >= effectiveMaxPollAnswersCount {
+                    break
+                }
                 if pollOption.textInputState.text.length == 0 {
                     continue
                 }
@@ -621,12 +636,14 @@ final class ComposePollScreenComponent: Component {
             }
             
             var descriptionEntities: [MessageTextEntity] = []
-            for entity in generateChatInputTextEntities(self.pollDescriptionInputState.text) {
-                switch entity.type {
-                case .CustomEmoji:
-                    descriptionEntities.append(entity)
-                default:
-                    break
+            if allowPollExtensions {
+                for entity in generateChatInputTextEntities(self.pollDescriptionInputState.text) {
+                    switch entity.type {
+                    case .CustomEmoji:
+                        descriptionEntities.append(entity)
+                    default:
+                        break
+                    }
                 }
             }
             
@@ -643,11 +660,10 @@ final class ComposePollScreenComponent: Component {
                 }
             }
             
-            if let media = self.pollDescriptionMedia, media.requiresUpload {
+            if allowPollExtensions, let media = self.pollDescriptionMedia, media.requiresUpload {
                 return .isUploading
             }
             
-            let allowPollExtensions = FdbFeatureFlags.shared.snapshot(for: self.component?.context.account.id).allowPollExtensions
             return .ready(ComposedPoll(
                 publicity: self.isAnonymous ? .anonymous : .public,
                 kind: mappedKind,
@@ -658,8 +674,8 @@ final class ComposePollScreenComponent: Component {
                 restrictToSubscribers: self.restrictToSubscribers,
                 limitToCountries: self.limitByCountry ? self.limitToCountries : [],
                 text: ComposedPoll.Text(string: self.pollTextInputState.text.string, entities: textEntities),
-                description: ComposedPoll.Text(string: self.pollDescriptionInputState.text.string, entities: descriptionEntities),
-                media: self.pollDescriptionMedia?.media,
+                description: allowPollExtensions ? ComposedPoll.Text(string: self.pollDescriptionInputState.text.string, entities: descriptionEntities) : ComposedPoll.Text(string: "", entities: []),
+                media: allowPollExtensions ? self.pollDescriptionMedia?.media : nil,
                 options: mappedOptions,
                 correctAnswers: mappedCorrectAnswers,
                 results: TelegramMediaPollResults(
@@ -1365,7 +1381,7 @@ final class ComposePollScreenComponent: Component {
                 subject: .countries,
                 maxCount: maxCount,
                 initialSelectedCountries: self.limitToCountries,
-                showFragment: true
+                showFragment: false
             )
             let _ = (stateContext.ready |> filter { $0 } |> take(1) |> deliverOnMainQueue).startStandalone(next: { [weak self] _ in
                 let controller = CountriesMultiselectionScreen(
@@ -1649,40 +1665,42 @@ final class ComposePollScreenComponent: Component {
             ))))
             self.resetPollText = nil
             
-            var pollDescriptionAttachment: ListComposePollOptionComponent.Attachment
-            pollDescriptionAttachment = .init(media: self.pollDescriptionMedia?.media, progress: self.pollDescriptionMedia?.progress, alwaysDisplayAttachButton: true)
-            
-            pollTextSectionItems.append(AnyComponentWithIdentity(id: 1, component: AnyComponent(ListComposePollOptionComponent(
-                externalState: self.pollDescriptionInputState,
-                context: component.context,
-                theme: theme,
-                strings: environment.strings,
-                resetText: nil,
-                assumeIsEditing: self.inputMediaNodeTargetTag === self.pollDescriptionFieldTag,
-                characterLimit: 1024,
-                attachment: pollDescriptionAttachment,
-                emptyLineHandling: .allowed,
-                returnKeyType: .default,
-                backspaceKeyAction: nil,
-                selection: nil,
-                inputMode: self.currentInputMode,
-                toggleInputMode: { [weak self] in
-                    guard let self else {
-                        return
-                    }
-                    switch self.currentInputMode {
-                    case .keyboard:
-                        self.currentInputMode = .emoji
-                    case .emoji:
-                        self.currentInputMode = .keyboard
-                    }
-                    self.state?.updated(transition: .spring(duration: 0.4))
-                },
-                attachAction: { [weak self] in
-                    self?.openAttachedMedia(subject: .description)
-                },
-                tag: self.pollDescriptionFieldTag
-            ))))
+            if allowPollExtensions {
+                var pollDescriptionAttachment: ListComposePollOptionComponent.Attachment
+                pollDescriptionAttachment = .init(media: self.pollDescriptionMedia?.media, progress: self.pollDescriptionMedia?.progress, alwaysDisplayAttachButton: true)
+                
+                pollTextSectionItems.append(AnyComponentWithIdentity(id: 1, component: AnyComponent(ListComposePollOptionComponent(
+                    externalState: self.pollDescriptionInputState,
+                    context: component.context,
+                    theme: theme,
+                    strings: environment.strings,
+                    resetText: nil,
+                    assumeIsEditing: self.inputMediaNodeTargetTag === self.pollDescriptionFieldTag,
+                    characterLimit: 1024,
+                    attachment: pollDescriptionAttachment,
+                    emptyLineHandling: .allowed,
+                    returnKeyType: .default,
+                    backspaceKeyAction: nil,
+                    selection: nil,
+                    inputMode: self.currentInputMode,
+                    toggleInputMode: { [weak self] in
+                        guard let self else {
+                            return
+                        }
+                        switch self.currentInputMode {
+                        case .keyboard:
+                            self.currentInputMode = .emoji
+                        case .emoji:
+                            self.currentInputMode = .keyboard
+                        }
+                        self.state?.updated(transition: .spring(duration: 0.4))
+                    },
+                    attachAction: { [weak self] in
+                        self?.openAttachedMedia(subject: .description)
+                    },
+                    tag: self.pollDescriptionFieldTag
+                ))))
+            }
             
             let pollTextSectionSize = self.pollTextSection.update(
                 transition: transition,
@@ -1720,6 +1738,14 @@ final class ComposePollScreenComponent: Component {
             }
             contentHeight += pollTextSectionSize.height
             contentHeight += sectionSpacing
+            
+            let effectiveMaxPollAnswersCount = allowPollExtensions ? component.initialData.maxPollAnswersCount : min(component.initialData.maxPollAnswersCount, 10)
+            if self.pollOptions.count > effectiveMaxPollAnswersCount {
+                for option in self.pollOptions[effectiveMaxPollAnswersCount...] {
+                    option.media?.uploadDisposable?.dispose()
+                }
+                self.pollOptions = Array(self.pollOptions.prefix(effectiveMaxPollAnswersCount))
+            }
             
             var pollOptionsSectionItems: [AnyComponentWithIdentity<Empty>] = []
             
@@ -1783,7 +1809,7 @@ final class ComposePollScreenComponent: Component {
                     characterLimit: component.initialData.maxPollOptionLength,
                     hasLeftInset: true,
                     canReorder: true,
-                    canAdd: i != 0 && i < component.initialData.maxPollAnswersCount,
+                    canAdd: i != 0 && i < effectiveMaxPollAnswersCount,
                     attachment: pollOptionAttachment,
                     emptyLineHandling: .notAllowed,
                     returnKeyAction: { [weak self] in
@@ -1897,7 +1923,7 @@ final class ComposePollScreenComponent: Component {
                 }
             }
             
-            if self.pollOptions.count < component.initialData.maxPollAnswersCount, let lastOption = self.pollOptions.last {
+            if self.pollOptions.count < effectiveMaxPollAnswersCount, let lastOption = self.pollOptions.last {
                 if lastOption.textInputState.text.length != 0 {
                     self.pollOptions.append(PollOption(id: self.nextPollOptionId))
                     self.nextPollOptionId += 1
@@ -1969,7 +1995,7 @@ final class ComposePollScreenComponent: Component {
             
             contentHeight += 7.0
             
-            let pollOptionsLimitReached = self.pollOptions.count >= component.initialData.maxPollAnswersCount
+            let pollOptionsLimitReached = self.pollOptions.count >= effectiveMaxPollAnswersCount
             var animatePollOptionsFooterIn = false
             var pollOptionsFooterTransition = transition
             if self.currentPollOptionsLimitReached != pollOptionsLimitReached {
@@ -1998,7 +2024,7 @@ final class ComposePollScreenComponent: Component {
                         filledOptionsCount += 1
                     }
                 }
-                let remainingCount = component.initialData.maxPollAnswersCount - filledOptionsCount
+                let remainingCount = max(0, effectiveMaxPollAnswersCount - filledOptionsCount)
                 let rawString = environment.strings.CreatePoll_OptionCountFooterFormat(Int32(remainingCount))
                 
                 var pollOptionsFooterItems: [AnimatedTextComponent.Item] = []
@@ -2525,11 +2551,7 @@ final class ComposePollScreenComponent: Component {
                     if self.limitToCountries.count > 1 {
                         value = environment.strings.CreatePoll_AllowedCountries_Countries(Int32(self.limitToCountries.count))
                     } else if self.limitToCountries.count == 1, let countryCode = self.limitToCountries.first {
-                        if countryCode == "FT" {
-                            value = "Fragment"
-                        } else {
-                            value = self.currentLocale?.localizedString(forRegionCode: countryCode) ?? countryCode
-                        }
+                        value = self.currentLocale?.localizedString(forRegionCode: countryCode) ?? countryCode
                     } else {
                         value = ""
                     }
@@ -3210,6 +3232,9 @@ public class ComposePollScreen: ViewControllerComponentContainer, AttachmentCont
         var maxPollAnwsersCount: Int = 10
         if let data = context.currentAppConfiguration.with({ $0 }).data, let value = data["poll_answers_max"] as? Double {
             maxPollAnwsersCount = Int(value)
+        }
+        if !FdbFeatureFlags.shared.snapshot(for: context.account.id).allowPollExtensions {
+            maxPollAnwsersCount = min(maxPollAnwsersCount, 10)
         }
         return InitialData(
             maxPollTextLength: 200,

@@ -3694,43 +3694,23 @@ public final class SharedAccountContextImpl: SharedAccountContext {
     }
     
     public func makePremiumIntroController(context: AccountContext, source: PremiumIntroSource, forceDark: Bool, dismissed: (() -> Void)?) -> ViewController {
-        let _ = (source, forceDark)
-        let presentationData = context.sharedContext.currentPresentationData.with { $0 }
-        let isChinese = presentationData.strings.baseLanguageCode.lowercased().hasPrefix("zh")
-        let text = isChinese
-            ? "该功能当前不可用，如需开启请联系管理员。"
-            : "This feature is currently unavailable."
-        return textAlertController(
-            context: context,
-            title: nil,
-            text: text,
-            actions: [
-                TextAlertAction(type: .defaultAction, title: presentationData.strings.Common_OK, action: {
-                    dismissed?()
-                })
-            ],
-            dismissOnOutsideTap: false
-        )
+        var modal = true
+        if case .settings = source {
+            modal = false
+        }
+        let controller = PremiumIntroScreen(context: context, source: self.mapIntroSource(source: source), modal: modal, forceDark: forceDark)
+        controller.wasDismissed = dismissed
+        return controller
     }
     
     public func makePremiumIntroController(sharedContext: SharedAccountContext, engine: TelegramEngineUnauthorized, inAppPurchaseManager: InAppPurchaseManager, source: PremiumIntroSource, proceed: (() -> Void)?) -> ViewController {
-        let _ = (engine, inAppPurchaseManager, source)
-        let presentationData = sharedContext.currentPresentationData.with { $0 }
-        let isChinese = presentationData.strings.baseLanguageCode.lowercased().hasPrefix("zh")
-        let text = isChinese
-            ? "该功能当前不可用，如需开启请联系管理员。"
-            : "This feature is currently unavailable."
-        return textAlertController(
-            sharedContext: sharedContext,
-            title: nil,
-            text: text,
-            actions: [
-                TextAlertAction(type: .defaultAction, title: presentationData.strings.Common_OK, action: {
-                    proceed?()
-                })
-            ],
-            dismissOnOutsideTap: false
-        )
+        var modal = true
+        if case .settings = source {
+            modal = false
+        }
+        let controller = PremiumIntroScreen(screenContext: .sharedContext(sharedContext, engine, inAppPurchaseManager), source: self.mapIntroSource(source: source), modal: modal)
+        controller.customProceed = proceed
+        return controller
     }
     
     public func makePremiumDemoController(context: AccountContext, subject: PremiumDemoSubject, forceDark: Bool, action: @escaping () -> Void, dismissed: (() -> Void)?) -> ViewController {

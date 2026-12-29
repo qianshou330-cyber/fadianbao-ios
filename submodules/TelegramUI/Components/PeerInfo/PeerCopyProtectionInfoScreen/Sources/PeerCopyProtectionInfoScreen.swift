@@ -221,8 +221,11 @@ private final class PeerCopyProtectionInfoSheetContent: CombinedComponent {
                 .position(CGPoint(x: 16.0 + closeButton.size.width / 2.0, y: 16.0 + closeButton.size.height / 2.0))
             )
             
+            let isPremiumDisabled = PremiumConfiguration.with(appConfiguration: component.context.currentAppConfiguration.with { $0 }).isPremiumDisabled
+            let isEligible = component.context.isPremium || isPremiumDisabled
+            
             let buttonContent: AnyComponentWithIdentity<Empty>
-            if component.context.isPremium {
+            if isEligible {
                 buttonContent = AnyComponentWithIdentity(id: "disable", component: AnyComponent(
                     ButtonTextContentComponent(
                         text: strings.DisableSharing_Confirm,
@@ -269,7 +272,7 @@ private final class PeerCopyProtectionInfoSheetContent: CombinedComponent {
                         component.dismiss()
                         
                         if let controller = controller() as? PeerCopyProtectionInfoScreen {
-                            if component.context.isPremium {
+                            if isEligible {
                                 controller.completion?()
                             } else if let navigationController = controller.navigationController as? NavigationController {
                                 controller.dismissAnimated()
@@ -453,7 +456,9 @@ public final class PeerCopyProtectionInfoScreen: ViewControllerComponentContaine
     public override func viewDidAppear(_ animated: Bool) {
         super.viewDidAppear(animated)
         
-        if !self.context.isPremium {
+        let isPremiumDisabled = PremiumConfiguration.with(appConfiguration: self.context.currentAppConfiguration.with { $0 }).isPremiumDisabled
+        let isEligible = self.context.isPremium || isPremiumDisabled
+        if !isEligible {
             Queue.mainQueue().after(0.3, { [weak self] in
                 guard let self else {
                     return

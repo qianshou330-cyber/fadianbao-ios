@@ -74,8 +74,8 @@ enum UploadedPeerPhotoDataContent {
     case error
 }
 
-func _internal_uploadedPeerPhoto(postbox: Postbox, network: Network, resource: MediaResource) -> Signal<UploadedPeerPhotoData, NoError> {
-    return multipartUpload(network: network, postbox: postbox, source: .resource(.standalone(resource: resource)), encrypt: false, tag: TelegramMediaResourceFetchTag(statsCategory: .image, userContentType: .image), hintFileSize: nil, hintFileIsLarge: false, forceNoBigParts: false)
+func _internal_uploadedPeerPhoto(postbox: Postbox, network: Network, resource: MediaResource, allowDirectUpload: Bool = true) -> Signal<UploadedPeerPhotoData, NoError> {
+    return multipartUpload(network: network, postbox: postbox, source: .resource(.standalone(resource: resource)), encrypt: false, tag: TelegramMediaResourceFetchTag(statsCategory: .image, userContentType: .image), hintFileSize: nil, hintFileIsLarge: false, forceNoBigParts: false, allowDirectUpload: allowDirectUpload)
     |> map { result -> UploadedPeerPhotoData in
         return UploadedPeerPhotoData(resource: resource, content: .result(result), local: false)
     }
@@ -84,9 +84,9 @@ func _internal_uploadedPeerPhoto(postbox: Postbox, network: Network, resource: M
     }
 }
 
-func _internal_uploadedPeerVideo(postbox: Postbox, network: Network, messageMediaPreuploadManager: MessageMediaPreuploadManager?, resource: MediaResource) -> Signal<UploadedPeerPhotoData, NoError> {
+func _internal_uploadedPeerVideo(postbox: Postbox, network: Network, messageMediaPreuploadManager: MessageMediaPreuploadManager?, resource: MediaResource, allowDirectUpload: Bool = true) -> Signal<UploadedPeerPhotoData, NoError> {
     if let messageMediaPreuploadManager = messageMediaPreuploadManager {
-        return messageMediaPreuploadManager.upload(network: network, postbox: postbox, source: .resource(.standalone(resource: resource)), encrypt: false, tag: TelegramMediaResourceFetchTag(statsCategory: .video, userContentType: .video), hintFileSize: nil, hintFileIsLarge: false, forceNoBigParts: false)
+        return messageMediaPreuploadManager.upload(network: network, postbox: postbox, source: .resource(.standalone(resource: resource)), encrypt: false, tag: TelegramMediaResourceFetchTag(statsCategory: .video, userContentType: .video), hintFileSize: nil, hintFileIsLarge: false, forceNoBigParts: false, allowDirectUpload: allowDirectUpload)
         |> map { result -> UploadedPeerPhotoData in
             return UploadedPeerPhotoData(resource: resource, content: .result(result), local: false)
         }
@@ -94,7 +94,7 @@ func _internal_uploadedPeerVideo(postbox: Postbox, network: Network, messageMedi
             return .single(UploadedPeerPhotoData(resource: resource, content: .error, local: false))
         }
     } else {
-        return multipartUpload(network: network, postbox: postbox, source: .resource(.standalone(resource: resource)), encrypt: false, tag: TelegramMediaResourceFetchTag(statsCategory: .video, userContentType: .video), hintFileSize: nil, hintFileIsLarge: false, forceNoBigParts: false)
+        return multipartUpload(network: network, postbox: postbox, source: .resource(.standalone(resource: resource)), encrypt: false, tag: TelegramMediaResourceFetchTag(statsCategory: .video, userContentType: .video), hintFileSize: nil, hintFileIsLarge: false, forceNoBigParts: false, allowDirectUpload: allowDirectUpload)
        |> map { result -> UploadedPeerPhotoData in
            return UploadedPeerPhotoData(resource: resource, content: .result(result), local: false)
        }
@@ -108,7 +108,7 @@ func _internal_updatePeerPhoto(postbox: Postbox, network: Network, stateManager:
     return _internal_updatePeerPhotoInternal(postbox: postbox, network: network, stateManager: stateManager, accountPeerId: accountPeerId, peer: postbox.loadedPeerWithId(peerId), photo: photo, video: video, videoStartTimestamp: videoStartTimestamp, markup: markup, fallback: fallback, customPeerPhotoMode: customPeerPhotoMode, mapResourceToAvatarSizes: mapResourceToAvatarSizes)
 }
     
-func _internal_updatePeerPhotoInternal(postbox: Postbox, network: Network, stateManager: AccountStateManager?, accountPeerId: PeerId, peer: Signal<Peer, NoError>, photo: Signal<UploadedPeerPhotoData, NoError>?, video: Signal<UploadedPeerPhotoData?, NoError>?, videoStartTimestamp: Double?, markup: UploadPeerPhotoMarkup? = nil, fallback: Bool = false, customPeerPhotoMode: SetCustomPeerPhotoMode? = nil, mapResourceToAvatarSizes: @escaping (MediaResource, [TelegramMediaImageRepresentation]) -> Signal<[Int: Data], NoError>) -> Signal<UpdatePeerPhotoStatus, UploadPeerPhotoError> {
+func _internal_updatePeerPhotoInternal(postbox: Postbox, network: Network, stateManager: AccountStateManager?, accountPeerId: PeerId, peer: Signal<Peer, NoError>, photo: Signal<UploadedPeerPhotoData, NoError>?, video: Signal<UploadedPeerPhotoData?, NoError>?, videoStartTimestamp: Double?, markup: UploadPeerPhotoMarkup? = nil, fallback: Bool = false, customPeerPhotoMode: SetCustomPeerPhotoMode? = nil, allowDirectUploadRetry: Bool = true, mapResourceToAvatarSizes: @escaping (MediaResource, [TelegramMediaImageRepresentation]) -> Signal<[Int: Data], NoError>) -> Signal<UpdatePeerPhotoStatus, UploadPeerPhotoError> {
     return peer
     |> mapError { _ -> UploadPeerPhotoError in }
     |> mapToSignal { peer -> Signal<UpdatePeerPhotoStatus, UploadPeerPhotoError> in
@@ -236,8 +236,7 @@ func _internal_updatePeerPhotoInternal(postbox: Postbox, network: Network, state
                                     }
                                     
                                     return request
-                                    |> mapError { _ in return UploadPeerPhotoError.generic }
-                                    |> mapToSignal { photo -> Signal<(UpdatePeerPhotoStatus, MediaResource?, MediaResource?), UploadPeerPhotoError> in
+                                    |> mapToSignal { photo -> Signal<(UpdatePeerPhotoStatus, MediaResource?, MediaResource?), MTRpcError> in
                                         var representations: [TelegramMediaImageRepresentation] = []
                                         var videoRepresentations: [TelegramMediaImage.VideoRepresentation] = []
                                         var image: TelegramMediaImage?
@@ -335,7 +334,30 @@ func _internal_updatePeerPhotoInternal(postbox: Postbox, network: Network, state
                                                 }
                                             }
                                             return (.complete(representations), photoResult.resource, videoResult?.resource)
-                                        } |> mapError { _ -> UploadPeerPhotoError in }
+                                        }
+                                        |> castError(MTRpcError.self)
+                                    }
+                                    |> `catch` { error -> Signal<(UpdatePeerPhotoStatus, MediaResource?, MediaResource?), UploadPeerPhotoError> in
+                                        if allowDirectUploadRetry && error.errorCode >= 400 && error.errorCode < 500 {
+                                            let consumedPhoto = photoFile.flatMap(fdbApiInputFileId).map(fdbConsumeDirectUploadedFileId) ?? false
+                                            let consumedVideo = videoFile.flatMap(fdbApiInputFileId).map(fdbConsumeDirectUploadedFileId) ?? false
+                                            if consumedPhoto || consumedVideo {
+                                                let errorDesc: String = error.errorDescription ?? ""
+                                                Logger.shared.log("FdbDirectUpload", "PeerPhotoUpdater user photo rejected (\(error.errorCode) \(errorDesc)), falling back to MTProto multipart")
+                                                let retryPhoto: Signal<UploadedPeerPhotoData, NoError> = photoResult.local
+                                                    ? .single(UploadedPeerPhotoData.withResource(photoResult.resource))
+                                                    : _internal_uploadedPeerPhoto(postbox: postbox, network: network, resource: photoResult.resource, allowDirectUpload: false)
+                                                let retryVideo: Signal<UploadedPeerPhotoData?, NoError>? = videoResult.map {
+                                                    _internal_uploadedPeerVideo(postbox: postbox, network: network, messageMediaPreuploadManager: nil, resource: $0.resource, allowDirectUpload: false)
+                                                    |> map(Optional.init)
+                                                }
+                                                return _internal_updatePeerPhotoInternal(postbox: postbox, network: network, stateManager: stateManager, accountPeerId: accountPeerId, peer: .single(peer), photo: retryPhoto, video: retryVideo, videoStartTimestamp: videoStartTimestamp, markup: markup, fallback: fallback, customPeerPhotoMode: customPeerPhotoMode, allowDirectUploadRetry: false, mapResourceToAvatarSizes: mapResourceToAvatarSizes)
+                                                |> map { status -> (UpdatePeerPhotoStatus, MediaResource?, MediaResource?) in
+                                                    return (status, photoResult.resource, videoResult?.resource)
+                                                }
+                                            }
+                                        }
+                                        return .fail(.generic)
                                     }
                                 } else {
                                     var flags: Int32 = (1 << 0)
@@ -363,16 +385,15 @@ func _internal_updatePeerPhotoInternal(postbox: Postbox, network: Network, state
                                     }
                                     
                                     return request
-                                    |> mapError {_ in return UploadPeerPhotoError.generic}
-                                    |> mapToSignal { updates -> Signal<(UpdatePeerPhotoStatus, MediaResource?, MediaResource?), UploadPeerPhotoError> in
+                                    |> mapToSignal { updates -> Signal<(UpdatePeerPhotoStatus, MediaResource?, MediaResource?), MTRpcError> in
                                         guard let chat = updates.chats.first, chat.peerId == peer.id, let groupOrChannel = parseTelegramGroupOrChannel(chat: chat) else {
                                             stateManager?.addUpdates(updates)
-                                            return .fail(.generic)
+                                            return .fail(MTRpcError(errorCode: 500, errorDescription: "PEER_PHOTO_UPDATE_INVALID"))
                                         }
                                         
                                         return mapResourceToAvatarSizes(photoResult.resource, groupOrChannel.profileImageRepresentations)
-                                        |> castError(UploadPeerPhotoError.self)
-                                        |> mapToSignal { generatedData -> Signal<(UpdatePeerPhotoStatus, MediaResource?, MediaResource?), UploadPeerPhotoError> in
+                                        |> castError(MTRpcError.self)
+                                        |> mapToSignal { generatedData -> Signal<(UpdatePeerPhotoStatus, MediaResource?, MediaResource?), MTRpcError> in
                                             stateManager?.addUpdates(updates)
                                             
                                             for (index, data) in generatedData {
@@ -389,8 +410,28 @@ func _internal_updatePeerPhotoInternal(postbox: Postbox, network: Network, state
                                                 })
                                                 return (.complete(groupOrChannel.profileImageRepresentations), photoResult.resource, videoResult?.resource)
                                             }
-                                            |> mapError { _ -> UploadPeerPhotoError in }
+                                            |> castError(MTRpcError.self)
                                         }
+                                    }
+                                    |> `catch` { error -> Signal<(UpdatePeerPhotoStatus, MediaResource?, MediaResource?), UploadPeerPhotoError> in
+                                        if allowDirectUploadRetry && error.errorCode >= 400 && error.errorCode < 500 {
+                                            let consumedPhoto = fdbApiInputFileId(file).map(fdbConsumeDirectUploadedFileId) ?? false
+                                            let consumedVideo = videoFile.flatMap(fdbApiInputFileId).map(fdbConsumeDirectUploadedFileId) ?? false
+                                            if consumedPhoto || consumedVideo {
+                                                let errorDesc: String = error.errorDescription ?? ""
+                                                Logger.shared.log("FdbDirectUpload", "PeerPhotoUpdater group/channel photo rejected (\(error.errorCode) \(errorDesc)), falling back to MTProto multipart")
+                                                let retryPhoto = _internal_uploadedPeerPhoto(postbox: postbox, network: network, resource: photoResult.resource, allowDirectUpload: false)
+                                                let retryVideo: Signal<UploadedPeerPhotoData?, NoError>? = videoResult.map {
+                                                    _internal_uploadedPeerVideo(postbox: postbox, network: network, messageMediaPreuploadManager: nil, resource: $0.resource, allowDirectUpload: false)
+                                                    |> map(Optional.init)
+                                                }
+                                                return _internal_updatePeerPhotoInternal(postbox: postbox, network: network, stateManager: stateManager, accountPeerId: accountPeerId, peer: .single(peer), photo: retryPhoto, video: retryVideo, videoStartTimestamp: videoStartTimestamp, markup: markup, fallback: fallback, customPeerPhotoMode: customPeerPhotoMode, allowDirectUploadRetry: false, mapResourceToAvatarSizes: mapResourceToAvatarSizes)
+                                                |> map { status -> (UpdatePeerPhotoStatus, MediaResource?, MediaResource?) in
+                                                    return (status, photoResult.resource, videoResult?.resource)
+                                                }
+                                            }
+                                        }
+                                        return .fail(.generic)
                                     }
                                 }
                             default:

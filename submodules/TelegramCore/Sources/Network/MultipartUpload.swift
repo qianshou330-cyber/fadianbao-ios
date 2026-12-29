@@ -512,6 +512,30 @@ internal func fdbConsumeDirectUploadedFileId(_ id: Int64) -> Bool {
     return FdbDirectUploadFileIdTracker.shared.consume(id)
 }
 
+internal func fdbApiInputFileId(_ file: Api.InputFile) -> Int64? {
+    switch file {
+    case let .inputFile(data):
+        return data.id
+    case let .inputFileBig(data):
+        return data.id
+    case .inputFileStoryDocument:
+        return nil
+    }
+}
+
+internal func fdbConsumeDirectUploadedInputMedia(_ media: Api.InputMedia) -> Bool {
+    switch media {
+    case let .inputMediaUploadedPhoto(data):
+        return fdbApiInputFileId(data.file).map(fdbConsumeDirectUploadedFileId) ?? false
+    case let .inputMediaUploadedDocument(data):
+        let consumedMain = fdbApiInputFileId(data.file).map(fdbConsumeDirectUploadedFileId) ?? false
+        let consumedThumb = data.thumb.flatMap(fdbApiInputFileId).map(fdbConsumeDirectUploadedFileId) ?? false
+        return consumedMain || consumedThumb
+    default:
+        return false
+    }
+}
+
 private func fdbShouldWaitForCompleteBeforeRouting(
     source: MultipartUploadSource,
     tag: MediaResourceFetchTag?,
@@ -633,13 +657,13 @@ private func fdbResolveDirectUploadMetadata(
                 rawMimeType = file.mimeType
                 for attribute in file.attributes {
                     switch attribute {
-                    case let .Video(duration, size, _, _, _, _):
+                    case let .Video(duration, size, videoFlags, _, _, _):
                         width = Int(size.width)
                         height = Int(size.height)
                         if duration.isFinite && duration > 0.0 {
                             durationMs = Int((duration * 1000.0).rounded())
                         }
-                        kindHint = "video"
+                        kindHint = videoFlags.contains(.instantRoundVideo) ? "video_note" : "video"
                     case let .ImageSize(size):
                         if width == 0 && height == 0 {
                             width = Int(size.width)

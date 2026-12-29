@@ -413,8 +413,9 @@ public class RichTextAttachmentScreen: ViewControllerComponentContainer, Attachm
         }
 
         let strings = self.context.sharedContext.currentPresentationData.with { $0 }.strings
+        let isPremiumDisabled = PremiumConfiguration.with(appConfiguration: self.context.currentAppConfiguration.with { $0 }).isPremiumDisabled
         var actions: [TextAlertAction] = []
-        if !componentView.isSecretChat {
+        if !componentView.isSecretChat && !isPremiumDisabled {
             actions.append(TextAlertAction(type: .defaultAction, title: strings.RichText_SubscribeToPremium, action: { [weak self] in
                 guard let self else {
                     return
@@ -428,12 +429,20 @@ public class RichTextAttachmentScreen: ViewControllerComponentContainer, Attachm
             }))
         }
         actions.append(contentsOf: [
-            TextAlertAction(type: .genericAction, title: strings.RichText_SendWithoutFormatting, action: { [weak self] in
+            TextAlertAction(type: (componentView.isSecretChat || isPremiumDisabled) ? .defaultAction : .genericAction, title: strings.RichText_SendWithoutFormatting, action: { [weak self] in
                 self?.complete(withoutFormatting: true)
             }),
             TextAlertAction(type: .genericAction, title: strings.Common_Cancel, action: {})
         ])
-        let explanation = componentView.isSecretChat ? "Secret Chats can send text and inline formatting from this message." : strings.RichText_RemoveFormattingText //TODOLANG
+        let isChinese = strings.baseLanguageCode.lowercased().hasPrefix("zh")
+        let explanation: String
+        if componentView.isSecretChat {
+            explanation = isChinese ? "私密聊天仅支持发送纯文本与行内格式。" : "Secret Chats can send text and inline formatting from this message."
+        } else if isPremiumDisabled {
+            explanation = isChinese ? "当前服务器暂不支持富文本文章格式，将以纯文本与行内格式发送。" : "Rich article formatting is currently unavailable. Send as plain text with inline formatting?"
+        } else {
+            explanation = strings.RichText_RemoveFormattingText
+        }
         let controller = textAlertController(context: self.context, title: strings.RichText_RemoveFormattingTitle, text: explanation, actions: actions, actionLayout: .vertical)
         self.present(controller, in: .window(.root))
     }
@@ -1954,7 +1963,8 @@ final class RichTextAttachmentScreenComponent: Component {
             self.component = component
 
             let isSendRichFormattingLocked = self.isSendRichFormattingLocked
-            if !self.didShowPremiumToast && isSendRichFormattingLocked {
+            let isPremiumDisabled = PremiumConfiguration.with(appConfiguration: component.context.currentAppConfiguration.with { $0 }).isPremiumDisabled
+            if !self.didShowPremiumToast && isSendRichFormattingLocked && !isPremiumDisabled {
                 self.didShowPremiumToast = true
                 DispatchQueue.main.async { [weak self] in
                     self?.presentPremiumToast()

@@ -32,6 +32,9 @@ final class ProfileGiftHandler: ProfileActionHandler {
     /// profile's gifts half a second later.
     private func openGiftOptions() {
         let environment = self.environment
+        guard !PremiumConfiguration.with(appConfiguration: environment.context.currentAppConfiguration.with { $0 }).isPremiumDisabled else {
+            return
+        }
         guard !environment.presentAccountFrozenInfoIfNeeded(), let peerId = environment.peerId(for: .user) else {
             return
         }

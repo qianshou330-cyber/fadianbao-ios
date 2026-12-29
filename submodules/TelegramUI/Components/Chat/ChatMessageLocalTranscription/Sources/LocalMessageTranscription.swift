@@ -30,8 +30,9 @@ public final class LocalMessageTranscription {
     /// no Transcribe where this is false), with the models, a device that runs tinyasr, and no dictation killswitch. Any
     /// queue.
     public static func isEnabled(context: AccountContext, peerId: EnginePeer.Id) -> Bool {
+        let effectiveIsPremium = context.isPremium || PremiumConfiguration.with(appConfiguration: context.currentAppConfiguration.with { $0 }).isPremiumDisabled
         return LocalMessageTranscriptionGate.isEnabled(
-            setting: ChatInputDictationModels.speechSettings.transcribesLocally(isPremium: context.isPremium),
+            setting: ChatInputDictationModels.speechSettings.transcribesLocally(isPremium: effectiveIsPremium),
             isSecretChat: peerId.namespace == Namespaces.Peer.SecretChat,
             killswitchValue: context.getAppConfigValue(ChatInputDictationModels.killswitchKey),
             speechToTextAllows: ChatInputDictationModels.speechToTextAllows(context: context),
@@ -106,7 +107,8 @@ public final class LocalMessageTranscription {
     /// (or a secret chat) says now (`LocalTranscriptionWay.remakes`; the server's way needs `serverAllowed`).
     /// Main queue (`failedRemakes`).
     public static func makesAnew(_ message: EngineMessage, context: AccountContext, serverAllowed: @autoclosure () -> Bool) -> Bool {
-        let switchSaysDevice = ChatInputDictationModels.speechSettings.transcribesLocally(isPremium: context.isPremium) || message.id.peerId.namespace == Namespaces.Peer.SecretChat
+        let effectiveIsPremium = context.isPremium || PremiumConfiguration.with(appConfiguration: context.currentAppConfiguration.with { $0 }).isPremiumDisabled
+        let switchSaysDevice = ChatInputDictationModels.speechSettings.transcribesLocally(isPremium: effectiveIsPremium) || message.id.peerId.namespace == Namespaces.Peer.SecretChat
         return LocalTranscriptionWay.remakes(madeOnDevice: LocalMessageTranscription.isMadeOnDevice(message), switchSaysDevice: switchSaysDevice, deviceRuns: LocalMessageTranscription.isEnabled(context: context, peerId: message.id.peerId), fitsOnDevice: LocalMessageTranscription.fitsOnDevice(message), failedOnDeviceBefore: LocalMessageTranscription.shared.failedRemakes.contains(message.id), serverAllowed: serverAllowed())
     }
 

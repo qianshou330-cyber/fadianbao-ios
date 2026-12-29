@@ -2278,10 +2278,23 @@ public extension TelegramEngine {
         }
         
         public func composeAIMessageStyles() -> Signal<[TelegramComposeAIMessageMode.CloudStyle], NoError> {
-            return _internal_cachedCloudAITextStyles(postbox: self.account.postbox)
-            |> map { value in
+            let postbox = self.account.postbox
+            let network = self.account.network
+            let accountId = self.account.id
+            return _internal_cachedCloudAITextStyles(postbox: postbox)
+            |> mapToSignal { value -> Signal<[TelegramComposeAIMessageMode.CloudStyle], NoError> in
                 // The "voice" tone cleans up a dictated transcript. It is applied implicitly and is not a style to pick.
-                return (value?.items ?? []).filter { $0.reference != .standard("voice") }
+                let filtered = (value?.items ?? []).filter { $0.reference != .standard("voice") }
+                if !filtered.isEmpty || !FdbFeatureFlags.shared.snapshot(for: accountId).effectiveAiComposeEnabled {
+                    return .single(filtered)
+                }
+                return synchronizeCloudAITextStylesOnce(postbox: postbox, network: network, sendsHash: false)
+                |> mapToSignal { _ -> Signal<[TelegramComposeAIMessageMode.CloudStyle], NoError> in
+                    return _internal_cachedCloudAITextStyles(postbox: postbox)
+                    |> map { refreshed in
+                        return (refreshed?.items ?? []).filter { $0.reference != .standard("voice") }
+                    }
+                }
             }
         }
         

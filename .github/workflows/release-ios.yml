@@ -4,13 +4,13 @@ on:
   workflow_dispatch:
     inputs:
       version:
-        description: "Release version (e.g. 4.0.29)"
+        description: "Release version (e.g. 4.0.30)"
         required: false
-        default: "4.0.29"
+        default: "4.0.30"
       build_number:
-        description: "Numeric build number (e.g. 4000029)"
+        description: "Numeric build number (e.g. 4000030)"
         required: false
-        default: "4000029"
+        default: "4000030"
       publish_release:
         description: "Publish GitHub Release with unsigned arm64 IPA and SHA256SUMS"
         type: boolean
@@ -70,8 +70,8 @@ jobs:
           FDB_MTPROTO_PORT: ${{ secrets.FDB_MTPROTO_PORT }}
           FDB_PUBLIC_BASE_URL: ${{ secrets.FDB_PUBLIC_BASE_URL }}
           FDB_RSA_PUBKEY_PEM: ${{ secrets.FDB_RSA_PUBKEY_PEM }}
-          FDB_APP_VERSION: ${{ inputs.version || '4.0.29' }}
-          FDB_VERSION_CODE: ${{ inputs.build_number || '4000029' }}
+          FDB_APP_VERSION: ${{ inputs.version || '4.0.30' }}
+          FDB_VERSION_CODE: ${{ inputs.build_number || '4000030' }}
         run: |
           set -e
           cd /Users/Shared/fadianbao-ios
@@ -600,10 +600,10 @@ jobs:
             "- **应用标识**：\`com.fadianbao.im\`（发电报 · 仅注册 \`fdb://\` 协议，与第三方客户端零冲突共存）" \
             "- **架构**：原生 Swift/ObjC \`arm64\`（\`${FDB_IPA_SUFFIX}\` 纯净单主包 IPA，已彻底清除主程序与 6 个 Framework 的 Mach-O \`LC_CODE_SIGNATURE\`、\`_CodeSignature\` 与占位 \`embedded.mobileprovision\`，并通过 CI \`com.resign.gate.test\` 7/7 递归重签名严格验签门禁）" \
             "- **核心升级特性 (${TAG})**：" \
-            "  - **管理后台 64→70 项总控开关与实时热撤闭环 (Round 29)**：\`FdbFeatureFlags\` 扩展支持 6 项新增策略开关（\`allow_welcome_messages\`、\`allow_member_tags\`、\`allow_poll_extensions\`、\`allow_repeat_scheduled\`、\`allow_group_call_comments\`、\`allow_ai_tools\`）及 \`ai_compose_enabled\` 并发安全快照，接入 \`FdbFeatureFlags.didUpdateNotification\` 实时动态生效与即时撤销" \
-            "  - **群组协作与互动能力全面补齐**：原生打通入群欢迎消息（最多 5 条/群）、群成员自定义标签（含 16 字上限与权限联动）、群主转让两步验证 SRP 协议对齐、超级投票扩展（支持最多 12 选项与真实投票时间戳）、周期重复与静默定时消息零付费墙解锁，以及群通话实时弹幕评论与热关隐藏" \
-            "  - **私服 AI 摘要与写作零付费墙融合及简中本地化精修**：按 \`allow_ai_tools\` 与 \`ai_compose_enabled\` 精确管控长文 AI 摘要及多入口 AI 写作润色，完整保留普通消息翻译通路；彻底移除订阅拦截与外链入口，并全面清理定时重复、AI 摘要/写作及自动改写等简体中文词条的英文、繁体与错别字残留" \
-            "  - **Stage 1 热修与商业红线全绿坚守**：完整保留 Stage 1 收藏夹超 10 项图+视频混发与失败相册重发根治修复；持续坚守单主包 \`0 .appex\`、仅注册 \`fdb://\` 协议、\`NSAllowsArbitraryLoads=false\`、4 类 \`PrivacyInfo.xcprivacy\` 完整声明、Swift 6 严格并发 \`-warnings-as-errors\` 零告警与 7/7 重签名门禁" \
+            "  - **P0 死锁与单聊禁止转发彻底根治 (Round 30)**：\`SharedAccountContext.makePremiumIntroController\` 恢复返回 \`PremiumIntroScreen\`（复用零付费墙 \`FdbPremiumFusedNoticeComponent\`）并在 \`AlertController.dismiss\` 增补推栈兜底，根除 25+ 处推栈关闭后全屏永久死锁；1v1 单聊「禁止转发/保存」在私服下直通确认回调，彻底解除硬编码英文付费墙拦截" \
+            "  - **2FA 管理恢复与 AI / 成员头衔 / 超级投票全链路闭环**：在「隐私与安全」恢复两步验证设置入口（继续隐藏 Passkeys 与登录邮箱）并补齐群主转让 \`SRP_ID_INVALID\` 自动重试；监听 \`FdbFeatureFlags\` 实时唤醒 \`cloudAITextStyles\` 并支持缓存为空按需拉取，消除 AI 云端风格 1 小时锁死；补全管理员页与群权限页 \`allow_member_tags\` 实时开关联动及投票页 \`allow_poll_extensions\` 描述隐藏与 10 项上限钳制" \
+            "  - **圆视频直传分类与全路径 MTProto 降级兜底**：修复 \`MultipartUpload\` 将圆形视频消息（\`instantRoundVideo\`）归类为 \`video_note\`；在单条媒体发送（\`sendMedia\`）、云端预上传、独立上传与动态头像更新 4 条链路补齐直传 4xx 单次自动回退标准 MTProto 分片重传" \
+            "  - **零残留品牌与商业红线全绿坚守**：清理转发/富文本/生日送礼/语音转文字残留的 4 处付费墙与 \`en.lproj\` 的 \`COCOON\`/外链、投票页 Fragment 及 \`durov\` 解析；持续坚守单主包 \`0 .appex\`、仅注册 \`fdb://\` 协议、\`NSAllowsArbitraryLoads=false\`、4 类 \`PrivacyInfo.xcprivacy\` 完整声明、Swift 6 严格并发 \`-warnings-as-errors\` 零告警与 7/7 重签名门禁" \
             "- **安装包体积**：${SIZE}" \
             "- **SHA-256**：\`${SHA}\`" \
             > /tmp/ios_release_notes.md
@@ -668,8 +668,8 @@ jobs:
           FDB_MTPROTO_PORT: ${{ secrets.FDB_MTPROTO_PORT }}
           FDB_PUBLIC_BASE_URL: ${{ secrets.FDB_PUBLIC_BASE_URL }}
           FDB_RSA_PUBKEY_PEM: ${{ secrets.FDB_RSA_PUBKEY_PEM }}
-          FDB_APP_VERSION: ${{ inputs.version || '4.0.29' }}
-          FDB_VERSION_CODE: ${{ inputs.build_number || '4000029' }}
+          FDB_APP_VERSION: ${{ inputs.version || '4.0.30' }}
+          FDB_VERSION_CODE: ${{ inputs.build_number || '4000030' }}
         run: |
           set -e
           cd /Users/Shared/fadianbao-ios-sim
@@ -1319,7 +1319,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: ios-v${{ env.APP_VERSION || inputs.version || '4.0.29' }}-screenshots
+          name: ios-v${{ env.APP_VERSION || inputs.version || '4.0.30' }}-screenshots
           path: /Users/Shared/fdb-ios-screenshots/*.png
           retention-days: 30
           if-no-files-found: warn

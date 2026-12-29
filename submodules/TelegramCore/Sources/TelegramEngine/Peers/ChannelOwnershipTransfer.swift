@@ -88,59 +88,67 @@ func _internal_updateChatOwnership(account: Account, peerId: PeerId, memberId: P
                 let updatedParticipant = ChannelParticipant.creator(id: user.id, adminInfo: nil, rank: currentParticipant?.rank)
                 let updatedPreviousCreator = ChannelParticipant.member(id: accountUser.id, invitedAt: Int32(Date().timeIntervalSince1970), adminInfo: ChannelParticipantAdminInfo(rights: TelegramChatAdminRights(rights: flags), promotedBy: accountUser.id, canBeEditedByAccountPeer: false), banInfo: nil, rank: currentCreator?.rank, subscriptionUntilDate: nil)
                 
-                let checkPassword = _internal_twoStepAuthData(account.network)
-                |> mapError { error -> ChatOwnershipTransferError in
-                    if error.errorDescription.hasPrefix("FLOOD_WAIT") {
-                        return .limitExceeded
-                    } else {
-                        return .generic
-                    }
-                }
-                |> mapToSignal { authData -> Signal<Api.InputCheckPasswordSRP, ChatOwnershipTransferError> in
-                    if let currentPasswordDerivation = authData.currentPasswordDerivation, let srpSessionData = authData.srpSessionData {
-                        guard let kdfResult = passwordKDF(encryptionProvider: account.network.encryptionProvider, keychain: account.network.context.keychain, password: password, derivation: currentPasswordDerivation, srpSessionData: srpSessionData) else {
-                            return .fail(.generic)
-                        }
-                        return .single(.inputCheckPasswordSRP(.init(srpId: kdfResult.id, A: Buffer(data: kdfResult.A), M1: Buffer(data: kdfResult.M1))))
-                    } else {
-                        return .fail(.twoStepAuthMissing)
-                    }
-                }
-                
-                return checkPassword
-                |> mapToSignal { password -> Signal<[(ChannelParticipant?, RenderedChannelParticipant)], ChatOwnershipTransferError> in
-                    return account.network.request(Api.functions.messages.editChatCreator(peer: inputPeer, userId: inputUser, password: password), automaticFloodWait: false)
+                func requestEditChatCreator(allowSrpRetry: Bool) -> Signal<Api.Updates, ChatOwnershipTransferError> {
+                    let checkPassword = _internal_twoStepAuthData(account.network)
                     |> mapError { error -> ChatOwnershipTransferError in
                         if error.errorDescription.hasPrefix("FLOOD_WAIT") {
                             return .limitExceeded
-                        } else if error.errorDescription == "PASSWORD_HASH_INVALID" {
-                            return .invalidPassword
-                        } else if error.errorDescription == "PASSWORD_MISSING" {
-                            return .twoStepAuthMissing
-                        } else if error.errorDescription.hasPrefix("PASSWORD_TOO_FRESH_") {
-                            let timeout = String(error.errorDescription[error.errorDescription.index(error.errorDescription.startIndex, offsetBy: "PASSWORD_TOO_FRESH_".count)...])
-                            if let value = Int32(timeout) {
-                                return .twoStepAuthTooFresh(value)
-                            }
-                        } else if error.errorDescription.hasPrefix("SESSION_TOO_FRESH_") {
-                            let timeout = String(error.errorDescription[error.errorDescription.index(error.errorDescription.startIndex, offsetBy: "SESSION_TOO_FRESH_".count)...])
-                            if let value = Int32(timeout) {
-                                return .authSessionTooFresh(value)
-                            }
-                        } else if error.errorDescription == "CHANNELS_ADMIN_PUBLIC_TOO_MUCH" {
-                            return .userPublicChannelsTooMuch
-                        } else if error.errorDescription == "CHANNELS_ADMIN_LOCATED_TOO_MUCH" {
-                            return .userLocatedGroupsTooMuch
-                        } else if error.errorDescription == "ADMINS_TOO_MUCH" {
-                            return .adminsTooMuch
-                        } else if error.errorDescription == "USER_PRIVACY_RESTRICTED" {
-                            return .restricted
-                        } else if error.errorDescription == "USER_BLOCKED" {
-                            return .userBlocked
+                        } else {
+                            return .generic
                         }
-                        return .generic
                     }
-                    |> mapToSignal { updates -> Signal<[(ChannelParticipant?, RenderedChannelParticipant)], ChatOwnershipTransferError> in
+                    |> mapToSignal { authData -> Signal<Api.InputCheckPasswordSRP, ChatOwnershipTransferError> in
+                        if let currentPasswordDerivation = authData.currentPasswordDerivation, let srpSessionData = authData.srpSessionData {
+                            guard let kdfResult = passwordKDF(encryptionProvider: account.network.encryptionProvider, keychain: account.network.context.keychain, password: password, derivation: currentPasswordDerivation, srpSessionData: srpSessionData) else {
+                                return .fail(.generic)
+                            }
+                            return .single(.inputCheckPasswordSRP(.init(srpId: kdfResult.id, A: Buffer(data: kdfResult.A), M1: Buffer(data: kdfResult.M1))))
+                        } else {
+                            return .fail(.twoStepAuthMissing)
+                        }
+                    }
+                    
+                    return checkPassword
+                    |> mapToSignal { checkPasswordSRP -> Signal<Api.Updates, ChatOwnershipTransferError> in
+                        return account.network.request(Api.functions.messages.editChatCreator(peer: inputPeer, userId: inputUser, password: checkPasswordSRP), automaticFloodWait: false)
+                        |> `catch` { error -> Signal<Api.Updates, ChatOwnershipTransferError> in
+                            if allowSrpRetry && error.errorDescription == "SRP_ID_INVALID" {
+                                return requestEditChatCreator(allowSrpRetry: false)
+                            }
+                            if error.errorDescription.hasPrefix("FLOOD_WAIT") {
+                                return .fail(.limitExceeded)
+                            } else if error.errorDescription == "PASSWORD_HASH_INVALID" {
+                                return .fail(.invalidPassword)
+                            } else if error.errorDescription == "PASSWORD_MISSING" {
+                                return .fail(.twoStepAuthMissing)
+                            } else if error.errorDescription.hasPrefix("PASSWORD_TOO_FRESH_") {
+                                let timeout = String(error.errorDescription[error.errorDescription.index(error.errorDescription.startIndex, offsetBy: "PASSWORD_TOO_FRESH_".count)...])
+                                if let value = Int32(timeout) {
+                                    return .fail(.twoStepAuthTooFresh(value))
+                                }
+                            } else if error.errorDescription.hasPrefix("SESSION_TOO_FRESH_") {
+                                let timeout = String(error.errorDescription[error.errorDescription.index(error.errorDescription.startIndex, offsetBy: "SESSION_TOO_FRESH_".count)...])
+                                if let value = Int32(timeout) {
+                                    return .fail(.authSessionTooFresh(value))
+                                }
+                            } else if error.errorDescription == "CHANNELS_ADMIN_PUBLIC_TOO_MUCH" {
+                                return .fail(.userPublicChannelsTooMuch)
+                            } else if error.errorDescription == "CHANNELS_ADMIN_LOCATED_TOO_MUCH" {
+                                return .fail(.userLocatedGroupsTooMuch)
+                            } else if error.errorDescription == "ADMINS_TOO_MUCH" {
+                                return .fail(.adminsTooMuch)
+                            } else if error.errorDescription == "USER_PRIVACY_RESTRICTED" {
+                                return .fail(.restricted)
+                            } else if error.errorDescription == "USER_BLOCKED" {
+                                return .fail(.userBlocked)
+                            }
+                            return .fail(.generic)
+                        }
+                    }
+                }
+                
+                return requestEditChatCreator(allowSrpRetry: true)
+                |> mapToSignal { updates -> Signal<[(ChannelParticipant?, RenderedChannelParticipant)], ChatOwnershipTransferError> in
                         account.stateManager.addUpdates(updates)
                         
                         return account.postbox.transaction { transaction -> [(ChannelParticipant?, RenderedChannelParticipant)] in
@@ -178,9 +186,8 @@ func _internal_updateChatOwnership(account: Account, peerId: PeerId, memberId: P
                                 presences[user.id] = presence
                             }
                             return [(currentCreator, RenderedChannelParticipant(participant: updatedPreviousCreator, peer: EnginePeer(accountUser), peers: peers, presences: presences)), (currentParticipant, RenderedChannelParticipant(participant: updatedParticipant, peer: EnginePeer(user), peers: peers, presences: presences))]
-                        }
-                        |> mapError { _ -> ChatOwnershipTransferError in }
                     }
+                    |> mapError { _ -> ChatOwnershipTransferError in }
                 }
             } else {
                 return .fail(.generic)

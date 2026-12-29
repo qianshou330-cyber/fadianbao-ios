@@ -454,13 +454,16 @@ extension ChatControllerImpl {
                     if !premiumGiftOptions.isEmpty {
                         buttons.insert(.gift, at: 1)
                     }
-                    let firstBotIndex = buttons.firstIndex(where: { button in
-                        if case .app = button {
-                            return true
-                        }
-                        return false
-                    }) ?? buttons.endIndex
-                    buttons.insert(.richText, at: firstBotIndex)
+                    let richMessagePosting = strongSelf.context.currentAppConfiguration.with({ $0 }).data?["rich_message_posting"] as? String
+                    if !premiumConfiguration.isPremiumDisabled && richMessagePosting != "disabled" {
+                        let firstBotIndex = buttons.firstIndex(where: { button in
+                            if case .app = button {
+                                return true
+                            }
+                            return false
+                        }) ?? buttons.endIndex
+                        buttons.insert(.richText, at: firstBotIndex)
+                    }
                 }
                 
                 guard let initialButton = initialButton else {

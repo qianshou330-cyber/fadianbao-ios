@@ -688,8 +688,13 @@ private func privacyAndSecurityControllerEntries(
     } else {
         entries.append(.passcode(presentationData.theme, presentationData.strings.PrivacySettings_Passcode, false, passcodeValue))
     }
-    let _ = (hasTwoStepAuth, twoStepAuthData, displayPasskeys, hasPasskeys, loginEmail, accountPeer)
-    // FaDianBao: 2FA, Passkeys, and Login Email are hidden (username + invite code auth model).
+    var twoStepAuthString = ""
+    if let hasTwoStepAuth = hasTwoStepAuth {
+        twoStepAuthString = hasTwoStepAuth ? presentationData.strings.PrivacySettings_PasscodeOn : presentationData.strings.PrivacySettings_PasscodeOff
+    }
+    entries.append(.twoStepVerification(presentationData.theme, presentationData.strings.PrivacySettings_TwoStepAuth, twoStepAuthString, twoStepAuthData))
+    let _ = (displayPasskeys, hasPasskeys, loginEmail, accountPeer)
+    // FaDianBao: Passkeys and Login Email remain hidden; 2FA (Two-Step Verification) is enabled.
     
     if fdbFlags.allowAutoDelete {
         if let privacySettings = privacySettings {
@@ -854,19 +859,54 @@ public func privacyAndSecurityController(
     actionsDisposable.add(updatePasskeyDataDisposable)
 
     let twoStepAuthDataValue = Promise<TwoStepVerificationAccessConfiguration?>(nil)
-    let twoStepAuth = Promise<Bool?>(false)
+    let hasTwoStepAuthDataValue = twoStepAuthDataValue.get()
+    |> mapToSignal { data -> Signal<Bool?, NoError> in
+        if let data = data {
+            if case .set = data {
+                return .single(true)
+            } else {
+                return .single(false)
+            }
+        } else {
+            return .single(hasTwoStepAuth)
+        }
+    }
+    
+    let twoStepAuth = Promise<Bool?>()
+    if let hasTwoStepAuth = hasTwoStepAuth {
+        twoStepAuth.set(.single(hasTwoStepAuth) |> then(hasTwoStepAuthDataValue))
+    } else {
+        twoStepAuth.set(hasTwoStepAuthDataValue)
+    }
 
     let passkeysDataValue = Promise<[TelegramPasskey]?>(nil)
     let passkeys = Promise<Bool?>(false)
     
     let loginEmail: Signal<String?, NoError> = .single(nil)
-    let _ = (hasTwoStepAuth, loginEmailPattern, updateTwoStepAuthDisposable, updatePasskeyDataDisposable)
+    let _ = (loginEmailPattern, updatePasskeyDataDisposable)
     
-    // FaDianBao: 2SV and Passkeys are unsupported; keep state cleanly false without firing unused RPCs.
     let updateHasTwoStepAuth: () -> Void = {
-        updatedHasTwoStepAuth?(false)
+        let signal = context.engine.auth.twoStepVerificationConfiguration()
+        |> map { value -> TwoStepVerificationAccessConfiguration? in
+            return TwoStepVerificationAccessConfiguration(configuration: value, password: nil)
+        }
+        |> deliverOnMainQueue
+        updateTwoStepAuthDisposable.set(
+            signal.start(next: { value in
+                twoStepAuthDataValue.set(.single(value))
+                if let value = value {
+                    if case .set = value {
+                        updatedHasTwoStepAuth?(true)
+                    } else {
+                        updatedHasTwoStepAuth?(false)
+                    }
+                }
+            })
+        )
     }
+    updateHasTwoStepAuth()
 
+    // FaDianBao: Passkeys remain unsupported; keep state cleanly false without firing unused RPCs.
     let updateHasPasskeys: () -> Void = {
         updatedHasPasskeys?(false)
     }

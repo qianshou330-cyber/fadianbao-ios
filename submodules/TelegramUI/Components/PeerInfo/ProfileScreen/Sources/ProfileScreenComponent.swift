@@ -375,7 +375,7 @@ final class ProfileScreenComponent: Component {
             if interaction.iconAction == .showQrCode {
                 icon = .qrCode
                 iconAccessibilityLabel = strings.InviteLink_QRCode_Share
-            } else if interaction.iconAction == .sendGift {
+            } else if interaction.iconAction == .sendGift && rowContext.birthdayGiftAllowed {
                 icon = .gift
                 iconAccessibilityLabel = strings.Profile_SendGift
             }

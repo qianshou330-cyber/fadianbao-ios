@@ -1,6 +1,7 @@
 import Foundation
 import Postbox
 import SwiftSignalKit
+import MtProtoKit
 internal import TelegramApi
 
 /// A medium on its way to becoming cloud media.
@@ -83,66 +84,77 @@ private func uploadImageToCloud(
         }
 
         let imageReference: AnyMediaReference = .standalone(media: image)
-        let upload = messageMediaPreuploadManager.upload(
-            network: network,
-            postbox: postbox,
-            source: .resource(imageReference.resourceReference(largestRepresentation.resource)),
-            encrypt: false,
-            tag: TelegramMediaResourceFetchTag(statsCategory: .image, userContentType: .image),
-            hintFileSize: nil,
-            hintFileIsLarge: false,
-            forceNoBigParts: false
-        )
-        |> mapError { _ -> PendingMessageUploadError in
-            return .generic
-        }
+        func attempt(allowDirectUpload: Bool) -> Signal<CloudUploadEvent, PendingMessageUploadError> {
+            let upload = messageMediaPreuploadManager.upload(
+                network: network,
+                postbox: postbox,
+                source: .resource(imageReference.resourceReference(largestRepresentation.resource)),
+                encrypt: false,
+                tag: TelegramMediaResourceFetchTag(statsCategory: .image, userContentType: .image),
+                hintFileSize: nil,
+                hintFileIsLarge: false,
+                forceNoBigParts: false,
+                allowDirectUpload: allowDirectUpload
+            )
+            |> mapError { _ -> PendingMessageUploadError in
+                return .generic
+            }
 
-        return upload
-        |> mapToSignal { result -> Signal<CloudUploadEvent, PendingMessageUploadError> in
-            switch result {
-            case let .progress(value):
-                return .single(.progress(value))
-            case .inputSecretFile:
-                return .fail(.generic)
-            case let .inputFile(inputFile):
-                return postbox.transaction { transaction -> Api.InputPeer? in
-                    return transaction.getPeer(peerId).flatMap(apiInputPeer)
-                }
-                |> mapError { _ -> PendingMessageUploadError in
-                }
-                |> mapToSignal { inputPeer -> Signal<CloudUploadEvent, PendingMessageUploadError> in
-                    guard let inputPeer else {
-                        return .fail(.generic)
+            return upload
+            |> mapToSignal { result -> Signal<CloudUploadEvent, PendingMessageUploadError> in
+                switch result {
+                case let .progress(value):
+                    return .single(.progress(value))
+                case .inputSecretFile:
+                    return .fail(.generic)
+                case let .inputFile(inputFile):
+                    return postbox.transaction { transaction -> Api.InputPeer? in
+                        return transaction.getPeer(peerId).flatMap(apiInputPeer)
                     }
-                    return network.request(Api.functions.messages.uploadMedia(
-                        flags: 0,
-                        businessConnectionId: nil,
-                        peer: inputPeer,
-                        media: .inputMediaUploadedPhoto(.init(flags: 0, file: inputFile, stickers: nil, ttlSeconds: nil, video: nil))
-                    ))
                     |> mapError { _ -> PendingMessageUploadError in
-                        return .generic
                     }
-                    |> mapToSignal { result -> Signal<CloudUploadEvent, PendingMessageUploadError> in
-                        guard case let .messageMediaPhoto(data) = result,
-                              let photo = data.photo,
-                              let cloudImage = telegramMediaImageFromApiPhoto(photo) else {
+                    |> mapToSignal { inputPeer -> Signal<CloudUploadEvent, PendingMessageUploadError> in
+                        guard let inputPeer else {
                             return .fail(.generic)
                         }
-                        guard let referenceKey else {
-                            return .single(.done(cloudImage))
+                        return network.request(Api.functions.messages.uploadMedia(
+                            flags: 0,
+                            businessConnectionId: nil,
+                            peer: inputPeer,
+                            media: .inputMediaUploadedPhoto(.init(flags: 0, file: inputFile, stickers: nil, ttlSeconds: nil, video: nil))
+                        ))
+                        |> mapToSignal { result -> Signal<CloudUploadEvent, MTRpcError> in
+                            guard case let .messageMediaPhoto(data) = result,
+                                  let photo = data.photo,
+                                  let cloudImage = telegramMediaImageFromApiPhoto(photo) else {
+                                return .fail(MTRpcError(errorCode: 500, errorDescription: "UPLOAD_MEDIA_INVALID"))
+                            }
+                            guard let referenceKey else {
+                                return .single(.done(cloudImage))
+                            }
+                            // Content-hash dedup, so a later send of the same bytes short-circuits above.
+                            return postbox.transaction { transaction -> CloudUploadEvent in
+                                storeCachedSentMediaReference(transaction: transaction, key: referenceKey, media: cloudImage)
+                                return .done(cloudImage)
+                            }
+                            |> castError(MTRpcError.self)
                         }
-                        // Content-hash dedup, so a later send of the same bytes short-circuits above.
-                        return postbox.transaction { transaction -> CloudUploadEvent in
-                            storeCachedSentMediaReference(transaction: transaction, key: referenceKey, media: cloudImage)
-                            return .done(cloudImage)
-                        }
-                        |> mapError { _ -> PendingMessageUploadError in
+                        |> `catch` { error -> Signal<CloudUploadEvent, PendingMessageUploadError> in
+                            if allowDirectUpload,
+                               error.errorCode >= 400 && error.errorCode < 500,
+                               let uploadedFileId = fdbApiInputFileId(inputFile),
+                               fdbConsumeDirectUploadedFileId(uploadedFileId) {
+                                let errorDesc: String = error.errorDescription ?? ""
+                                Logger.shared.log("FdbDirectUpload", "UploadMediaToCloud photo rejected (\(error.errorCode) \(errorDesc)), falling back to MTProto multipart")
+                                return attempt(allowDirectUpload: false)
+                            }
+                            return .fail(.generic)
                         }
                     }
                 }
             }
         }
+        return attempt(allowDirectUpload: true)
     }
 }
 
@@ -178,63 +190,75 @@ func uploadFileToCloud(
         fileReference = .standalone(media: file)
     }
 
-    return messageMediaPreuploadManager.upload(
-        network: network,
-        postbox: postbox,
-        source: .resource(fileReference.resourceReference(file.resource)),
-        encrypt: false,
-        tag: TelegramMediaResourceFetchTag(statsCategory: .video, userContentType: .video),
-        hintFileSize: hintSize,
-        hintFileIsLarge: hintFileIsLarge,
-        forceNoBigParts: false
-    )
-    |> mapError { _ -> PendingMessageUploadError in
-        return .generic
-    }
-    |> mapToSignal { result -> Signal<CloudUploadEvent, PendingMessageUploadError> in
-        switch result {
-        case let .progress(value):
-            return .single(.progress(value))
-        case .inputSecretFile:
-            return .fail(.generic)
-        case let .inputFile(inputFile):
-            return postbox.transaction { transaction -> Api.InputPeer? in
-                return transaction.getPeer(peerId).flatMap(apiInputPeer)
-            }
-            |> mapError { _ -> PendingMessageUploadError in
-            }
-            |> mapToSignal { inputPeer -> Signal<CloudUploadEvent, PendingMessageUploadError> in
-                guard let inputPeer else {
-                    return .fail(.generic)
+    func attempt(allowDirectUpload: Bool) -> Signal<CloudUploadEvent, PendingMessageUploadError> {
+        return messageMediaPreuploadManager.upload(
+            network: network,
+            postbox: postbox,
+            source: .resource(fileReference.resourceReference(file.resource)),
+            encrypt: false,
+            tag: TelegramMediaResourceFetchTag(statsCategory: .video, userContentType: .video),
+            hintFileSize: hintSize,
+            hintFileIsLarge: hintFileIsLarge,
+            forceNoBigParts: false,
+            allowDirectUpload: allowDirectUpload
+        )
+        |> mapError { _ -> PendingMessageUploadError in
+            return .generic
+        }
+        |> mapToSignal { result -> Signal<CloudUploadEvent, PendingMessageUploadError> in
+            switch result {
+            case let .progress(value):
+                return .single(.progress(value))
+            case .inputSecretFile:
+                return .fail(.generic)
+            case let .inputFile(inputFile):
+                return postbox.transaction { transaction -> Api.InputPeer? in
+                    return transaction.getPeer(peerId).flatMap(apiInputPeer)
                 }
-                return network.request(Api.functions.messages.uploadMedia(
-                    flags: 0,
-                    businessConnectionId: nil,
-                    peer: inputPeer,
-                    media: .inputMediaUploadedDocument(.init(
-                        flags: 0,
-                        file: inputFile,
-                        thumb: nil,
-                        mimeType: file.mimeType,
-                        attributes: inputDocumentAttributesFromFileAttributes(file.attributes),
-                        stickers: nil,
-                        videoCover: nil,
-                        videoTimestamp: nil,
-                        ttlSeconds: nil
-                    ))
-                ))
                 |> mapError { _ -> PendingMessageUploadError in
-                    return .generic
                 }
-                |> mapToSignal { result -> Signal<CloudUploadEvent, PendingMessageUploadError> in
-                    guard case let .messageMediaDocument(data) = result,
-                          let document = data.document,
-                          let cloudFile = telegramMediaFileFromApiDocument(document, altDocuments: data.altDocuments) else {
+                |> mapToSignal { inputPeer -> Signal<CloudUploadEvent, PendingMessageUploadError> in
+                    guard let inputPeer else {
                         return .fail(.generic)
                     }
-                    return .single(.done(cloudFile))
+                    return network.request(Api.functions.messages.uploadMedia(
+                        flags: 0,
+                        businessConnectionId: nil,
+                        peer: inputPeer,
+                        media: .inputMediaUploadedDocument(.init(
+                            flags: 0,
+                            file: inputFile,
+                            thumb: nil,
+                            mimeType: file.mimeType,
+                            attributes: inputDocumentAttributesFromFileAttributes(file.attributes),
+                            stickers: nil,
+                            videoCover: nil,
+                            videoTimestamp: nil,
+                            ttlSeconds: nil
+                        ))
+                    ))
+                    |> mapToSignal { result -> Signal<CloudUploadEvent, MTRpcError> in
+                        guard case let .messageMediaDocument(data) = result,
+                              let document = data.document,
+                              let cloudFile = telegramMediaFileFromApiDocument(document, altDocuments: data.altDocuments) else {
+                            return .fail(MTRpcError(errorCode: 500, errorDescription: "UPLOAD_MEDIA_INVALID"))
+                        }
+                        return .single(.done(cloudFile))
+                    }
+                    |> `catch` { error -> Signal<CloudUploadEvent, PendingMessageUploadError> in
+                        if allowDirectUpload,
+                           error.errorCode >= 400 && error.errorCode < 500,
+                           let uploadedFileId = fdbApiInputFileId(inputFile),
+                           fdbConsumeDirectUploadedFileId(uploadedFileId) {
+                            let errorDesc: String = error.errorDescription ?? ""
+                            Logger.shared.log("FdbDirectUpload", "UploadMediaToCloud file rejected (\(error.errorCode) \(errorDesc)), falling back to MTProto multipart")
+                            return attempt(allowDirectUpload: false)
+                        }
+                        return .fail(.generic)
+                    }
                 }
             }
         }
     }
+    return attempt(allowDirectUpload: true)
 }
