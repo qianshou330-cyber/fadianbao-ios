@@ -2,15 +2,20 @@
 """
 Bulletproof 60fps Apple Silicon iOS Simulator Promo Recording Controller for FaDianBao v4.0.30.
 
-Fixes POSIX bash SIG_IGN pitfall: explicitly resets SIGINT to SIG_DFL via preexec_fn on
-`xcrun simctl io <UDID> recordVideo` so SIGINT gracefully finalizes every MP4 moov atom
-with zero hangs.
+Proven CI fixes:
+1. Never invoke `open -a Simulator` on headless GitHub macOS runners (matches release-ios.yml & Run 52532302082).
+2. Allow generous 300s timeout on initial `simctl spawn defaults write` / `status_bar` / `install`
+   so CoreSimulator post-boot Data Migration & LaunchServices finish cleanly (takes 2-5 min on fresh macOS VMs).
+3. Explicitly reset SIGINT/SIGTERM to SIG_DFL via preexec_fn on `xcrun simctl io <UDID> recordVideo`
+   so SIGINT gracefully finalizes every MP4 moov atom with zero hangs.
+4. Wait for `"Recording started"` before choreography begins and record exact `choreo_start_sec` offsets.
 """
 
 from __future__ import annotations
 
 import json
 import os
+import select
 import signal
 import subprocess
 import sys
@@ -21,7 +26,7 @@ from typing import Optional
 BUNDLE_ID = "com.fadianbao.im"
 
 
-def run_cmd(cmd: list[str], *, timeout: int = 60, check: bool = False, env: Optional[dict] = None) -> subprocess.CompletedProcess:
+def run_cmd(cmd: list[str], *, timeout: int = 120, check: bool = False, env: Optional[dict] = None) -> subprocess.CompletedProcess:
     try:
         return subprocess.run(cmd, capture_output=True, text=True, timeout=timeout, check=check, env=env)
     except subprocess.TimeoutExpired:
@@ -41,64 +46,49 @@ def pick_simulator_udid() -> str:
             if dev.get("isAvailable") and "iPhone" in name and "Duo" not in name and "Fold" not in name:
                 cands.append((runtime, name, dev["udid"]))
     for pref in ("iPhone 17 Pro", "iPhone 17", "iPhone 16 Pro", "iPhone 16", "iPhone 15 Pro", "iPhone 15"):
-        for _, name, udid in cands:
+        for rt, name, udid in cands:
             if name == pref:
-                print(f"[SIM] Selected {name} ({udid})", flush=True)
+                print(f"[SIM] Selected {name} ({udid}) [{rt}]", flush=True)
                 return udid
-    print(f"[SIM] Selected fallback {cands[0][1]} ({cands[0][2]})", flush=True)
+    print(f"[SIM] Selected fallback {cands[0][1]} ({cands[0][2]}) [{cands[0][0]}]", flush=True)
     return cands[0][2]
 
 
-def _verify_sim_responsive(udid: str) -> bool:
-    chk = Path("/tmp/sim_boot_check.png")
-    chk.unlink(missing_ok=True)
-    r = run_cmd(["xcrun", "simctl", "io", udid, "screenshot", str(chk)], timeout=30)
-    ok = r.returncode == 0 and chk.is_file() and chk.stat().st_size > 5_000
-    print(f"[SIM] framebuffer check rc={r.returncode} bytes={chk.stat().st_size if chk.is_file() else 0}", flush=True)
-    chk.unlink(missing_ok=True)
-    return ok
-
-
 def boot_and_configure_sim(udid: str) -> None:
-    def _do_boot() -> bool:
-        r_boot = run_cmd(["xcrun", "simctl", "boot", udid], timeout=90)
-        print(f"[SIM] boot rc={r_boot.returncode} err={r_boot.stderr.strip()[:120]}", flush=True)
-        # Wake Simulator.app GUI/framebuffer daemon in background so CoreSimulator video surface is active
-        run_cmd(["open", "-g", "-a", "Simulator", "--args", "-CurrentDeviceUDID", udid], timeout=30)
-        r_bs = run_cmd(["xcrun", "simctl", "bootstatus", udid, "-b"], timeout=360)
-        print(f"[SIM] bootstatus rc={r_bs.returncode} err={r_bs.stderr.strip()[:120]}", flush=True)
-        time.sleep(4.0)
-        return r_bs.returncode == 0 and _verify_sim_responsive(udid)
+    t_start = time.monotonic()
+    r_boot = run_cmd(["xcrun", "simctl", "boot", udid], timeout=120)
+    print(f"[SIM] boot rc={r_boot.returncode} err={r_boot.stderr.strip()[:120]}", flush=True)
+    r_bs = run_cmd(["xcrun", "simctl", "bootstatus", udid, "-b"], timeout=600)
+    print(f"[SIM] bootstatus rc={r_bs.returncode} elapsed={time.monotonic()-t_start:.1f}s", flush=True)
+    if r_bs.returncode != 0:
+        print("[SIM] bootstatus failed; erasing & retrying boot...", flush=True)
+        run_cmd(["xcrun", "simctl", "shutdown", udid], timeout=30)
+        run_cmd(["xcrun", "simctl", "erase", udid], timeout=120)
+        run_cmd(["xcrun", "simctl", "boot", udid], timeout=120)
+        r_bs = run_cmd(["xcrun", "simctl", "bootstatus", udid, "-b"], timeout=600)
+        print(f"[SIM] retry bootstatus rc={r_bs.returncode} elapsed={time.monotonic()-t_start:.1f}s", flush=True)
 
-    if not _do_boot():
-        print("[SIM] Simulator unresponsive after initial boot; resetting CoreSimulator & erasing device...", flush=True)
-        run_cmd(["killall", "-9", "Simulator"], timeout=15)
-        run_cmd(["xcrun", "simctl", "shutdown", "all"], timeout=30)
-        run_cmd(["xcrun", "simctl", "erase", udid], timeout=90)
-        run_cmd(["killall", "-9", "com.apple.CoreSimulator.CoreSimulatorService"], timeout=15)
-        time.sleep(3.0)
-        if not _do_boot():
-            raise RuntimeError(f"Simulator {udid} failed framebuffer responsiveness check after reset!")
-
+    # Initial simctl spawn naturally waits for CoreSimulator post-boot LaunchServices/SpringBoard warmup (can take 2-5 min).
     for cmd in (
         ["xcrun", "simctl", "spawn", udid, "defaults", "write", "Apple Global Domain", "AppleLanguages", "-array", "zh-Hans-CN"],
         ["xcrun", "simctl", "spawn", udid, "defaults", "write", "Apple Global Domain", "AppleLocale", "-string", "zh_CN"],
         ["xcrun", "simctl", "spawn", udid, "defaults", "write", "com.apple.Preferences", "DidShowContinuousPathIntroduction", "-bool", "true"],
         ["xcrun", "simctl", "spawn", udid, "defaults", "write", "com.apple.Preferences", "KeyboardDidShowContinuousPathIntroduction", "-bool", "true"],
+        ["xcrun", "simctl", "spawn", udid, "defaults", "write", "com.apple.keyboard.preferences", "DidShowContinuousPathIntroduction", "-bool", "true"],
         [
             "xcrun", "simctl", "status_bar", udid, "override",
-            "--time", "9:41", "--dataNetwork", "wifi", "--wifiMode", "active", "--wifiBars", "3",
+            "--time", "09:41", "--dataNetwork", "wifi", "--wifiMode", "active", "--wifiBars", "3",
             "--cellularMode", "active", "--cellularBars", "4", "--batteryState", "charged", "--batteryLevel", "100",
         ],
     ):
-        res = run_cmd(cmd, timeout=45)
-        if res.returncode != 0:
-            print(f"[SIM WARN] rc={res.returncode} cmd={' '.join(cmd[:5])} err={res.stderr.strip()[:120]}", flush=True)
-    print("[SIM] Booted & configured zh-Hans-CN + 9:41 keynote status bar", flush=True)
+        t_c = time.monotonic()
+        res = run_cmd(cmd, timeout=360)
+        print(f"[SIM] {' '.join(cmd[3:6])} rc={res.returncode} ({time.monotonic()-t_c:.1f}s) {res.stderr.strip()[:80]}", flush=True)
+    print(f"[SIM] Booted & configured zh-Hans-CN + 09:41 status bar (total {time.monotonic()-t_start:.1f}s)", flush=True)
 
 
 def set_appearance(udid: str, mode: str) -> None:
-    run_cmd(["xcrun", "simctl", "ui", udid, "appearance", mode], timeout=15)
+    run_cmd(["xcrun", "simctl", "ui", udid, "appearance", mode], timeout=30)
 
 
 def wait_marker(marker: Path, token: str, max_secs: float) -> tuple[bool, float]:
@@ -115,7 +105,7 @@ def wait_marker(marker: Path, token: str, max_secs: float) -> tuple[bool, float]
 
 
 def _reset_sigint() -> None:
-    """Crucial: restore SIGINT to SIG_DFL so simctl recordVideo handles SIGINT even under non-interactive CI."""
+    """Crucial: restore SIGINT/SIGTERM to SIG_DFL so simctl recordVideo handles SIGINT even under non-interactive CI."""
     signal.signal(signal.SIGINT, signal.SIG_DFL)
     signal.signal(signal.SIGTERM, signal.SIG_DFL)
 
@@ -126,9 +116,10 @@ class SimRecorder:
         self.out_mp4 = out_mp4
         self.proc: Optional[subprocess.Popen] = None
         self.t0 = 0.0
+        self.ready = False
+        self.start_logs: list[str] = []
 
     def start(self) -> None:
-        import select
         self.out_mp4.unlink(missing_ok=True)
         cmd = ["xcrun", "simctl", "io", self.udid, "recordVideo", "--codec=h264", "--force", str(self.out_mp4)]
         self.proc = subprocess.Popen(
@@ -139,9 +130,9 @@ class SimRecorder:
             bufsize=1,
             preexec_fn=_reset_sigint,
         )
-        # Wait up to 12s for simctl to emit "Recording started" so SIGINT handler is guaranteed active
-        deadline = time.monotonic() + 12.0
-        started_seen = False
+        deadline = time.monotonic() + 25.0
+        self.ready = False
+        self.start_logs = []
         assert self.proc.stdout is not None
         fd = self.proc.stdout.fileno()
         while time.monotonic() < deadline:
@@ -150,11 +141,16 @@ class SimRecorder:
                 line = self.proc.stdout.readline()
                 if not line:
                     break
+                s = line.strip()
+                if s:
+                    self.start_logs.append(s)
                 if "Recording started" in line:
-                    started_seen = True
+                    self.ready = True
                     break
         self.t0 = time.monotonic()
-        print(f"[REC START] {self.out_mp4.name} (pid={self.proc.pid}, ready={started_seen})", flush=True)
+        print(f"[REC START] {self.out_mp4.name} (pid={self.proc.pid}, ready={self.ready})", flush=True)
+        if not self.ready and self.start_logs:
+            print(f"[REC START LOGS] {' | '.join(self.start_logs[:4])}", flush=True)
 
     def stop(self) -> int:
         if self.proc is None:
@@ -162,7 +158,7 @@ class SimRecorder:
         out = ""
         try:
             self.proc.send_signal(signal.SIGINT)
-            out, _ = self.proc.communicate(timeout=20)
+            out, _ = self.proc.communicate(timeout=25)
         except subprocess.TimeoutExpired:
             print(f"[WARN] SIGINT timed out for {self.out_mp4.name}; sending SIGTERM...", flush=True)
             self.proc.terminate()
@@ -176,21 +172,46 @@ class SimRecorder:
         has_ftyp = (b"ftyp" in self.out_mp4.read_bytes()[:32]) if sz >= 32 else False
         print(f"[REC DONE]  {self.out_mp4.name} wall={elapsed:.1f}s bytes={sz} ftyp={has_ftyp}", flush=True)
         if sz < 20_000 and out.strip():
-            print(f"[REC LOG]   out={out.strip()[:200]}", flush=True)
+            print(f"[REC LOG]   out={out.strip()[:300]}", flush=True)
         return sz
 
 
-def launch_app(udid: str, env_extra: dict[str, str]) -> None:
-    run_cmd(["xcrun", "simctl", "terminate", udid, BUNDLE_ID], timeout=15)
+def launch_app(udid: str, env_extra: dict[str, str]) -> subprocess.CompletedProcess:
+    run_cmd(["xcrun", "simctl", "terminate", udid, BUNDLE_ID], timeout=20)
     time.sleep(0.4)
     env = os.environ.copy()
     for k, v in env_extra.items():
         env[f"SIMCTL_CHILD_{k}"] = v
-    run_cmd(
+    res = run_cmd(
         ["xcrun", "simctl", "launch", "--terminate-running-process", udid, BUNDLE_ID],
-        timeout=45,
+        timeout=90,
         env=env,
     )
+    if res.returncode != 0:
+        print(f"[LAUNCH WARN] rc={res.returncode} out={res.stdout.strip()[:120]} err={res.stderr.strip()[:200]}", flush=True)
+    return res
+
+
+def dump_crash_diag(udid: str) -> None:
+    print("=== [DIAG] Checking Simulator app logs & recent crash reports ===", flush=True)
+    r = run_cmd(["xcrun", "simctl", "get_app_container", udid, BUNDLE_ID, "groups"], timeout=20)
+    if r.returncode == 0:
+        for line in r.stdout.splitlines():
+            parts = line.split()
+            if len(parts) >= 2:
+                log_dir = Path(parts[1]) / "telegram-data" / "logs"
+                if log_dir.is_dir():
+                    for p in sorted(log_dir.glob("*.txt"))[-2:]:
+                        lines = [ln for ln in p.read_text(errors="ignore").splitlines() if "FdbSim" in ln]
+                        for ln in lines[-20:]:
+                            print("  [FdbSim]", ln[:160], flush=True)
+    crash_dir = Path.home() / "Library" / "Logs" / "DiagnosticReports"
+    if crash_dir.is_dir():
+        crashes = sorted(crash_dir.glob("*Telegram*"), key=lambda p: p.stat().st_mtime, reverse=True)[:2]
+        for c in crashes:
+            print(f"  [CRASH] {c.name}:", flush=True)
+            txt = c.read_text(errors="ignore")[:1200]
+            print(txt, flush=True)
 
 
 def main() -> int:
@@ -206,27 +227,15 @@ def main() -> int:
     udid = pick_simulator_udid()
     boot_and_configure_sim(udid)
 
-    # Probe recordVideo SIGINT finalization with forced UI appearance transition so H.264 encoder emits real frames
-    probe_mp4 = promo_dir / "_probe.mp4"
-    rec = SimRecorder(udid, probe_mp4)
-    rec.start()
-    time.sleep(0.8)
-    set_appearance(udid, "dark")
-    time.sleep(1.2)
-    set_appearance(udid, "light")
-    time.sleep(1.2)
-    probe_sz = rec.stop()
-    probe_mp4.unlink(missing_ok=True)
-    if probe_sz < 10_000:
-        print(f"[ERROR] Simulator recordVideo probe failed (bytes={probe_sz})!", file=sys.stderr)
+    # Clean install + grant permissions BEFORE recording (matches working Run 52532302082!)
+    run_cmd(["xcrun", "simctl", "terminate", udid, BUNDLE_ID], timeout=20)
+    run_cmd(["xcrun", "simctl", "uninstall", udid, BUNDLE_ID], timeout=60)
+    t_inst = time.monotonic()
+    r_inst = run_cmd(["xcrun", "simctl", "install", udid, str(app_bundle)], timeout=300)
+    print(f"[SIM] install rc={r_inst.returncode} ({time.monotonic()-t_inst:.1f}s) {r_inst.stderr.strip()[:200]}", flush=True)
+    if r_inst.returncode != 0:
         return 1
-    print(f"[PROBE] PASS simctl recordVideo + SIGINT finalization ({probe_sz} bytes)", flush=True)
-
-    # Clean install + grant permissions
-    run_cmd(["xcrun", "simctl", "terminate", udid, BUNDLE_ID], timeout=15)
-    run_cmd(["xcrun", "simctl", "uninstall", udid, BUNDLE_ID], timeout=30)
-    run_cmd(["xcrun", "simctl", "install", udid, str(app_bundle)], timeout=120, check=True)
-    run_cmd(["xcrun", "simctl", "privacy", udid, "grant", "all", BUNDLE_ID], timeout=30)
+    run_cmd(["xcrun", "simctl", "privacy", udid, "grant", "all", BUNDLE_ID], timeout=60)
 
     app_data = subprocess.check_output(
         ["xcrun", "simctl", "get_app_container", udid, BUNDLE_ID, "data"], text=True
@@ -236,13 +245,26 @@ def main() -> int:
 
     rec_offsets: dict[str, float] = {}
 
+    # Warmup launch (first launch builds Metal/dyld cache cleanly)
+    set_appearance(udid, "light")
+    ready_marker.unlink(missing_ok=True)
+    launch_app(udid, {"FDB_SIM_DEMO_SCREEN": "cold_launch_zh", "FDB_SIM_READY_TOKEN": "warmup_0"})
+    w_ok, w_dt = wait_marker(ready_marker, "warmup_0", 25.0)
+    print(f"[WARMUP] cold_launch_zh ready={w_ok} ({w_dt:.2f}s)", flush=True)
+    if not w_ok:
+        dump_crash_diag(udid)
+
     # ── CLIP 02A: Animated Lottie Launch + Live Light <-> Dark ────────────────
     set_appearance(udid, "light")
     ready_marker.unlink(missing_ok=True)
     rec_start_marker.unlink(missing_ok=True)
     launch_app(udid, {"FDB_SIM_DEMO_SCREEN": "cold_launch_zh", "FDB_SIM_READY_TOKEN": "cold_02a"})
-    ok, dt = wait_marker(ready_marker, "cold_02a", 15.0)
+    ok, dt = wait_marker(ready_marker, "cold_02a", 20.0)
     print(f"[02A] cold_launch ready={ok} ({dt:.2f}s)", flush=True)
+    if not ok:
+        dump_crash_diag(udid)
+        print("[ERROR] App failed to reach cold_launch_zh ready marker!", file=sys.stderr)
+        return 1
     time.sleep(0.5)
     rec = SimRecorder(udid, promo_dir / "ch02a_login_theme.mp4")
     rec.start()
@@ -252,7 +274,10 @@ def main() -> int:
     time.sleep(3.8)
     set_appearance(udid, "light")
     time.sleep(2.5)
-    rec.stop()
+    sz_02a = rec.stop()
+    if sz_02a < 50_000:
+        print(f"[ERROR] Clip ch02a_login_theme.mp4 too small ({sz_02a} bytes); aborting early!", file=sys.stderr)
+        return 1
 
     # ── OFF-CAMERA LOGIN (Zero credentials on video!) ─────────────────────────
     set_appearance(udid, "light")
@@ -266,12 +291,11 @@ def main() -> int:
             "FDB_SIM_PASS": test_pass,
         },
     )
-    ok, dt = wait_marker(ready_marker, "login_warmup", 35.0)
+    ok, dt = wait_marker(ready_marker, "login_warmup", 40.0)
     print(f"[LOGIN] warmup ready={ok} ({dt:.2f}s)", flush=True)
-    # Second hydrate pass ensures 777000 + stickers + attachMenuBots are fully cached
     ready_marker.unlink(missing_ok=True)
     launch_app(udid, {"FDB_SIM_DEMO_SCREEN": "chat_list", "FDB_SIM_READY_TOKEN": "login_hydrate"})
-    ok, dt = wait_marker(ready_marker, "login_hydrate", 18.0)
+    ok, dt = wait_marker(ready_marker, "login_hydrate", 20.0)
     print(f"[LOGIN] hydrate ready={ok} ({dt:.2f}s)", flush=True)
 
     # ── RECORD CHAPTERS 02B & 03..10 ──────────────────────────────────────────
@@ -293,10 +317,9 @@ def main() -> int:
         rec_start_marker.unlink(missing_ok=True)
         tok = f"{screen_key}_rec"
         launch_app(udid, {"FDB_SIM_DEMO_SCREEN": screen_key, "FDB_SIM_READY_TOKEN": tok, "FDB_SIM_CHAT_PEER": "test02"})
-        # Start recorder right after launch so "Recording started" is guaranteed ready BEFORE choreography begins!
         rec = SimRecorder(udid, promo_dir / fname)
         rec.start()
-        s_ok, s_dt = wait_marker(rec_start_marker, tok, 18.0)
+        s_ok, s_dt = wait_marker(rec_start_marker, tok, 20.0)
         rec_offsets[fname] = round(max(0.0, time.monotonic() - rec.t0), 2)
         print(f"[CH] {fname}: rec_start={s_ok} ({s_dt:.2f}s, offset={rec_offsets[fname]}s)", flush=True)
 
@@ -322,7 +345,6 @@ def main() -> int:
         rec.stop()
         set_appearance(udid, "light")
 
-    # Manifest summary
     items = []
     for p in sorted(promo_dir.glob("ch*.mp4")):
         sz = p.stat().st_size
