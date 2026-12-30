@@ -190,20 +190,66 @@ jobs:
           python3 -u "$GITHUB_WORKSPACE/scripts/ci_record_ios_promo.py" --phase batch1
           ls -lh "$FDB_PROMO_DIR"
 
-      - name: Phase 3 - Record Clips 05, 06, 07 (60fps)
-        timeout-minutes: 6
+      - name: Phase 3 - Record Clips 08, 09, 10 & Stories 07A/07B (60fps)
+        timeout-minutes: 8
         env:
           FDB_PROMO_DIR: /Users/Shared/fdb-ios-promo-raw
         run: |
-          python3 -u "$GITHUB_WORKSPACE/scripts/ci_record_ios_promo.py" --phase batch2
+          python3 -u "$GITHUB_WORKSPACE/scripts/ci_record_ios_promo.py" --phase batch_safe
           ls -lh "$FDB_PROMO_DIR"
 
-      - name: Phase 4 - Record Clips 08, 09, 10 & Manifest (60fps)
-        timeout-minutes: 6
+      - name: Checkpoint Upload #1 (Core 9 Clips Safe Backup)
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: promo-raw-ios-checkpoint1-v${{ env.APP_VERSION || inputs.version || '4.0.30' }}
+          path: /Users/Shared/fdb-ios-promo-raw/*
+          retention-days: 14
+          if-no-files-found: warn
+
+      - name: Phase 4 - Record Clip 05 Voice & Saved Messages (60fps)
+        timeout-minutes: 4
+        continue-on-error: true
         env:
           FDB_PROMO_DIR: /Users/Shared/fdb-ios-promo-raw
         run: |
-          python3 -u "$GITHUB_WORKSPACE/scripts/ci_record_ios_promo.py" --phase batch3
+          python3 -u "$GITHUB_WORKSPACE/scripts/ci_record_ios_promo.py" --phase ch05
+          ls -lh "$FDB_PROMO_DIR"
+
+      - name: Phase 5 - Record Clip 06 Group & Polls (60fps)
+        timeout-minutes: 4
+        continue-on-error: true
+        env:
+          FDB_PROMO_DIR: /Users/Shared/fdb-ios-promo-raw
+        run: |
+          python3 -u "$GITHUB_WORKSPACE/scripts/ci_record_ios_promo.py" --phase ch06
+          ls -lh "$FDB_PROMO_DIR"
+
+      - name: Phase 6 - Capture Safe PNG Burst of Clip 07 MiniApp Half-Sheet
+        timeout-minutes: 4
+        continue-on-error: true
+        env:
+          FDB_PROMO_DIR: /Users/Shared/fdb-ios-promo-raw
+        run: |
+          python3 -u "$GITHUB_WORKSPACE/scripts/ci_record_ios_promo.py" --phase ch07_shots
+          ls -lh "$FDB_PROMO_DIR"
+
+      - name: Checkpoint Upload #2 (All 11 Clips + MiniApp Burst)
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: promo-raw-ios-complete-v${{ env.APP_VERSION || inputs.version || '4.0.30' }}
+          path: /Users/Shared/fdb-ios-promo-raw/*
+          retention-days: 14
+          if-no-files-found: warn
+
+      - name: Phase 7 - Optional 60fps Video of Clip 07 MiniApp & Shutdown
+        timeout-minutes: 4
+        continue-on-error: true
+        env:
+          FDB_PROMO_DIR: /Users/Shared/fdb-ios-promo-raw
+        run: |
+          python3 -u "$GITHUB_WORKSPACE/scripts/ci_record_ios_promo.py" --phase ch07_video
           ls -lh "$FDB_PROMO_DIR"
 
       - name: Clean sensitive build configs
@@ -212,7 +258,7 @@ jobs:
           xcrun simctl shutdown all 2>/dev/null || true
           rm -rf /tmp/fdb-sim-app /Users/Shared/sim-ipa-out /Users/Shared/sim-ipa-reuse /Users/Shared/fadianbao-ios-sim/submodules/MtProtoKit/Sources/FdbBuildConfig.h /Users/Shared/fadianbao-ios-sim/submodules/TelegramCore/Sources/FdbBuildConfig.swift || true
 
-      - name: Upload iOS Promo Raw Clips Artifact
+      - name: Upload Final iOS Promo Raw Clips Artifact
         if: always()
         uses: actions/upload-artifact@v4
         with:
