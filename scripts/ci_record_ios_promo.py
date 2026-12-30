@@ -49,15 +49,36 @@ def pick_simulator_udid() -> str:
     return cands[0][2]
 
 
+def _verify_sim_responsive(udid: str) -> bool:
+    chk = Path("/tmp/sim_boot_check.png")
+    chk.unlink(missing_ok=True)
+    r = run_cmd(["xcrun", "simctl", "io", udid, "screenshot", str(chk)], timeout=30)
+    ok = r.returncode == 0 and chk.is_file() and chk.stat().st_size > 5_000
+    print(f"[SIM] framebuffer check rc={r.returncode} bytes={chk.stat().st_size if chk.is_file() else 0}", flush=True)
+    chk.unlink(missing_ok=True)
+    return ok
+
+
 def boot_and_configure_sim(udid: str) -> None:
-    run_cmd(["xcrun", "simctl", "boot", udid], timeout=60)
-    r = run_cmd(["xcrun", "simctl", "bootstatus", udid, "-b"], timeout=360)
-    if r.returncode != 0:
-        print("[SIM] bootstatus failed/timed out; erasing and retrying boot...", flush=True)
-        run_cmd(["xcrun", "simctl", "shutdown", udid], timeout=30)
-        run_cmd(["xcrun", "simctl", "erase", udid], timeout=60)
-        run_cmd(["xcrun", "simctl", "boot", udid], timeout=60)
-        run_cmd(["xcrun", "simctl", "bootstatus", udid, "-b"], timeout=360, check=True)
+    def _do_boot() -> bool:
+        r_boot = run_cmd(["xcrun", "simctl", "boot", udid], timeout=90)
+        print(f"[SIM] boot rc={r_boot.returncode} err={r_boot.stderr.strip()[:120]}", flush=True)
+        # Wake Simulator.app GUI/framebuffer daemon in background so CoreSimulator video surface is active
+        run_cmd(["open", "-g", "-a", "Simulator", "--args", "-CurrentDeviceUDID", udid], timeout=30)
+        r_bs = run_cmd(["xcrun", "simctl", "bootstatus", udid, "-b"], timeout=360)
+        print(f"[SIM] bootstatus rc={r_bs.returncode} err={r_bs.stderr.strip()[:120]}", flush=True)
+        time.sleep(4.0)
+        return r_bs.returncode == 0 and _verify_sim_responsive(udid)
+
+    if not _do_boot():
+        print("[SIM] Simulator unresponsive after initial boot; resetting CoreSimulator & erasing device...", flush=True)
+        run_cmd(["killall", "-9", "Simulator"], timeout=15)
+        run_cmd(["xcrun", "simctl", "shutdown", "all"], timeout=30)
+        run_cmd(["xcrun", "simctl", "erase", udid], timeout=90)
+        run_cmd(["killall", "-9", "com.apple.CoreSimulator.CoreSimulatorService"], timeout=15)
+        time.sleep(3.0)
+        if not _do_boot():
+            raise RuntimeError(f"Simulator {udid} failed framebuffer responsiveness check after reset!")
 
     for cmd in (
         ["xcrun", "simctl", "spawn", udid, "defaults", "write", "Apple Global Domain", "AppleLanguages", "-array", "zh-Hans-CN"],
@@ -70,7 +91,9 @@ def boot_and_configure_sim(udid: str) -> None:
             "--cellularMode", "active", "--cellularBars", "4", "--batteryState", "charged", "--batteryLevel", "100",
         ],
     ):
-        run_cmd(cmd, timeout=20)
+        res = run_cmd(cmd, timeout=45)
+        if res.returncode != 0:
+            print(f"[SIM WARN] rc={res.returncode} cmd={' '.join(cmd[:5])} err={res.stderr.strip()[:120]}", flush=True)
     print("[SIM] Booted & configured zh-Hans-CN + 9:41 keynote status bar", flush=True)
 
 
@@ -183,11 +206,15 @@ def main() -> int:
     udid = pick_simulator_udid()
     boot_and_configure_sim(udid)
 
-    # Probe recordVideo SIGINT finalization first (3 seconds)
+    # Probe recordVideo SIGINT finalization with forced UI appearance transition so H.264 encoder emits real frames
     probe_mp4 = promo_dir / "_probe.mp4"
     rec = SimRecorder(udid, probe_mp4)
     rec.start()
-    time.sleep(2.2)
+    time.sleep(0.8)
+    set_appearance(udid, "dark")
+    time.sleep(1.2)
+    set_appearance(udid, "light")
+    time.sleep(1.2)
     probe_sz = rec.stop()
     probe_mp4.unlink(missing_ok=True)
     if probe_sz < 10_000:
