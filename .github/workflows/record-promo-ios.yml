@@ -21,7 +21,7 @@ on:
         default: "xcode-27"
 
 concurrency:
-  group: record-promo-ios-${{ github.ref }}
+  group: record-promo-ios-${{ inputs.runner || 'xcode-27' }}
   cancel-in-progress: true
 
 jobs:
