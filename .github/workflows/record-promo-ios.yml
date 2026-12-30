@@ -15,6 +15,10 @@ on:
         description: "Optional previous run ID to reuse built fdb-ios-sim-promo-ipa artifact (0s rebuild)"
         required: false
         default: ""
+      runner:
+        description: "GitHub macOS runner label (macos-26, macos-15, xcode-27)"
+        required: false
+        default: "xcode-27"
 
 concurrency:
   group: record-promo-ios-${{ github.ref }}
@@ -23,7 +27,7 @@ concurrency:
 jobs:
   record-ios-promo:
     name: Record 10 Native 60fps Promo Clips on iOS Simulator (ios_sim_arm64)
-    runs-on: xcode-27
+    runs-on: ${{ inputs.runner || 'xcode-27' }}
     timeout-minutes: 90
     permissions:
       actions: read
@@ -48,6 +52,7 @@ jobs:
             fi
           fi
           xcodebuild -version
+          xcrun simctl list runtimes available
 
       - name: Reuse existing simulator IPA artifact (if reuse_sim_run_id supplied)
         if: ${{ inputs.reuse_sim_run_id != '' }}
