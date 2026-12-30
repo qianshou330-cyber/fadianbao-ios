@@ -1,9 +1,6 @@
 name: Record FaDianBao iOS Promo Raw Clips (Apple Silicon Simulator 60fps)
 
 on:
-  push:
-    branches:
-      - 'promo/r30-capture'
   workflow_dispatch:
     inputs:
       version:
@@ -35,7 +32,7 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
         with:
-          submodules: 'recursive'
+          submodules: ${{ inputs.reuse_sim_run_id == '' && 'recursive' || 'false' }}
           fetch-depth: 1
 
       - name: Select Xcode & verify Simulator runtime
