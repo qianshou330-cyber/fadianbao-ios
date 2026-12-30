@@ -163,7 +163,8 @@ jobs:
           path: /Users/Shared/sim-ipa-out/Telegram.ipa
           retention-days: 7
 
-      - name: Extract Simulator App & Record 10 Native 60fps Promo Clips (SIGINT-safe Python Controller)
+      - name: Phase 1 - Extract App, Boot Simulator, Clip 02A & Off-Camera Login
+        timeout-minutes: 12
         env:
           FDB_CI_TEST_USER: ${{ secrets.FDB_CI_TEST_USER }}
           FDB_CI_TEST_PASS: ${{ secrets.FDB_CI_TEST_PASS }}
@@ -176,14 +177,33 @@ jobs:
           unzip -q "$SIM_IPA_PATH" -d "$EXTRACT_DIR"
           APP_BUNDLE=$(find "$EXTRACT_DIR/Payload" -maxdepth 1 -name "*.app" | head -n 1)
           test -d "$APP_BUNDLE"
-
-          # Reclaim RAM & disk before booting Simulator
-          pkill -9 -f bazel 2>/dev/null || true
-          pkill -9 -f java 2>/dev/null || true
           rm -rf /private/var/tmp/_bazel_fdb_sim /Users/Shared/bazel-sim-disk-cache /Users/Shared/fadianbao-ios-sim/bazel-out /Users/Shared/fadianbao-ios-sim/build/sim-artifacts /Users/Shared/sim-ipa-out 2>/dev/null || true
           xcrun simctl shutdown all 2>/dev/null || true
+          FDB_SIM_APP_BUNDLE="$APP_BUNDLE" python3 -u "$GITHUB_WORKSPACE/scripts/ci_record_ios_promo.py" --phase setup
+          ls -lh "$FDB_PROMO_DIR"
 
-          FDB_SIM_APP_BUNDLE="$APP_BUNDLE" python3 -u "$GITHUB_WORKSPACE/scripts/ci_record_ios_promo.py"
+      - name: Phase 2 - Record Clips 02B, 03, 04 (60fps)
+        timeout-minutes: 6
+        env:
+          FDB_PROMO_DIR: /Users/Shared/fdb-ios-promo-raw
+        run: |
+          python3 -u "$GITHUB_WORKSPACE/scripts/ci_record_ios_promo.py" --phase batch1
+          ls -lh "$FDB_PROMO_DIR"
+
+      - name: Phase 3 - Record Clips 05, 06, 07 (60fps)
+        timeout-minutes: 6
+        env:
+          FDB_PROMO_DIR: /Users/Shared/fdb-ios-promo-raw
+        run: |
+          python3 -u "$GITHUB_WORKSPACE/scripts/ci_record_ios_promo.py" --phase batch2
+          ls -lh "$FDB_PROMO_DIR"
+
+      - name: Phase 4 - Record Clips 08, 09, 10 & Manifest (60fps)
+        timeout-minutes: 6
+        env:
+          FDB_PROMO_DIR: /Users/Shared/fdb-ios-promo-raw
+        run: |
+          python3 -u "$GITHUB_WORKSPACE/scripts/ci_record_ios_promo.py" --phase batch3
           ls -lh "$FDB_PROMO_DIR"
 
       - name: Clean sensitive build configs
