@@ -1,6 +1,7 @@
 import Foundation
 import SwiftSignalKit
 import Postbox
+import MtProtoKit
 internal import TelegramApi
 
 public enum EngineStoryInputMedia {
@@ -960,7 +961,7 @@ private func prepareUploadStoryContent(account: Account, media: EngineStoryInput
     }
 }
 
-private func uploadedStoryContent(postbox: Postbox, network: Network, media: Media, mediaReference: AnyMediaReference?, embeddedStickers: [TelegramMediaFile], accountPeerId: PeerId, messageMediaPreuploadManager: MessageMediaPreuploadManager, revalidationContext: MediaReferenceRevalidationContext, auxiliaryMethods: AccountAuxiliaryMethods, passFetchProgress: Bool) -> (signal: Signal<PendingMessageUploadedContentResult?, NoError>, media: Media) {
+private func uploadedStoryContent(postbox: Postbox, network: Network, media: Media, mediaReference: AnyMediaReference?, embeddedStickers: [TelegramMediaFile], accountPeerId: PeerId, messageMediaPreuploadManager: MessageMediaPreuploadManager, revalidationContext: MediaReferenceRevalidationContext, auxiliaryMethods: AccountAuxiliaryMethods, passFetchProgress: Bool, allowDirectUpload: Bool = true) -> (signal: Signal<PendingMessageUploadedContentResult?, NoError>, media: Media) {
     let originalMedia: Media = media
     let contentToUpload: MessageContentToUpload
     
@@ -981,6 +982,7 @@ private func uploadedStoryContent(postbox: Postbox, network: Network, media: Med
         isGrouped: false,
         passFetchProgress: passFetchProgress,
         forceNoBigParts: true,
+        allowDirectUpload: allowDirectUpload,
         peerId: accountPeerId,
         messageId: nil,
         attributes: attributes,
@@ -1341,7 +1343,8 @@ func _internal_uploadStoryImpl(
     folders: [Int64],
     music: TelegramMediaFile?,
     randomId: Int64,
-    forwardInfo: Stories.PendingForwardInfo?
+    forwardInfo: Stories.PendingForwardInfo?,
+    allowDirectUpload: Bool = true
 ) -> Signal<PendingStoryUploadResult, NoError> {
     return postbox.transaction { transaction -> (Peer, Peer?)? in
         if let peer = transaction.getPeer(toPeerId) {
@@ -1364,7 +1367,7 @@ func _internal_uploadStoryImpl(
         }
         
         let passFetchProgress = media is TelegramMediaFile
-        let (contentSignal, originalMedia) = uploadedStoryContent(postbox: postbox, network: network, media: media, mediaReference: mediaReference, embeddedStickers: embeddedStickers, accountPeerId: accountPeerId, messageMediaPreuploadManager: messageMediaPreuploadManager, revalidationContext: revalidationContext, auxiliaryMethods: auxiliaryMethods, passFetchProgress: passFetchProgress)
+        let (contentSignal, originalMedia) = uploadedStoryContent(postbox: postbox, network: network, media: media, mediaReference: mediaReference, embeddedStickers: embeddedStickers, accountPeerId: accountPeerId, messageMediaPreuploadManager: messageMediaPreuploadManager, revalidationContext: revalidationContext, auxiliaryMethods: auxiliaryMethods, passFetchProgress: passFetchProgress, allowDirectUpload: allowDirectUpload)
         return contentSignal
         |> mapToSignal { result -> Signal<PendingStoryUploadResult, NoError> in
             switch result {
@@ -1457,11 +1460,7 @@ func _internal_uploadStoryImpl(
                             albums: folders.isEmpty ? nil : folders.map(Int32.init(clamping:)),
                             music: apiMusic
                         ))
-                        |> map(Optional.init)
-                        |> `catch` { _ -> Signal<Api.Updates?, NoError> in
-                            return .single(nil)
-                        }
-                        |> mapToSignal { updates -> Signal<PendingStoryUploadResult, NoError> in
+                        |> mapToSignal { updates -> Signal<PendingStoryUploadResult, MTRpcError> in
                             return postbox.transaction { transaction -> PendingStoryUploadResult in
                                 var currentState: Stories.LocalState
                                 if let value = transaction.getLocalStoryState()?.get(Stories.LocalState.self) {
@@ -1475,79 +1474,124 @@ func _internal_uploadStoryImpl(
                                 }
                                 
                                 var id: Int32?
-                                if let updates = updates {
-                                    for update in updates.allUpdates {
-                                        if case let .updateStory(updateStoryData) = update {
-                                            let story = updateStoryData.story
-                                            switch story {
-                                            case let .storyItem(storyItemData):
-                                                let (idValue, fromId, media) = (storyItemData.id, storyItemData.fromId, storyItemData.media)
-                                                if let parsedStory = Stories.StoredItem(apiStoryItem: story, peerId: toPeerId, transaction: transaction) {
-                                                    var items = transaction.getStoryItems(peerId: toPeerId)
-                                                    var updatedItems: [Stories.Item] = []
-                                                    if items.firstIndex(where: { $0.id == id }) == nil, case let .item(item) = parsedStory {
-                                                        let updatedItem = Stories.Item(
-                                                            id: item.id,
-                                                            timestamp: item.timestamp,
-                                                            expirationTimestamp: item.expirationTimestamp,
-                                                            media: item.media,
-                                                            alternativeMediaList: item.alternativeMediaList,
-                                                            mediaAreas: item.mediaAreas,
-                                                            text: item.text,
-                                                            entities: item.entities,
-                                                            views: item.views,
-                                                            privacy: Stories.Item.Privacy(base: privacy.base, additionallyIncludePeers: privacy.additionallyIncludePeers),
-                                                            isPinned: item.isPinned,
-                                                            isExpired: item.isExpired,
-                                                            isPublic: item.isPublic,
-                                                            isCloseFriends: item.isCloseFriends,
-                                                            isContacts: item.isContacts,
-                                                            isSelectedContacts: item.isSelectedContacts,
-                                                            isForwardingDisabled: item.isForwardingDisabled,
-                                                            isEdited: item.isEdited,
-                                                            isMy: item.isMy,
-                                                            myReaction: item.myReaction,
-                                                            forwardInfo: item.forwardInfo,
-                                                            music: item.music,
-                                                            authorId: fromId?.peerId,
-                                                            folderIds: item.folderIds
-                                                        )
-                                                        if let entry = CodableEntry(Stories.StoredItem.item(updatedItem)) {
-                                                            items.append(StoryItemsTableEntry(value: entry, id: item.id, expirationTimestamp: updatedItem.expirationTimestamp, isCloseFriends: updatedItem.isCloseFriends, isLiveStream: updatedItem.isLiveStream))
-                                                        }
-                                                        updatedItems.append(updatedItem)
+                                for update in updates.allUpdates {
+                                    if case let .updateStory(updateStoryData) = update {
+                                        let story = updateStoryData.story
+                                        switch story {
+                                        case let .storyItem(storyItemData):
+                                            let (idValue, fromId, media) = (storyItemData.id, storyItemData.fromId, storyItemData.media)
+                                            if let parsedStory = Stories.StoredItem(apiStoryItem: story, peerId: toPeerId, transaction: transaction) {
+                                                var items = transaction.getStoryItems(peerId: toPeerId)
+                                                var updatedItems: [Stories.Item] = []
+                                                if items.firstIndex(where: { $0.id == id }) == nil, case let .item(item) = parsedStory {
+                                                    let updatedItem = Stories.Item(
+                                                        id: item.id,
+                                                        timestamp: item.timestamp,
+                                                        expirationTimestamp: item.expirationTimestamp,
+                                                        media: item.media,
+                                                        alternativeMediaList: item.alternativeMediaList,
+                                                        mediaAreas: item.mediaAreas,
+                                                        text: item.text,
+                                                        entities: item.entities,
+                                                        views: item.views,
+                                                        privacy: Stories.Item.Privacy(base: privacy.base, additionallyIncludePeers: privacy.additionallyIncludePeers),
+                                                        isPinned: item.isPinned,
+                                                        isExpired: item.isExpired,
+                                                        isPublic: item.isPublic,
+                                                        isCloseFriends: item.isCloseFriends,
+                                                        isContacts: item.isContacts,
+                                                        isSelectedContacts: item.isSelectedContacts,
+                                                        isForwardingDisabled: item.isForwardingDisabled,
+                                                        isEdited: item.isEdited,
+                                                        isMy: item.isMy,
+                                                        myReaction: item.myReaction,
+                                                        forwardInfo: item.forwardInfo,
+                                                        music: item.music,
+                                                        authorId: fromId?.peerId,
+                                                        folderIds: item.folderIds
+                                                    )
+                                                    if let entry = CodableEntry(Stories.StoredItem.item(updatedItem)) {
+                                                        items.append(StoryItemsTableEntry(value: entry, id: item.id, expirationTimestamp: updatedItem.expirationTimestamp, isCloseFriends: updatedItem.isCloseFriends, isLiveStream: updatedItem.isLiveStream))
                                                     }
-                                                    transaction.setStoryItems(peerId: toPeerId, items: items)
-                                                    
-                                                    if let peer = transaction.getPeer(toPeerId) as? TelegramChannel, let storiesHidden = peer.storiesHidden {
-                                                        let subscriptionsKey: PostboxStorySubscriptionsKey = storiesHidden ? .hidden : .filtered
-                                                        var (state, peerIds) = transaction.getAllStorySubscriptions(key: subscriptionsKey)
-                                                        if !peerIds.contains(toPeerId) {
-                                                            peerIds.append(toPeerId)
-                                                        }
-                                                        transaction.replaceAllStorySubscriptions(key: subscriptionsKey, state: state, peerIds: peerIds)
-                                                    }
+                                                    updatedItems.append(updatedItem)
                                                 }
+                                                transaction.setStoryItems(peerId: toPeerId, items: items)
                                                 
-                                                id = idValue
-                                                let parsedMedia = textMediaAndExpirationTimerFromApiMedia(media, toPeerId).media
-                                                if let parsedMedia = parsedMedia {
-                                                    applyMediaResourceChanges(from: originalMedia, to: parsedMedia, postbox: postbox, force: originalMedia is TelegramMediaFile && parsedMedia is TelegramMediaFile)
+                                                if let peer = transaction.getPeer(toPeerId) as? TelegramChannel, let storiesHidden = peer.storiesHidden {
+                                                    let subscriptionsKey: PostboxStorySubscriptionsKey = storiesHidden ? .hidden : .filtered
+                                                    var (state, peerIds) = transaction.getAllStorySubscriptions(key: subscriptionsKey)
+                                                    if !peerIds.contains(toPeerId) {
+                                                        peerIds.append(toPeerId)
+                                                    }
+                                                    transaction.replaceAllStorySubscriptions(key: subscriptionsKey, state: state, peerIds: peerIds)
                                                 }
-                                            default:
-                                                break
                                             }
+                                            
+                                            id = idValue
+                                            let parsedMedia = textMediaAndExpirationTimerFromApiMedia(media, toPeerId).media
+                                            if let parsedMedia = parsedMedia {
+                                                applyMediaResourceChanges(from: originalMedia, to: parsedMedia, postbox: postbox, force: originalMedia is TelegramMediaFile && parsedMedia is TelegramMediaFile)
+                                            }
+                                        default:
+                                            break
                                         }
                                     }
-                                    
-                                    if let id = id {
-                                        _internal_putPendingStoryIdMapping(peerId: toPeerId, stableId: stableId, id: id)
-                                    }
-                                    
-                                    stateManager.addUpdates(updates)
                                 }
                                 
+                                if let id = id {
+                                    _internal_putPendingStoryIdMapping(peerId: toPeerId, stableId: stableId, id: id)
+                                }
+                                
+                                stateManager.addUpdates(updates)
+                                
                                 return .completed(id)
+                            }
+                            |> castError(MTRpcError.self)
+                        }
+                        |> `catch` { error -> Signal<PendingStoryUploadResult, NoError> in
+                            if allowDirectUpload,
+                               error.errorCode >= 400 && error.errorCode < 500,
+                               fdbConsumeDirectUploadedInputMedia(inputMedia) {
+                                let errorDesc: String = error.errorDescription ?? ""
+                                Logger.shared.log("FdbDirectUpload", "stories.sendStory rejected (\(error.errorCode) \(errorDesc)), falling back to MTProto multipart")
+                                return _internal_uploadStoryImpl(
+                                    postbox: postbox,
+                                    network: network,
+                                    accountPeerId: accountPeerId,
+                                    stateManager: stateManager,
+                                    messageMediaPreuploadManager: messageMediaPreuploadManager,
+                                    revalidationContext: revalidationContext,
+                                    auxiliaryMethods: auxiliaryMethods,
+                                    toPeerId: toPeerId,
+                                    stableId: stableId,
+                                    media: media,
+                                    mediaAreas: mediaAreas,
+                                    text: text,
+                                    entities: entities,
+                                    embeddedStickers: embeddedStickers,
+                                    pin: pin,
+                                    privacy: privacy,
+                                    isForwardingDisabled: isForwardingDisabled,
+                                    period: period,
+                                    folders: folders,
+                                    music: music,
+                                    randomId: randomId,
+                                    forwardInfo: forwardInfo,
+                                    allowDirectUpload: false
+                                )
+                            }
+                            return postbox.transaction { transaction -> PendingStoryUploadResult in
+                                var currentState: Stories.LocalState
+                                if let value = transaction.getLocalStoryState()?.get(Stories.LocalState.self) {
+                                    currentState = value
+                                } else {
+                                    currentState = Stories.LocalState(items: [])
+                                }
+                                if let index = currentState.items.firstIndex(where: { $0.stableId == stableId }) {
+                                    currentState.items.remove(at: index)
+                                    transaction.setLocalStoryState(state: CodableEntry(currentState))
+                                }
+                                return .completed(nil)
                             }
                         }
                     default:
@@ -1791,7 +1835,7 @@ func _internal_deleteBotPreviewsLanguage(account: Account, peerId: PeerId, langu
     }
 }
 
-func _internal_editStory(account: Account, peerId: PeerId, id: Int32, media: EngineStoryInputMedia?, mediaAreas: [MediaArea]?, text: String?, entities: [MessageTextEntity]?, privacy: EngineStoryPrivacy?) -> Signal<StoryUploadResult, NoError> {
+func _internal_editStory(account: Account, peerId: PeerId, id: Int32, media: EngineStoryInputMedia?, mediaAreas: [MediaArea]?, text: String?, entities: [MessageTextEntity]?, privacy: EngineStoryPrivacy?, allowDirectUpload: Bool = true) -> Signal<StoryUploadResult, NoError> {
     let contentSignal: Signal<PendingMessageUploadedContentResult?, NoError>
     let originalMedia: Media?
     if let media = media {
@@ -1799,7 +1843,7 @@ func _internal_editStory(account: Account, peerId: PeerId, id: Int32, media: Eng
         if case .video = media {
             passFetchProgress = true
         }
-        (contentSignal, originalMedia) = uploadedStoryContent(postbox: account.postbox, network: account.network, media: prepareUploadStoryContent(account: account, media: media), mediaReference: nil, embeddedStickers: media.embeddedStickers, accountPeerId: account.peerId, messageMediaPreuploadManager: account.messageMediaPreuploadManager, revalidationContext: account.mediaReferenceRevalidationContext, auxiliaryMethods: account.auxiliaryMethods, passFetchProgress: passFetchProgress)
+        (contentSignal, originalMedia) = uploadedStoryContent(postbox: account.postbox, network: account.network, media: prepareUploadStoryContent(account: account, media: media), mediaReference: nil, embeddedStickers: media.embeddedStickers, accountPeerId: account.peerId, messageMediaPreuploadManager: account.messageMediaPreuploadManager, revalidationContext: account.mediaReferenceRevalidationContext, auxiliaryMethods: account.auxiliaryMethods, passFetchProgress: passFetchProgress, allowDirectUpload: allowDirectUpload)
     } else {
         contentSignal = .single(nil)
         originalMedia = nil
@@ -1904,6 +1948,14 @@ func _internal_editStory(account: Account, peerId: PeerId, id: Int32, media: Eng
                 return .completed(id)
             }
             |> `catch` { error -> Signal<StoryUploadResult, NoError> in
+                if allowDirectUpload,
+                   error.errorCode >= 400 && error.errorCode < 500,
+                   let inputMedia,
+                   fdbConsumeDirectUploadedInputMedia(inputMedia) {
+                    let errorDesc: String = error.errorDescription ?? ""
+                    Logger.shared.log("FdbDirectUpload", "stories.editStory rejected (\(error.errorCode) \(errorDesc)), falling back to MTProto multipart")
+                    return _internal_editStory(account: account, peerId: peerId, id: id, media: media, mediaAreas: mediaAreas, text: text, entities: entities, privacy: privacy, allowDirectUpload: false)
+                }
                 return .single(.completed(error.errorDescription == "STORY_NOT_MODIFIED" ? id : nil))
             }
         }

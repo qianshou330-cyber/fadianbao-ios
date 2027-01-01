@@ -281,6 +281,9 @@ public final class WebAppController: ViewController, AttachmentContainable {
         private var dismissed = false
         fileprivate var isAppLocked: Bool = false
         private let appLockDisposable = MetaDisposable()
+        private let shareToStoryDisposable = MetaDisposable()
+        private weak var shareToStoryStatusController: ViewController?
+        private var shareToStoryRequestId: Int = 0
         
         private var validLayout: (ContainerViewLayout, CGFloat)?
         
@@ -561,6 +564,12 @@ public final class WebAppController: ViewController, AttachmentContainable {
         deinit {
             self.routeFallbackTimer?.invalidate()
             self.appLockDisposable.dispose()
+            self.shareToStoryDisposable.dispose()
+            if let statusController = self.shareToStoryStatusController {
+                Queue.mainQueue().async {
+                    statusController.dismiss()
+                }
+            }
             self.mediaAccessDisposable?.dispose()
             self.iconDisposable?.dispose()
             self.botVerificationIconDisposable?.dispose()
@@ -2274,6 +2283,9 @@ public final class WebAppController: ViewController, AttachmentContainable {
                     self.controller?._isPanGestureEnabled = isPanGestureEnabled
                 }
             case "web_app_share_to_story":
+                guard FdbFeatureFlags.shared.snapshot(for: self.context.account.id).allowStories else {
+                    break
+                }
                 if let json, let mediaUrl = json["media_url"] as? String, let parsedMediaUrl = parsedAllowedBotMediaUrl(mediaUrl) {
                     let text = json["text"] as? String
                     let link = json["widget_link"] as? [String: Any]
@@ -2294,13 +2306,42 @@ public final class WebAppController: ViewController, AttachmentContainable {
                         case progress(Float)
                     }
                     
-                    let controller = OverlayStatusController(theme: self.presentationData.theme, type: .loading(cancelled: {
-                    }))
-                    self.controller?.present(controller, in: .window(.root))
+                    self.shareToStoryRequestId &+= 1
+                    let requestId = self.shareToStoryRequestId
+                    self.shareToStoryDisposable.set(nil)
+                    self.shareToStoryStatusController?.dismiss()
+                    self.shareToStoryStatusController = nil
                     
-                    let _ = (fetchHttpResource(url: parsedMediaUrl.absoluteString, preserveExactUrl: true)
+                    let statusDismissed = Atomic<Bool>(value: false)
+                    let statusController = OverlayStatusController(theme: self.presentationData.theme, type: .loading(cancelled: { [weak self] in
+                        Queue.mainQueue().async {
+                            guard let self, self.shareToStoryRequestId == requestId else {
+                                return
+                            }
+                            self.shareToStoryDisposable.set(nil)
+                            if !statusDismissed.swap(true) {
+                                self.shareToStoryStatusController?.dismiss()
+                                self.shareToStoryStatusController = nil
+                            }
+                        }
+                    }))
+                    self.shareToStoryStatusController = statusController
+                    self.controller?.present(statusController, in: .window(.root))
+                    
+                    let dismissStatusOverlay: () -> Void = { [weak self, weak statusController] in
+                        if !statusDismissed.swap(true) {
+                            Queue.mainQueue().async {
+                                statusController?.dismiss()
+                                if let self, self.shareToStoryRequestId == requestId && self.shareToStoryStatusController === statusController {
+                                    self.shareToStoryStatusController = nil
+                                }
+                            }
+                        }
+                    }
+                    
+                    self.shareToStoryDisposable.set((fetchHttpResource(url: parsedMediaUrl.absoluteString, preserveExactUrl: true)
                     |> map(Optional.init)
-                    |> `catch` { error in
+                    |> `catch` { _ in
                         return .single(nil)
                     }
                     |> mapToSignal { value -> Signal<FetchResult, NoError> in
@@ -2312,14 +2353,18 @@ public final class WebAppController: ViewController, AttachmentContainable {
                             return .complete()
                         }
                     }
-                    |> deliverOnMainQueue).start(next: { [weak self, weak controller] next in
-                        guard let self else {
+                    |> deliverOnMainQueue).start(next: { [weak self] next in
+                        guard let self, self.shareToStoryRequestId == requestId else {
+                            dismissStatusOverlay()
                             return
                         }
-                        controller?.dismiss()
                         
                         switch next {
                         case let .result(data):
+                            dismissStatusOverlay()
+                            guard FdbFeatureFlags.shared.snapshot(for: self.context.account.id).allowStories else {
+                                break
+                            }
                             var source: Any?
                             if let image = UIImage(data: data) {
                                 source = image
@@ -2330,22 +2375,27 @@ public final class WebAppController: ViewController, AttachmentContainable {
                                 }
                             }
                             if let source {
-                                let controller = self.context.sharedContext.makeStoryMediaEditorScreen(context: self.context, source: source, text: text, link: linkUrl.flatMap { ($0, linkName) }, remainingCount: 1, completion: { results, externalState, commit in
-                                    let target: Stories.PendingTarget = results.first!.target
-                                    externalState.storyTarget = target
-                                    
-                                    if let rootController = self.context.sharedContext.mainWindow?.viewController as? TelegramRootControllerInterface {
-                                        rootController.proceedWithStoryUpload(target: target, results: results, existingMedia: nil, forwardInfo: nil, externalState: externalState, commit: commit)
+                                let editorController = self.context.sharedContext.makeStoryMediaEditorScreen(context: self.context, source: source, text: text, link: linkUrl.flatMap { ($0, linkName) }, remainingCount: 1, completion: { [weak self] results, externalState, commit in
+                                    guard let self,
+                                          FdbFeatureFlags.shared.snapshot(for: self.context.account.id).allowStories,
+                                          let target: Stories.PendingTarget = results.first?.target,
+                                          let rootController = self.context.sharedContext.mainWindow?.viewController as? TelegramRootControllerInterface else {
+                                        commit({})
+                                        return
                                     }
+                                    externalState.storyTarget = target
+                                    rootController.proceedWithStoryUpload(target: target, results: results, existingMedia: nil, forwardInfo: nil, externalState: externalState, commit: commit)
                                 })
                                 if let navigationController = self.controller?.getNavigationController() {
-                                    navigationController.pushViewController(controller)
+                                    navigationController.pushViewController(editorController)
                                 }
                             }
-                        default:
+                        case .progress:
                             break
                         }
-                    })
+                    }, completed: {
+                        dismissStatusOverlay()
+                    }))
                 }
             case "web_app_request_fullscreen":
                 self.setIsFullscreen(true)
@@ -2388,6 +2438,9 @@ public final class WebAppController: ViewController, AttachmentContainable {
             case "web_app_check_location":
                 self.checkLocation()
             case "web_app_open_location_settings":
+                guard FdbFeatureFlags.shared.snapshot(for: self.context.account.id).allowLocationShare else {
+                    break
+                }
                 if let lastTouchTimestamp = self.webView?.lastTouchTimestamp, currentTimestamp < lastTouchTimestamp + 10.0 {
                     self.webView?.lastTouchTimestamp = nil
                     
@@ -2901,11 +2954,15 @@ public final class WebAppController: ViewController, AttachmentContainable {
             guard let context = self.controller?.context, let botId = self.controller?.botId, let botName = self.controller?.botName else {
                 return
             }
-            let sendEvent: (Bool) -> Void = { success in
+            let sendEvent: (Bool) -> Void = { [weak self] success in
                 let data: JSON = [
                     "status": success ? "sent" : "cancelled"
                 ]
-                self.webView?.sendEvent(name: "phone_requested", data: data.string)
+                self?.webView?.sendEvent(name: "phone_requested", data: data.string)
+            }
+            guard FdbFeatureFlags.shared.snapshot(for: context.account.id).allowContactShare else {
+                sendEvent(false)
+                return
             }
             
             let _ = (self.context.engine.data.get(
@@ -2913,7 +2970,14 @@ public final class WebAppController: ViewController, AttachmentContainable {
                 TelegramEngine.EngineData.Item.Peer.IsBlocked(id: botId)
             )
             |> deliverOnMainQueue).start(next: { [weak self, weak controller] accountPeer, isBlocked in
-                guard let self, let controller, let accountPeer else {
+                guard let self,
+                      let controller,
+                      FdbFeatureFlags.shared.snapshot(for: context.account.id).allowContactShare,
+                      let accountPeer,
+                      case let .user(user) = accountPeer,
+                      let phone = user.phone,
+                      !phone.isEmpty else {
+                    sendEvent(false)
                     return
                 }
                 var requiresUnblock = false
@@ -2937,15 +3001,18 @@ public final class WebAppController: ViewController, AttachmentContainable {
                             sendEvent(false)
                         }),
                         .init(title: self.presentationData.strings.Common_OK, type: .default, action: { [weak self] in
-                            guard let self, case let .user(user) = accountPeer, let phone = user.phone, !phone.isEmpty else {
+                            guard let self,
+                                  FdbFeatureFlags.shared.snapshot(for: context.account.id).allowContactShare else {
+                                sendEvent(false)
                                 return
                             }
                             
+                            let didSend = Atomic<Bool>(value: false)
                             let sendMessageSignal = enqueueMessages(account: self.context.account, peerId: botId, messages: [
                                 .message(text: "", attributes: [], inlineStickers: [:], mediaReference: .standalone(media: TelegramMediaContact(firstName: user.firstName ?? "", lastName: user.lastName ?? "", phoneNumber: phone, peerId: user.id, vCardData: nil)), threadId: nil, replyToMessageId: nil, replyToStoryId: nil, localGroupingKey: nil, correlationId: nil, bubbleUpEmojiOrStickersets: [])
                             ])
-                            |> mapToSignal { messageIds in
-                                if let maybeMessageId = messageIds.first, let messageId = maybeMessageId {
+                            |> mapToSignal { messageIds -> Signal<Bool, NoError> in
+                                if let messageId = messageIds.compactMap({ $0 }).first {
                                     return context.account.pendingMessageManager.pendingMessageStatus(messageId)
                                     |> mapToSignal { status, _ -> Signal<Bool, NoError> in
                                         if status != nil {
@@ -2962,8 +3029,12 @@ public final class WebAppController: ViewController, AttachmentContainable {
                             
                             let sendMessage = {
                                 let _ = (sendMessageSignal
-                                |> deliverOnMainQueue).start(completed: {
-                                    sendEvent(true)
+                                |> deliverOnMainQueue).start(next: { sent in
+                                    if sent {
+                                        let _ = didSend.swap(true)
+                                    }
+                                }, completed: {
+                                    sendEvent(didSend.with { $0 })
                                 })
                             }
                             
@@ -4012,7 +4083,7 @@ public final class WebAppController: ViewController, AttachmentContainable {
                         let context = self.context
                         let botId = controller.botId
                         if result {
-                            if !context.isPremium {
+                            if !context.isPremium && !PremiumConfiguration.with(appConfiguration: context.currentAppConfiguration.with { $0 }).isPremiumDisabled {
                                 var replaceImpl: ((ViewController) -> Void)?
                                 let demoController = context.sharedContext.makePremiumDemoController(context: context, subject: .emojiStatus, forceDark: false, action: {
                                     let controller = context.sharedContext.makePremiumIntroController(context: context, source: .animatedEmoji, forceDark: false, dismissed: nil)
@@ -4105,7 +4176,7 @@ public final class WebAppController: ViewController, AttachmentContainable {
                         }
                         if result, let controller {
                             let context = self.context
-                            if !context.isPremium {
+                            if !context.isPremium && !PremiumConfiguration.with(appConfiguration: context.currentAppConfiguration.with { $0 }).isPremiumDisabled {
                                 var replaceImpl: ((ViewController) -> Void)?
                                 let demoController = context.sharedContext.makePremiumDemoController(context: context, subject: .emojiStatus, forceDark: false, action: {
                                     let controller = context.sharedContext.makePremiumIntroController(context: context, source: .animatedEmoji, forceDark: false, dismissed: nil)
@@ -4547,10 +4618,30 @@ public final class WebAppController: ViewController, AttachmentContainable {
             guard let controller = self.controller else {
                 return
             }
+            if !FdbFeatureFlags.shared.snapshot(for: self.context.account.id).allowLocationShare || self.context.sharedContext.locationManager == nil {
+                let data: [String: Any] = [
+                    "available": false,
+                    "access_requested": false
+                ]
+                if let serializedData = JSON(dictionary: data)?.string {
+                    self.webView?.sendEvent(name: "location_checked", data: serializedData)
+                }
+                return
+            }
             let _ = (webAppPermissionsState(context: self.context, peerId: controller.botId)
             |> take(1)
             |> deliverOnMainQueue).start(next: { [weak self] state in
                 guard let self else {
+                    return
+                }
+                guard FdbFeatureFlags.shared.snapshot(for: self.context.account.id).allowLocationShare else {
+                    let data: [String: Any] = [
+                        "available": false,
+                        "access_requested": false
+                    ]
+                    if let serializedData = JSON(dictionary: data)?.string {
+                        self.webView?.sendEvent(name: "location_checked", data: serializedData)
+                    }
                     return
                 }
                 var data: [String: Any] = [:]
@@ -4571,6 +4662,18 @@ public final class WebAppController: ViewController, AttachmentContainable {
         
         private let locationManager = LocationManager()
         fileprivate func requestLocation() {
+            let emitUnavailable: () -> Void = { [weak self] in
+                let data: [String: Any] = [
+                    "available": false
+                ]
+                if let serializedData = JSON(dictionary: data)?.string {
+                    self?.webView?.sendEvent(name: "location_requested", data: serializedData)
+                }
+            }
+            if !FdbFeatureFlags.shared.snapshot(for: self.context.account.id).allowLocationShare {
+                emitUnavailable()
+                return
+            }
             let context = self.context
             DeviceAccess.authorizeAccess(to: .location(.send), locationManager: self.locationManager, presentationData: self.presentationData, present: { [weak self] c, a in
                 self?.controller?.present(c, in: .window(.root), with: a)
@@ -4588,18 +4691,33 @@ public final class WebAppController: ViewController, AttachmentContainable {
                     guard let self else {
                         return
                     }
+                    guard FdbFeatureFlags.shared.snapshot(for: context.account.id).allowLocationShare else {
+                        emitUnavailable()
+                        return
+                    }
                     
                     var shouldRequest = false
                     if let location = state?.location {
                         if location.isRequested {
                             if location.isAllowed {
+                                guard let sharedLocationManager = context.sharedContext.locationManager else {
+                                    emitUnavailable()
+                                    return
+                                }
                                 let locationCoordinates = Signal<CLLocation, NoError> { subscriber in
-                                    return context.sharedContext.locationManager!.push(mode: DeviceLocationMode.preciseForeground, updated: { location, _ in
+                                    return sharedLocationManager.push(mode: DeviceLocationMode.preciseForeground, updated: { location, _ in
                                         subscriber.putNext(location)
                                         subscriber.putCompletion()
                                     })
                                 } |> deliverOnMainQueue
-                                let _ = locationCoordinates.startStandalone(next: { location in
+                                let _ = locationCoordinates.startStandalone(next: { [weak self] location in
+                                    guard let self else {
+                                        return
+                                    }
+                                    guard FdbFeatureFlags.shared.snapshot(for: context.account.id).allowLocationShare else {
+                                        emitUnavailable()
+                                        return
+                                    }
                                     var data: [String: Any] = [:]
                                     data["available"] = true
                                     data["latitude"] = location.coordinate.latitude
@@ -4620,9 +4738,7 @@ public final class WebAppController: ViewController, AttachmentContainable {
                                     }
                                 })
                             } else {
-                                var data: [String: Any] = [:]
-                                data["available"] = false
-                                self.webView?.sendEvent(name: "location_requested", data: JSON(dictionary: data)?.string)
+                                emitUnavailable()
                             }
                         } else {
                             shouldRequest = true
@@ -4640,6 +4756,10 @@ public final class WebAppController: ViewController, AttachmentContainable {
                             guard let accountPeer, let botPeer, let controller else {
                                 return
                             }
+                            guard FdbFeatureFlags.shared.snapshot(for: context.account.id).allowLocationShare else {
+                                emitUnavailable()
+                                return
+                            }
                             let alertController = webAppLocationAlertController(
                                 context: controller.context,
                                 accountPeer: accountPeer,
@@ -4648,7 +4768,8 @@ public final class WebAppController: ViewController, AttachmentContainable {
                                     guard let self, let controller else {
                                         return
                                     }
-                                    if result {
+                                    let allowLocationShare = FdbFeatureFlags.shared.snapshot(for: context.account.id).allowLocationShare
+                                    if result && allowLocationShare {
                                         let resultController = UndoOverlayController(
                                             presentationData: self.presentationData,
                                             content: .invitedToVoiceChat(context: context, peer: botPeer, title: nil, text: self.presentationData.strings.WebApp_LocationPermission_Succeed(botPeer.compactDisplayTitle).string, action: self.presentationData.strings.WebApp_LocationPermission_Undo, duration: 5.0),
@@ -4666,19 +4787,24 @@ public final class WebAppController: ViewController, AttachmentContainable {
                                         )
                                         controller.present(resultController, in: .window(.root))
                                         
-                                        Queue.mainQueue().after(0.1, {
-                                            self.requestLocation()
+                                        Queue.mainQueue().after(0.1, { [weak self] in
+                                            self?.requestLocation()
                                         })
+                                        let _ = updateWebAppPermissionsStateInteractively(context: context, peerId: botId) { current in
+                                            var state = current ?? .empty
+                                            state.location = WebAppPermissionsState.Location(isRequested: true, isAllowed: true)
+                                            return state
+                                        }.start()
                                     } else {
-                                        var data: [String: Any] = [:]
-                                        data["available"] = false
-                                        self.webView?.sendEvent(name: "location_requested", data: JSON(dictionary: data)?.string)
+                                        emitUnavailable()
+                                        if !result {
+                                            let _ = updateWebAppPermissionsStateInteractively(context: context, peerId: botId) { current in
+                                                var state = current ?? .empty
+                                                state.location = WebAppPermissionsState.Location(isRequested: true, isAllowed: false)
+                                                return state
+                                            }.start()
+                                        }
                                     }
-                                    let _ = updateWebAppPermissionsStateInteractively(context: context, peerId: botId) { current in
-                                        var state = current ?? .empty
-                                        state.location = WebAppPermissionsState.Location(isRequested: true, isAllowed: result)
-                                        return state
-                                    }.start()
                                 }
                             )
                             controller.present(alertController, in: .window(.root))

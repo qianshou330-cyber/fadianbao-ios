@@ -27,6 +27,7 @@ public final class FdbAuthViewController: ViewController, UITextFieldDelegate {
         case phoneStep1
         case otpStep2
         case passwordLogin
+        case twoStepPassword
     }
 
     private final class LogoAnimationSlot {
@@ -52,6 +53,7 @@ public final class FdbAuthViewController: ViewController, UITextFieldDelegate {
 
     private let actionDisposable = MetaDisposable()
     private let smsDisposable = MetaDisposable()
+    private let twoStepHintDisposable = MetaDisposable()
     private let preLoginConfigDisposable = MetaDisposable()
     private let presentationDataDisposable = MetaDisposable()
     private let traitObserverView = FdbTraitObserverView(frame: .zero)
@@ -70,6 +72,7 @@ public final class FdbAuthViewController: ViewController, UITextFieldDelegate {
     private var logoShadowHolders: [UIView] = []
 
     private var currentStep: AuthStep = .phoneStep1
+    private var twoStepSourceStep: AuthStep = .passwordLogin
     private var currentPhone: String = ""
     private var currentPhoneCodeHash: String = ""
     private var currentIsAppCode: Bool = false
@@ -142,6 +145,19 @@ public final class FdbAuthViewController: ViewController, UITextFieldDelegate {
     private let passwordSubmitSpinner = UIActivityIndicatorView(style: .medium)
     private let backToPhoneLinkButton = UIButton(type: .system)
 
+    // Screen 4: Two-Step Verification (2FA Cloud Password)
+    private let twoStepScrollView = UIScrollView()
+    private let twoStepStack = UIStackView()
+    private let twoStepTitleLabel = UILabel()
+    private let twoStepSubtitleLabel = UILabel()
+    private let twoStepHintLabel = UILabel()
+    private let twoStepPasswordField = UITextField()
+    private let twoStepToggleVisibilityButton = UIButton(type: .system)
+    private let twoStepErrorLabel = UILabel()
+    private let twoStepSubmitButton = UIButton(type: .system)
+    private let twoStepSubmitSpinner = UIActivityIndicatorView(style: .medium)
+    private let twoStepBackLinkButton = UIButton(type: .system)
+
     public init(
         sharedContext: SharedAccountContext? = nil,
         accountManager: AccountManager<TelegramAccountManagerTypes>,
@@ -167,6 +183,7 @@ public final class FdbAuthViewController: ViewController, UITextFieldDelegate {
         self.smsCountdownTimer?.invalidate()
         self.smsCountdownTimer = nil
         self.smsDisposable.dispose()
+        self.twoStepHintDisposable.dispose()
         self.preLoginConfigDisposable.dispose()
         self.presentationDataDisposable.dispose()
         self.actionDisposable.dispose()
@@ -294,6 +311,23 @@ public final class FdbAuthViewController: ViewController, UITextFieldDelegate {
         self.passwordSubmitButton.setTitleColor(self.primaryButtonTextColor, for: .normal)
         self.passwordSubmitSpinner.color = self.primaryButtonTextColor
         self.backToPhoneLinkButton.setTitleColor(self.secondaryTextColor, for: .normal)
+
+        self.twoStepTitleLabel.textColor = self.primaryTextColor
+        self.twoStepSubtitleLabel.textColor = self.secondaryTextColor
+        self.twoStepHintLabel.textColor = self.secondaryTextColor
+        self.twoStepPasswordField.backgroundColor = self.fieldBgColor
+        self.twoStepPasswordField.textColor = self.primaryTextColor
+        self.twoStepPasswordField.tintColor = self.primaryTextColor
+        self.twoStepPasswordField.layer.borderColor = self.fieldBorderColor.cgColor
+        self.twoStepPasswordField.attributedPlaceholder = NSAttributedString(
+            string: "请输入两步验证密码",
+            attributes: [.foregroundColor: self.placeholderColor]
+        )
+        self.twoStepToggleVisibilityButton.tintColor = self.secondaryTextColor
+        self.twoStepSubmitButton.backgroundColor = self.primaryButtonBgColor
+        self.twoStepSubmitButton.setTitleColor(self.primaryButtonTextColor, for: .normal)
+        self.twoStepSubmitSpinner.color = self.primaryButtonTextColor
+        self.twoStepBackLinkButton.setTitleColor(self.secondaryTextColor, for: .normal)
     }
 
     private func updateActiveStepAnimations() {
@@ -382,11 +416,13 @@ public final class FdbAuthViewController: ViewController, UITextFieldDelegate {
         self.setupPhoneStepView()
         self.setupOtpStepView()
         self.setupPasswordStepView()
+        self.setupTwoStepView()
         self.setupTopNavigationButtons()
         self.applyAppearancePalette()
 
         self.otpStepScrollView.isHidden = true
         self.passwordStepScrollView.isHidden = true
+        self.twoStepScrollView.isHidden = true
         self.updateTopNavigationVisibility()
         self.updateInvitePlaceholder()
         self.updateOtpBoxAppearance(focused: false)
@@ -977,6 +1013,83 @@ public final class FdbAuthViewController: ViewController, UITextFieldDelegate {
         self.passwordStepStack.addArrangedSubview(self.backToPhoneLinkButton)
     }
 
+    private func setupTwoStepView() {
+        self.configureStageScrollView(self.twoStepScrollView, stack: self.twoStepStack, topPadding: 64.0)
+
+        let logoHeader = self.makeBrandLogoHeader(step: .twoStepPassword, size: 72.0)
+        self.twoStepStack.addArrangedSubview(logoHeader)
+        self.twoStepStack.setCustomSpacing(14.0, after: logoHeader)
+
+        self.twoStepTitleLabel.text = "两步验证"
+        self.twoStepTitleLabel.font = UIFont.systemFont(ofSize: 26.0, weight: .bold)
+        self.twoStepTitleLabel.textAlignment = .center
+        self.twoStepTitleLabel.textColor = self.primaryTextColor
+        self.twoStepStack.addArrangedSubview(self.twoStepTitleLabel)
+        self.twoStepStack.setCustomSpacing(6.0, after: self.twoStepTitleLabel)
+
+        self.twoStepSubtitleLabel.text = "该账号已开启两步验证，请输入云密码继续登录"
+        self.twoStepSubtitleLabel.font = UIFont.systemFont(ofSize: 14.0, weight: .regular)
+        self.twoStepSubtitleLabel.textAlignment = .center
+        self.twoStepSubtitleLabel.textColor = self.secondaryTextColor
+        self.twoStepSubtitleLabel.numberOfLines = 0
+        self.twoStepStack.addArrangedSubview(self.twoStepSubtitleLabel)
+        self.twoStepStack.setCustomSpacing(24.0, after: self.twoStepSubtitleLabel)
+
+        self.twoStepHintLabel.font = UIFont.systemFont(ofSize: 13.0, weight: .medium)
+        self.twoStepHintLabel.textAlignment = .center
+        self.twoStepHintLabel.textColor = self.secondaryTextColor
+        self.twoStepHintLabel.numberOfLines = 0
+        self.twoStepHintLabel.isHidden = true
+        self.twoStepStack.addArrangedSubview(self.twoStepHintLabel)
+        self.twoStepStack.setCustomSpacing(24.0, after: self.twoStepHintLabel)
+
+        self.configureStandardTextField(
+            self.twoStepPasswordField,
+            placeholder: "请输入两步验证密码",
+            isSecure: true,
+            returnKey: .done,
+            height: 50.0
+        )
+        self.twoStepPasswordField.textContentType = .password
+        self.twoStepPasswordField.addTarget(self, action: #selector(self.twoStepPasswordFieldEditingChanged), for: .editingChanged)
+
+        let toggleContainer = UIView(frame: CGRect(x: 0.0, y: 0.0, width: 46.0, height: 50.0))
+        self.twoStepToggleVisibilityButton.frame = CGRect(x: 0.0, y: 0.0, width: 42.0, height: 50.0)
+        self.twoStepToggleVisibilityButton.tintColor = self.secondaryTextColor
+        self.twoStepToggleVisibilityButton.addTarget(self, action: #selector(self.toggleTwoStepPasswordVisibility), for: .touchUpInside)
+        self.updateTwoStepVisibilityButtonIcon()
+        toggleContainer.addSubview(self.twoStepToggleVisibilityButton)
+        self.twoStepPasswordField.rightView = toggleContainer
+        self.twoStepPasswordField.rightViewMode = .always
+        self.twoStepStack.addArrangedSubview(self.twoStepPasswordField)
+
+        self.twoStepErrorLabel.font = UIFont.systemFont(ofSize: 13.0, weight: .medium)
+        self.twoStepErrorLabel.textColor = UIColor.systemRed
+        self.twoStepErrorLabel.textAlignment = .center
+        self.twoStepErrorLabel.numberOfLines = 0
+        self.twoStepErrorLabel.isHidden = true
+        self.twoStepStack.addArrangedSubview(self.twoStepErrorLabel)
+        self.twoStepStack.setCustomSpacing(18.0, after: self.twoStepPasswordField)
+
+        self.configurePrimaryButton(self.twoStepSubmitButton, title: "验证并登录", spinner: self.twoStepSubmitSpinner)
+        self.twoStepSubmitButton.addTarget(self, action: #selector(self.twoStepSubmitPressed), for: .touchUpInside)
+        self.twoStepStack.addArrangedSubview(self.twoStepSubmitButton)
+        self.twoStepStack.setCustomSpacing(18.0, after: self.twoStepSubmitButton)
+
+        self.twoStepBackLinkButton.setTitle("返回上一步", for: .normal)
+        self.twoStepBackLinkButton.titleLabel?.font = UIFont.systemFont(ofSize: 14.0, weight: .medium)
+        self.twoStepBackLinkButton.setTitleColor(self.secondaryTextColor, for: .normal)
+        self.twoStepBackLinkButton.heightAnchor.constraint(equalToConstant: 40.0).isActive = true
+        self.twoStepBackLinkButton.addTarget(self, action: #selector(self.backFromTwoStepPressed), for: .touchUpInside)
+        self.twoStepStack.addArrangedSubview(self.twoStepBackLinkButton)
+    }
+
+    private func updateTwoStepVisibilityButtonIcon() {
+        let iconName = self.twoStepPasswordField.isSecureTextEntry ? "eye" : "eye.slash"
+        let cfg = UIImage.SymbolConfiguration(pointSize: 15.0, weight: .medium)
+        self.twoStepToggleVisibilityButton.setImage(UIImage(systemName: iconName, withConfiguration: cfg), for: .normal)
+    }
+
     private func configureStandardTextField(
         _ field: UITextField,
         placeholder: String,
@@ -1039,6 +1152,8 @@ public final class FdbAuthViewController: ViewController, UITextFieldDelegate {
             return self.otpStepScrollView
         case .passwordLogin:
             return self.passwordStepScrollView
+        case .twoStepPassword:
+            return self.twoStepScrollView
         }
     }
 
@@ -1134,6 +1249,8 @@ public final class FdbAuthViewController: ViewController, UITextFieldDelegate {
                         self.otpHiddenField.becomeFirstResponder()
                     case .passwordLogin:
                         self.usernameField.becomeFirstResponder()
+                    case .twoStepPassword:
+                        self.twoStepPasswordField.becomeFirstResponder()
                     case .phoneStep1:
                         break
                     }
@@ -1270,6 +1387,25 @@ public final class FdbAuthViewController: ViewController, UITextFieldDelegate {
             self.passwordSubmitSpinner.startAnimating()
         } else {
             self.passwordSubmitSpinner.stopAnimating()
+        }
+    }
+
+    private func setTwoStepLoading(_ loading: Bool) {
+        self.isLoading = loading
+        self.twoStepSubmitButton.isEnabled = !loading
+        self.twoStepSubmitButton.alpha = loading ? 0.85 : 1.0
+        self.twoStepBackLinkButton.isEnabled = !loading
+        self.backButton.isEnabled = !loading
+        self.twoStepPasswordField.isEnabled = !loading
+        self.twoStepToggleVisibilityButton.isEnabled = !loading
+        UIView.performWithoutAnimation {
+            self.twoStepSubmitButton.setTitle(loading ? "" : "验证并登录", for: .normal)
+            self.twoStepSubmitButton.layoutIfNeeded()
+        }
+        if loading {
+            self.twoStepSubmitSpinner.startAnimating()
+        } else {
+            self.twoStepSubmitSpinner.stopAnimating()
         }
     }
 
@@ -1466,6 +1602,8 @@ public final class FdbAuthViewController: ViewController, UITextFieldDelegate {
                     }
                     self.setPhoneLoading(false)
                     switch error {
+                    case .twoStepPasswordRequired:
+                        self.enterTwoStepPasswordStep(from: self.currentStep)
                     case let .message(msg):
                         self.showPhoneError(msg)
                         if msg.contains("超时") {
@@ -1518,6 +1656,8 @@ public final class FdbAuthViewController: ViewController, UITextFieldDelegate {
                     self.isRequestingSmsFallback = false
                     self.updateResendButtonState()
                     switch error {
+                    case .twoStepPasswordRequired:
+                        self.enterTwoStepPasswordStep(from: .otpStep2)
                     case let .message(msg):
                         self.showOtpStatus(msg, isError: true)
                     }
@@ -1569,6 +1709,8 @@ public final class FdbAuthViewController: ViewController, UITextFieldDelegate {
                     self.isSendingSms = false
                     self.updateResendButtonState()
                     switch error {
+                    case .twoStepPasswordRequired:
+                        self.enterTwoStepPasswordStep(from: .otpStep2)
                     case let .message(msg):
                         self.showOtpStatus(msg, isError: true)
                     }
@@ -1616,12 +1758,17 @@ public final class FdbAuthViewController: ViewController, UITextFieldDelegate {
                     self.didAuthSucceed = false
                     self.lastAutoSubmittedOtp = ""
                     self.setOtpLoading(false)
-                    self.isOtpErrorHighlighted = true
-                    self.updateOtpBoxAppearance(focused: true)
-                    self.shakeOtpBoxes()
-                    self.otpHiddenField.becomeFirstResponder()
                     switch error {
+                    case .twoStepPasswordRequired:
+                        self.isOtpErrorHighlighted = false
+                        self.otpStatusLabel.isHidden = true
+                        self.updateOtpBoxAppearance(focused: false)
+                        self.enterTwoStepPasswordStep(from: .otpStep2)
                     case let .message(msg):
+                        self.isOtpErrorHighlighted = true
+                        self.updateOtpBoxAppearance(focused: true)
+                        self.shakeOtpBoxes()
+                        self.otpHiddenField.becomeFirstResponder()
                         #if targetEnvironment(simulator)
                         NSLog("[FdbSim] otp auth error=%@", msg)
                         #endif
@@ -1651,10 +1798,15 @@ public final class FdbAuthViewController: ViewController, UITextFieldDelegate {
     }
 
     @objc private func backToPhoneStepPressed() {
+        if self.currentStep == .twoStepPassword {
+            self.backFromTwoStepPressed()
+            return
+        }
         guard !self.isLoading else {
             return
         }
         self.actionDisposable.set(nil)
+        self.twoStepHintDisposable.set(nil)
         self.stopSmsCountdown()
         self.didAuthSucceed = false
         self.didFallbackToSms = false
@@ -1663,9 +1815,152 @@ public final class FdbAuthViewController: ViewController, UITextFieldDelegate {
         self.lastAutoSubmittedOtp = ""
         self.otpStatusLabel.isHidden = true
         self.passwordErrorLabel.isHidden = true
+        self.twoStepErrorLabel.isHidden = true
         self.isOtpErrorHighlighted = false
         self.updateResendButtonState()
         self.transition(to: .phoneStep1, forward: false, animated: true, focusAfter: false)
+    }
+
+    @objc private func backFromTwoStepPressed() {
+        guard !self.isLoading else {
+            return
+        }
+        self.actionDisposable.set(nil)
+        self.twoStepHintDisposable.set(nil)
+        self.didAuthSucceed = false
+        self.twoStepPasswordField.text = ""
+        self.twoStepPasswordField.isSecureTextEntry = true
+        self.updateTwoStepVisibilityButtonIcon()
+        self.twoStepHintLabel.text = nil
+        self.twoStepHintLabel.isHidden = true
+        self.twoStepStack.setCustomSpacing(24.0, after: self.twoStepSubtitleLabel)
+        self.twoStepErrorLabel.text = nil
+        self.twoStepErrorLabel.isHidden = true
+        let targetStep: AuthStep = (self.twoStepSourceStep == .twoStepPassword) ? .phoneStep1 : self.twoStepSourceStep
+        if targetStep == .otpStep2 {
+            self.otpHiddenField.text = ""
+            self.lastAutoSubmittedOtp = ""
+            self.isOtpErrorHighlighted = false
+            self.otpStatusLabel.isHidden = true
+            self.updateOtpBoxAppearance(focused: false)
+        }
+        self.transition(to: targetStep, forward: false, animated: true, focusAfter: true)
+    }
+
+    private func enterTwoStepPasswordStep(from sourceStep: AuthStep) {
+        self.twoStepSourceStep = (sourceStep == .twoStepPassword) ? .passwordLogin : sourceStep
+        self.actionDisposable.set(nil)
+        self.twoStepHintDisposable.set(nil)
+        self.didAuthSucceed = false
+        self.twoStepPasswordField.text = ""
+        self.twoStepPasswordField.isSecureTextEntry = true
+        self.updateTwoStepVisibilityButtonIcon()
+        self.twoStepErrorLabel.text = nil
+        self.twoStepErrorLabel.isHidden = true
+        self.twoStepHintLabel.text = nil
+        self.twoStepHintLabel.isHidden = true
+        self.twoStepStack.setCustomSpacing(24.0, after: self.twoStepSubtitleLabel)
+        self.setTwoStepLoading(false)
+        self.transition(to: .twoStepPassword, forward: true, animated: true, focusAfter: true)
+
+        self.twoStepHintDisposable.set(
+            (fdbFetchTwoStepAuthHint(account: self.account)
+             |> deliverOnMainQueue).startStrict(
+                next: { [weak self] hint in
+                    guard let self, self.currentStep == .twoStepPassword else {
+                        return
+                    }
+                    if let hint, !hint.isEmpty {
+                        self.twoStepHintLabel.text = "密码提示：\(hint)"
+                        self.twoStepHintLabel.isHidden = false
+                        self.twoStepStack.setCustomSpacing(8.0, after: self.twoStepSubtitleLabel)
+                    } else {
+                        self.twoStepHintLabel.text = nil
+                        self.twoStepHintLabel.isHidden = true
+                        self.twoStepStack.setCustomSpacing(24.0, after: self.twoStepSubtitleLabel)
+                    }
+                },
+                error: { _ in }
+            )
+        )
+    }
+
+    @objc private func twoStepPasswordFieldEditingChanged() {
+        self.twoStepErrorLabel.isHidden = true
+    }
+
+    @objc private func toggleTwoStepPasswordVisibility() {
+        let wasFirstResponder = self.twoStepPasswordField.isFirstResponder
+        let existingText = self.twoStepPasswordField.text
+        self.twoStepPasswordField.isSecureTextEntry.toggle()
+        if wasFirstResponder {
+            self.twoStepPasswordField.text = nil
+            self.twoStepPasswordField.text = existingText
+        }
+        self.updateTwoStepVisibilityButtonIcon()
+    }
+
+    @objc private func twoStepSubmitPressed() {
+        guard !self.isLoading else {
+            return
+        }
+        self.view.endEditing(true)
+        self.twoStepErrorLabel.isHidden = true
+
+        let password = self.twoStepPasswordField.text ?? ""
+        guard !password.isEmpty else {
+            self.twoStepErrorLabel.text = "请输入两步验证密码"
+            self.twoStepErrorLabel.isHidden = false
+            return
+        }
+
+        self.didAuthSucceed = false
+        self.setTwoStepLoading(true)
+        self.actionDisposable.set(
+            (fdbVerifyTwoStepPassword(
+                accountManager: self.accountManager,
+                account: self.account,
+                password: password
+            )
+            |> timeout(20.0, queue: Queue.mainQueue(), alternate: .fail(.message("连接服务器超时，请检查网络后重试")))
+            |> deliverOnMainQueue).startStrict(
+                next: { [weak self] _ in
+                    #if targetEnvironment(simulator)
+                    NSLog("[FdbSim] 2fa auth succeeded")
+                    #endif
+                    self?.didAuthSucceed = true
+                    self?.stopSmsCountdown()
+                },
+                error: { [weak self] error in
+                    guard let self else {
+                        return
+                    }
+                    self.didAuthSucceed = false
+                    self.setTwoStepLoading(false)
+                    switch error {
+                    case .twoStepPasswordRequired:
+                        self.twoStepErrorLabel.text = "请重新输入两步验证密码"
+                        self.twoStepErrorLabel.isHidden = false
+                    case let .message(msg):
+                        #if targetEnvironment(simulator)
+                        NSLog("[FdbSim] 2fa auth error=%@", msg)
+                        #endif
+                        self.twoStepErrorLabel.text = msg
+                        self.twoStepErrorLabel.isHidden = false
+                        if msg.contains("超时") {
+                            self.presentSimpleAlert(title: "连接超时", message: msg)
+                        } else if msg == fdbAccountFrozenErrorText {
+                            self.presentSimpleAlert(title: "账号已冻结", message: msg)
+                        }
+                    }
+                },
+                completed: { [weak self] in
+                    if let self, !self.didAuthSucceed {
+                        self.setTwoStepLoading(false)
+                    }
+                }
+            )
+        )
     }
 
     @objc private func passwordSubmitPressed() {
@@ -1706,6 +2001,8 @@ public final class FdbAuthViewController: ViewController, UITextFieldDelegate {
                     self.didAuthSucceed = false
                     self.setPasswordLoading(false)
                     switch error {
+                    case .twoStepPasswordRequired:
+                        self.enterTwoStepPasswordStep(from: .passwordLogin)
                     case let .message(msg):
                         #if targetEnvironment(simulator)
                         NSLog("[FdbSim] password auth error=%@", msg)
@@ -1730,6 +2027,7 @@ public final class FdbAuthViewController: ViewController, UITextFieldDelegate {
 
     @objc private func cancelAddAccountPressed() {
         self.stopSmsCountdown()
+        self.twoStepHintDisposable.set(nil)
         self.preLoginConfigDisposable.set(nil)
         self.actionDisposable.set(nil)
         let _ = (self.accountManager.transaction { transaction -> Void in
@@ -1945,6 +2243,8 @@ public final class FdbAuthViewController: ViewController, UITextFieldDelegate {
             self.passwordField.becomeFirstResponder()
         } else if textField === self.passwordField {
             self.passwordSubmitPressed()
+        } else if textField === self.twoStepPasswordField {
+            self.twoStepSubmitPressed()
         }
         return true
     }

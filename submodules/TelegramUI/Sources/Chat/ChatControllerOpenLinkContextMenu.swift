@@ -250,11 +250,14 @@ extension ChatControllerImpl {
                 anchorSource = nil
             }
 
+            let sourceMessage = params.message
             let _ = (chatLinkContextMenuOpenMode(context: self.context, url: url)
             |> deliverOnMainQueue).startStandalone(next: { [weak self] openMode in
                 guard let self else {
                     return
                 }
+
+                let isCopyProtected = self.presentationInterfaceState.copyProtectionEnabled || (sourceMessage?.isCopyProtected(accountId: self.context.account.id) ?? false) || FdbFeatureFlags.shared.snapshot(for: self.context.account.id).globalProtectContent
 
                 if let anchorSource {
                     var items: [ContextMenuItem] = []
@@ -290,25 +293,30 @@ extension ChatControllerImpl {
                             })))
                         }
                     }
-                    items.append(.action(ContextMenuActionItem(text: canAddToReadingList ? self.presentationData.strings.ShareMenu_CopyShareLink : self.presentationData.strings.Conversation_ContextMenuCopy, icon: { theme in return generateTintedImage(image: UIImage(bundleImageName: "Chat/Context Menu/Copy"), color: theme.contextMenu.primaryColor) }, action: { [weak self] _, f in
-                        f(.default)
-                        guard let self else {
-                            return
-                        }
-                        UIPasteboard.general.string = cleanUrl
+                    if !isCopyProtected {
+                        items.append(.action(ContextMenuActionItem(text: canAddToReadingList ? self.presentationData.strings.ShareMenu_CopyShareLink : self.presentationData.strings.Conversation_ContextMenuCopy, icon: { theme in return generateTintedImage(image: UIImage(bundleImageName: "Chat/Context Menu/Copy"), color: theme.contextMenu.primaryColor) }, action: { [weak self] _, f in
+                            f(.default)
+                            guard let self else {
+                                return
+                            }
+                            if self.presentationInterfaceState.copyProtectionEnabled || (sourceMessage?.isCopyProtected(accountId: self.context.account.id) ?? false) || FdbFeatureFlags.shared.snapshot(for: self.context.account.id).globalProtectContent {
+                                return
+                            }
+                            UIPasteboard.general.string = cleanUrl
 
-                        let content: UndoOverlayContent
-                        if isPhoneNumber {
-                            content = .copy(text: self.presentationData.strings.Conversation_PhoneCopied)
-                        } else if isEmail {
-                            content = .copy(text: self.presentationData.strings.Conversation_EmailCopied)
-                        } else if canAddToReadingList {
-                            content = .linkCopied(title: nil, text: self.presentationData.strings.Conversation_LinkCopied)
-                        } else {
-                            content = .copy(text: self.presentationData.strings.Conversation_TextCopied)
-                        }
-                        self.present(UndoOverlayController(presentationData: self.presentationData, content: content, elevatedLayout: false, animateInAsReplacement: false, action: { _ in return false }), in: .current)
-                    })))
+                            let content: UndoOverlayContent
+                            if isPhoneNumber {
+                                content = .copy(text: self.presentationData.strings.Conversation_PhoneCopied)
+                            } else if isEmail {
+                                content = .copy(text: self.presentationData.strings.Conversation_EmailCopied)
+                            } else if canAddToReadingList {
+                                content = .linkCopied(title: nil, text: self.presentationData.strings.Conversation_LinkCopied)
+                            } else {
+                                content = .copy(text: self.presentationData.strings.Conversation_TextCopied)
+                            }
+                            self.present(UndoOverlayController(presentationData: self.presentationData, content: content, elevatedLayout: false, animateInAsReplacement: false, action: { _ in return false }), in: .current)
+                        })))
+                    }
                     if canAddToReadingList {
                         items.append(.action(ContextMenuActionItem(text: self.presentationData.strings.Conversation_AddToReadingList, icon: { theme in return generateTintedImage(image: UIImage(bundleImageName: "Chat/Context Menu/ReadingList"), color: theme.contextMenu.primaryColor) }, action: { _, f in
                             f(.default)
@@ -316,6 +324,9 @@ extension ChatControllerImpl {
                                 let _ = try? SSReadingList.default()?.addItem(with: link, title: nil, previewText: nil)
                             }
                         })))
+                    }
+                    guard !items.isEmpty else {
+                        return
                     }
                     self.chatDisplayNode.dismissInput()
                     let controller = makeContextController(presentationData: self.presentationData, source: anchorSource, items: .single(ContextController.Items(content: .list(items))), recognizer: nil, gesture: nil, disableScreenshots: false)
@@ -358,25 +369,30 @@ extension ChatControllerImpl {
                         }))
                     }
                 }
-                items.append(ActionSheetButtonItem(title: canAddToReadingList ? self.presentationData.strings.ShareMenu_CopyShareLink : self.presentationData.strings.Conversation_ContextMenuCopy, color: .accent, action: { [weak actionSheet, weak self] in
-                    actionSheet?.dismissAnimated()
-                    guard let self else {
-                        return
-                    }
-                    UIPasteboard.general.string = cleanUrl
+                if !isCopyProtected {
+                    items.append(ActionSheetButtonItem(title: canAddToReadingList ? self.presentationData.strings.ShareMenu_CopyShareLink : self.presentationData.strings.Conversation_ContextMenuCopy, color: .accent, action: { [weak actionSheet, weak self] in
+                        actionSheet?.dismissAnimated()
+                        guard let self else {
+                            return
+                        }
+                        if self.presentationInterfaceState.copyProtectionEnabled || (sourceMessage?.isCopyProtected(accountId: self.context.account.id) ?? false) || FdbFeatureFlags.shared.snapshot(for: self.context.account.id).globalProtectContent {
+                            return
+                        }
+                        UIPasteboard.general.string = cleanUrl
 
-                    let content: UndoOverlayContent
-                    if isPhoneNumber {
-                        content = .copy(text: self.presentationData.strings.Conversation_PhoneCopied)
-                    } else if isEmail {
-                        content = .copy(text: self.presentationData.strings.Conversation_EmailCopied)
-                    } else if canAddToReadingList {
-                        content = .linkCopied(title: nil, text: self.presentationData.strings.Conversation_LinkCopied)
-                    } else {
-                        content = .copy(text: self.presentationData.strings.Conversation_TextCopied)
-                    }
-                    self.present(UndoOverlayController(presentationData: self.presentationData, content: content, elevatedLayout: false, animateInAsReplacement: false, action: { _ in return false }), in: .current)
-                }))
+                        let content: UndoOverlayContent
+                        if isPhoneNumber {
+                            content = .copy(text: self.presentationData.strings.Conversation_PhoneCopied)
+                        } else if isEmail {
+                            content = .copy(text: self.presentationData.strings.Conversation_EmailCopied)
+                        } else if canAddToReadingList {
+                            content = .linkCopied(title: nil, text: self.presentationData.strings.Conversation_LinkCopied)
+                        } else {
+                            content = .copy(text: self.presentationData.strings.Conversation_TextCopied)
+                        }
+                        self.present(UndoOverlayController(presentationData: self.presentationData, content: content, elevatedLayout: false, animateInAsReplacement: false, action: { _ in return false }), in: .current)
+                    }))
+                }
                 if canAddToReadingList {
                     items.append(ActionSheetButtonItem(title: self.presentationData.strings.Conversation_AddToReadingList, color: .accent, action: { [weak actionSheet] in
                         actionSheet?.dismissAnimated()
@@ -467,19 +483,25 @@ extension ChatControllerImpl {
                 )
             }
 
-            items.append(
-                .action(ContextMenuActionItem(text: copyText, icon: { theme in return generateTintedImage(image: UIImage(bundleImageName: "Chat/Context Menu/Copy"), color: theme.contextMenu.primaryColor) }, action: { [weak self]  _, f in
-                    f(.default)
+            let isCopyProtected = self.presentationInterfaceState.copyProtectionEnabled || message.isCopyProtected(accountId: self.context.account.id) || FdbFeatureFlags.shared.snapshot(for: self.context.account.id).globalProtectContent
+            if !isCopyProtected {
+                items.append(
+                    .action(ContextMenuActionItem(text: copyText, icon: { theme in return generateTintedImage(image: UIImage(bundleImageName: "Chat/Context Menu/Copy"), color: theme.contextMenu.primaryColor) }, action: { [weak self]  _, f in
+                        f(.default)
 
-                    guard let self else {
-                        return
-                    }
+                        guard let self else {
+                            return
+                        }
+                        if self.presentationInterfaceState.copyProtectionEnabled || message.isCopyProtected(accountId: self.context.account.id) || FdbFeatureFlags.shared.snapshot(for: self.context.account.id).globalProtectContent {
+                            return
+                        }
 
-                    UIPasteboard.general.string = cleanUrl
+                        UIPasteboard.general.string = cleanUrl
 
-                    self.present(UndoOverlayController(presentationData: self.presentationData, content: .copy(text: isEmail ? presentationData.strings.Conversation_EmailCopied : presentationData.strings.Conversation_LinkCopied), elevatedLayout: false, animateInAsReplacement: false, action: { _ in return false }), in: .current)
-                }))
-            )
+                        self.present(UndoOverlayController(presentationData: self.presentationData, content: .copy(text: isEmail ? presentationData.strings.Conversation_EmailCopied : presentationData.strings.Conversation_LinkCopied), elevatedLayout: false, animateInAsReplacement: false, action: { _ in return false }), in: .current)
+                    }))
+                )
+            }
 
             if canAddToReadingList {
                 items.append(

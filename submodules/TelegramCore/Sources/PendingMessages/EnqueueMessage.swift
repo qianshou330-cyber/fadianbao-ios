@@ -1005,6 +1005,16 @@ func enqueueMessages(transaction: Transaction, account: Account, peerId: PeerId,
                 return attributes.filter { !($0 is EffectMessageAttribute) }
             }
         }
+        if !fdbFlags.allowRepeatScheduled && updatedMessage.attributes.contains(where: { ($0 as? OutgoingScheduleInfoMessageAttribute)?.repeatPeriod != nil }) {
+            updatedMessage = updatedMessage.withUpdatedAttributes { attributes in
+                return attributes.map { attribute in
+                    if let scheduleAttribute = attribute as? OutgoingScheduleInfoMessageAttribute, scheduleAttribute.repeatPeriod != nil {
+                        return OutgoingScheduleInfoMessageAttribute(scheduleTime: scheduleAttribute.scheduleTime, repeatPeriod: nil)
+                    }
+                    return attribute
+                }
+            }
+        }
         switch updatedMessage {
         case let .forward(sourceId, _, _, _, _):
             if !fdbFlags.allowForward || fdbFlags.globalProtectContent {

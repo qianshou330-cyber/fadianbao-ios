@@ -1748,6 +1748,7 @@ public func test_loginAndDeleteAccount(
 
 public enum FdbAuthError: Error {
     case message(String)
+    case twoStepPasswordRequired
 }
 
 public struct FdbAuthSentCode: Equatable {
@@ -1777,6 +1778,7 @@ private enum FdbAuthErrorContext {
     case smsSignIn
     case signUp
     case sendSmsCode
+    case twoStepPassword
 }
 
 private let fdbRfc3986UnreservedAllowed: CharacterSet = CharacterSet.alphanumerics.union(CharacterSet(charactersIn: "-._~"))
@@ -1806,7 +1808,15 @@ private func isValidChinaMobile(_ phone: String) -> Bool {
 
 private func mapFdbAuthRpcError(_ error: MTRpcError, context: FdbAuthErrorContext) -> FdbAuthError {
     let desc = error.errorDescription ?? ""
-    if desc == "PHONE_NUMBER_UNOCCUPIED" {
+    if desc == "SESSION_PASSWORD_NEEDED" {
+        return .twoStepPasswordRequired
+    } else if desc == "PASSWORD_HASH_INVALID" {
+        return .message("两步验证密码不正确，请重试")
+    } else if desc == "SRP_ID_INVALID" || desc == "SRP_PASSWORD_CHANGED" {
+        return .message("安全校验已过期，请重试")
+    } else if desc == "PASSWORD_EMPTY" {
+        return .message("请输入两步验证密码")
+    } else if desc == "PHONE_NUMBER_UNOCCUPIED" {
         return .message("账号不存在，请检查账号或使用手机号登录")
     } else if desc == "SMS_REQUIRED" {
         return .message("请输入手机号并获取短信验证码")
@@ -1816,6 +1826,8 @@ private func mapFdbAuthRpcError(_ error: MTRpcError, context: FdbAuthErrorContex
             return .message("账号或密码错误")
         case .smsSignIn, .signUp, .sendSmsCode:
             return .message("短信验证码错误，请重新输入")
+        case .twoStepPassword:
+            return .message("两步验证密码不正确，请重试")
         }
     } else if desc == "PHONE_CODE_EXPIRED" {
         return .message("短信验证码已过期，请重新获取")
@@ -1831,7 +1843,7 @@ private func mapFdbAuthRpcError(_ error: MTRpcError, context: FdbAuthErrorContex
             return .message("该手机号已被注册")
         case .signUp:
             return .message("该手机号或用户名已被注册")
-        case .signIn, .smsSignIn:
+        case .signIn, .smsSignIn, .twoStepPassword:
             return .message("该用户名已被占用")
         }
     } else if desc == "INVITE_REQUIRED" {
@@ -1854,7 +1866,7 @@ private func mapFdbAuthRpcError(_ error: MTRpcError, context: FdbAuthErrorContex
             switch context {
             case .sendSmsCode:
                 return .message("发送过于频繁，请 \(seconds) 秒后再试")
-            case .signIn, .smsSignIn, .signUp:
+            case .signIn, .smsSignIn, .signUp, .twoStepPassword:
                 return .message("操作过于频繁，请 \(seconds) 秒后再试")
             }
         }
@@ -1871,6 +1883,8 @@ private func mapFdbAuthRpcError(_ error: MTRpcError, context: FdbAuthErrorContex
             return .message("登录失败：\(desc)")
         case .signUp:
             return .message("注册失败：\(desc)")
+        case .twoStepPassword:
+            return .message("两步验证失败：\(desc)")
         }
     }
 }
@@ -2136,6 +2150,75 @@ public func fdbSignInWithPassword(
     |> mapError { error -> FdbAuthError in
         return mapFdbAuthRpcError(error, context: .signIn)
     }
+    |> mapToSignal { authorization -> Signal<Void, FdbAuthError> in
+        return completeFdbAuthorization(accountManager: accountManager, account: account, authorization: authorization)
+    })
+    |> timeout(15.0, queue: Queue.mainQueue(), alternate: .fail(.message("连接服务器超时，请检查网络后重试")))
+}
+
+public func fdbFetchTwoStepAuthHint(
+    account: UnauthorizedAccount
+) -> Signal<String?, FdbAuthError> {
+    return (_internal_twoStepAuthData(account.network, automaticFloodWait: false)
+    |> mapError { error -> FdbAuthError in
+        return mapFdbAuthRpcError(error, context: .twoStepPassword)
+    }
+    |> map { authData -> String? in
+        let trimmed = authData.currentHint?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        return trimmed.isEmpty ? nil : trimmed
+    })
+    |> timeout(15.0, queue: Queue.mainQueue(), alternate: .fail(.message("连接服务器超时，请检查网络后重试")))
+}
+
+public func fdbVerifyTwoStepPassword(
+    accountManager: AccountManager<TelegramAccountManagerTypes>,
+    account: UnauthorizedAccount,
+    password: String
+) -> Signal<Void, FdbAuthError> {
+    guard !password.isEmpty else {
+        return .fail(.message("请输入两步验证密码"))
+    }
+
+    func performCheck(allowSrpRetry: Bool) -> Signal<Api.auth.Authorization, FdbAuthError> {
+        return _internal_twoStepAuthData(account.network, automaticFloodWait: false)
+        |> mapError { error -> FdbAuthError in
+            return mapFdbAuthRpcError(error, context: .twoStepPassword)
+        }
+        |> mapToSignal { authData -> Signal<Api.auth.Authorization, FdbAuthError> in
+            guard let currentPasswordDerivation = authData.currentPasswordDerivation,
+                  let srpSessionData = authData.srpSessionData else {
+                return .fail(.message("当前账号未启用或不支持两步验证，请返回重试"))
+            }
+            guard let kdfResult = passwordKDF(
+                encryptionProvider: account.network.encryptionProvider,
+                keychain: account.network.context.keychain,
+                password: password,
+                derivation: currentPasswordDerivation,
+                srpSessionData: srpSessionData
+            ) else {
+                return .fail(.message("两步验证密钥计算失败，请稍后重试"))
+            }
+            return account.network.request(
+                Api.functions.auth.checkPassword(
+                    password: .inputCheckPasswordSRP(.init(
+                        srpId: kdfResult.id,
+                        A: Buffer(data: kdfResult.A),
+                        M1: Buffer(data: kdfResult.M1)
+                    ))
+                ),
+                automaticFloodWait: false
+            )
+            |> `catch` { error -> Signal<Api.auth.Authorization, FdbAuthError> in
+                let desc = error.errorDescription ?? ""
+                if allowSrpRetry && (desc == "SRP_ID_INVALID" || desc == "SRP_PASSWORD_CHANGED") {
+                    return performCheck(allowSrpRetry: false)
+                }
+                return .fail(mapFdbAuthRpcError(error, context: .twoStepPassword))
+            }
+        }
+    }
+
+    return (performCheck(allowSrpRetry: true)
     |> mapToSignal { authorization -> Signal<Void, FdbAuthError> in
         return completeFdbAuthorization(accountManager: accountManager, account: account, authorization: authorization)
     })

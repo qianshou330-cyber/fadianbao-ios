@@ -1232,11 +1232,36 @@ public class PremiumLimitsListScreen: ViewControllerComponentContainer {
     private var isDismissing = false
 
     public init(context: AccountContext, subject: PremiumDemoScreen.Subject, source: PremiumDemoScreen.Source, order: [PremiumPerk]?, buttonText: String, isPremium: Bool, forceDark: Bool = false) {
-        super.init(context: context, component: PremiumLimitsSheetComponent(context: context, subject: subject, source: source, order: order, buttonText: buttonText, isPremium: isPremium), navigationBarAppearance: .none, statusBarStyle: .ignore, presentationMode: .modal, theme: forceDark ? .dark : .default)
+        _ = (subject, source, order, buttonText, isPremium)
+        var dismissImpl: (() -> Void)?
+        super.init(
+            context: context,
+            component: FdbPremiumFusedNoticeComponent(
+                title: "功能暂不可用",
+                message: "当前私有部署版已开放核心功能，不提供付费订阅或应用内购买。",
+                dismiss: {
+                    dismissImpl?()
+                }
+            ),
+            navigationBarAppearance: .none,
+            statusBarStyle: .ignore,
+            presentationMode: .modal,
+            theme: forceDark ? .dark : .default
+        )
         self.navigationPresentation = .flatModal
         // VoiceOver reads only the sheet while it shows (it is presented over the screen that opened it).
         self.blocksBackgroundWhenInOverlay = true
         self.supportedOrientations = ViewControllerSupportedOrientations(regularSize: .all, compactSize: .portrait)
+
+        dismissImpl = { [weak self] in
+            guard let self else {
+                return
+            }
+            let wasDismissed = self.wasDismissed
+            self.wasDismissed = nil
+            self.dismiss(animated: false, completion: nil)
+            wasDismissed?()
+        }
     }
 
     required public init(coder aDecoder: NSCoder) {

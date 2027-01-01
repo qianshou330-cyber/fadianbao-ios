@@ -1728,18 +1728,13 @@ private final class GiftViewSheetContent: CombinedComponent {
                 controller.present(alertController, in: .window(.root))
                 return
             }
-            var alertActions: [TextAlertAction] = []
-            if !PremiumConfiguration.with(appConfiguration: context.currentAppConfiguration.with { $0 }).areStarsDisabled {
-                alertActions.append(TextAlertAction(type: .defaultAction, title: presentationData.strings.Gift_UnavailableAction_OpenFragment, action: {
-                    context.sharedContext.openExternalUrl(context: context, urlContext: .generic, url: "https://fragment.com/gift/\(gift.slug)", forceExternal: true, presentationData: presentationData, navigationController: controller.navigationController as? NavigationController, dismissInput: {})
-                }))
-            }
-            alertActions.append(TextAlertAction(type: .genericAction, title: presentationData.strings.Common_Cancel, action: {}))
             let alertController = textAlertController(
                 context: context,
                 title: presentationData.strings.Gift_UnavailableAction_Title,
                 text: presentationData.strings.Gift_UnavailableAction_Text,
-                actions: alertActions,
+                actions: [
+                    TextAlertAction(type: .defaultAction, title: presentationData.strings.Common_OK, action: {})
+                ],
                 actionLayout: .vertical
             )
             controller.present(alertController, in: .window(.root))
@@ -3507,14 +3502,13 @@ private final class GiftViewSheetContent: CombinedComponent {
                 guard !PremiumConfiguration.with(appConfiguration: self.context.currentAppConfiguration.with { $0 }).areStarsDisabled else {
                     return
                 }
+                guard let data = self.context.currentAppConfiguration.with({ $0 }).data, let topupUrl = data["ton_topup_url"] as? String, !topupUrl.isEmpty else {
+                    return
+                }
                 guard let controller = self.getController() else {
                     return
                 }
                 let needed = price.amount - tonState.balance
-                var fragmentUrl = "https://fragment.com/ads/topup"
-                if let data = self.context.currentAppConfiguration.with({ $0 }).data, let value = data["ton_topup_url"] as? String {
-                    fragmentUrl = value
-                }
                 controller.push(BalanceNeededScreen(
                     context: self.context,
                     amount: needed,
@@ -3522,7 +3516,7 @@ private final class GiftViewSheetContent: CombinedComponent {
                         guard let self else {
                             return
                         }
-                        self.context.sharedContext.applicationBindings.openUrl(fragmentUrl)
+                        self.context.sharedContext.applicationBindings.openUrl(topupUrl)
                     }
                 ))
             } else {
@@ -7806,11 +7800,9 @@ public class GiftViewScreen: ViewControllerComponentContainer {
                                 })
                             case .ton:
                                 if !PremiumConfiguration.with(appConfiguration: context.currentAppConfiguration.with { $0 }).areStarsDisabled {
-                                    var fragmentUrl = "https://fragment.com/ads/topup"
-                                    if let data = context.currentAppConfiguration.with({ $0 }).data, let value = data["ton_topup_url"] as? String {
-                                        fragmentUrl = value
+                                    if let data = context.currentAppConfiguration.with({ $0 }).data, let topupUrl = data["ton_topup_url"] as? String, !topupUrl.isEmpty {
+                                        context.sharedContext.applicationBindings.openUrl(topupUrl)
                                     }
-                                    context.sharedContext.applicationBindings.openUrl(fragmentUrl)
                                 }
                             }
                             self.dismissAnimated()

@@ -1122,11 +1122,10 @@ private final class SheetContent: CombinedComponent {
                                                 guard !PremiumConfiguration.with(appConfiguration: state.context.currentAppConfiguration.with { $0 }).areStarsDisabled else {
                                                     return
                                                 }
-                                                let needed = amount - balance
-                                                var fragmentUrl = "https://fragment.com/ads/topup"
-                                                if let data = state.context.currentAppConfiguration.with({ $0 }).data, let value = data["ton_topup_url"] as? String {
-                                                    fragmentUrl = value
+                                                guard let data = state.context.currentAppConfiguration.with({ $0 }).data, let topupUrl = data["ton_topup_url"] as? String, !topupUrl.isEmpty else {
+                                                    return
                                                 }
+                                                let needed = amount - balance
                                                 controller.push(BalanceNeededScreen(
                                                     context: state.context,
                                                     amount: needed,
@@ -1134,7 +1133,7 @@ private final class SheetContent: CombinedComponent {
                                                         guard let state else {
                                                             return
                                                         }
-                                                        state.context.sharedContext.applicationBindings.openUrl(fragmentUrl)
+                                                        state.context.sharedContext.applicationBindings.openUrl(topupUrl)
                                                     }
                                                 ))
                                                 return

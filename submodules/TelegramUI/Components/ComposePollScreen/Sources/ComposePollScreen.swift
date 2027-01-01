@@ -371,10 +371,13 @@ final class ComposePollScreenComponent: Component {
                     self.hideResults = false
                     self.pollDescriptionMedia?.uploadDisposable?.dispose()
                     self.pollDescriptionMedia = nil
+                    self.quizAnswerMedia?.uploadDisposable?.dispose()
+                    self.quizAnswerMedia = nil
+                    for option in self.pollOptions {
+                        option.media?.uploadDisposable?.dispose()
+                        option.media = nil
+                    }
                     if self.pollOptions.count > 10 {
-                        for option in self.pollOptions[10...] {
-                            option.media?.uploadDisposable?.dispose()
-                        }
                         self.pollOptions = Array(self.pollOptions.prefix(10))
                     }
                 }
@@ -568,7 +571,8 @@ final class ComposePollScreenComponent: Component {
                     }
                 }
                 
-                if let media = pollOption.media, media.requiresUpload {
+                let effectiveOptionMedia = allowPollExtensions ? pollOption.media : nil
+                if let media = effectiveOptionMedia, media.requiresUpload {
                     return .isUploading
                 }
                 
@@ -576,7 +580,7 @@ final class ComposePollScreenComponent: Component {
                     text: pollOption.textInputState.text.string,
                     entities: entities,
                     opaqueIdentifier: optionData,
-                    media: pollOption.media?.media.media,
+                    media: effectiveOptionMedia?.media.media,
                     date: nil,
                     addedBy: nil
                 ))
@@ -606,8 +610,9 @@ final class ComposePollScreenComponent: Component {
                 }
             }
             
+            let effectiveQuizAnswerMedia = allowPollExtensions ? self.quizAnswerMedia : nil
             var mappedSolution: (String, [MessageTextEntity], AnyMediaReference?)?
-            if self.isQuiz && (self.quizAnswerTextInputState.text.length != 0 || self.quizAnswerMedia != nil) {
+            if self.isQuiz && (self.quizAnswerTextInputState.text.length != 0 || effectiveQuizAnswerMedia != nil) {
                 var solutionTextEntities: [MessageTextEntity] = []
                 for entity in generateChatInputTextEntities(self.quizAnswerTextInputState.text) {
                     switch entity.type {
@@ -618,11 +623,11 @@ final class ComposePollScreenComponent: Component {
                     }
                 }
                 
-                if let media = self.quizAnswerMedia, media.requiresUpload {
+                if let media = effectiveQuizAnswerMedia, media.requiresUpload {
                     return .isUploading
                 }
                 
-                mappedSolution = (self.quizAnswerTextInputState.text.string, solutionTextEntities, self.quizAnswerMedia?.media)
+                mappedSolution = (self.quizAnswerTextInputState.text.string, solutionTextEntities, effectiveQuizAnswerMedia?.media)
             }
             
             var textEntities: [MessageTextEntity] = []
@@ -948,6 +953,10 @@ final class ComposePollScreenComponent: Component {
             guard let component = self.component else {
                 return
             }
+            let fdbFlags = FdbFeatureFlags.shared.snapshot(for: component.context.account.id)
+            guard fdbFlags.allowPollExtensions else {
+                return
+            }
             
             self.deactivateInput()
             
@@ -960,7 +969,6 @@ final class ComposePollScreenComponent: Component {
                 return
             }
             
-            let fdbFlags = FdbFeatureFlags.shared.snapshot(for: component.context.account.id)
             var availableButtons: [AttachmentButtonType] = []
             switch subject {
             case .description, .quizAnswer:
@@ -1016,7 +1024,7 @@ final class ComposePollScreenComponent: Component {
                     }
                 },
                 completion: { [weak self] mediaReferences in
-                guard let self, let media = mediaReferences.first else {
+                guard let self, let component = self.component, FdbFeatureFlags.shared.snapshot(for: component.context.account.id).allowPollExtensions, let media = mediaReferences.first else {
                     return
                 }
                 let attachedMedia = AttachedMedia(media: media)
@@ -1027,7 +1035,7 @@ final class ComposePollScreenComponent: Component {
         }
         
         private func openAttachedLinkMedia(subject: MediaAttachSubject, link: String) {
-            guard let component = self.component else {
+            guard let component = self.component, FdbFeatureFlags.shared.snapshot(for: component.context.account.id).allowPollExtensions else {
                 return
             }
 
@@ -1046,6 +1054,9 @@ final class ComposePollScreenComponent: Component {
                     if link.isEmpty {
                         self.setAttachedMedia(nil, for: subject)
                         self.state?.updated(transition: .easeInOut(duration: 0.2))
+                        return
+                    }
+                    guard let component = self.component, FdbFeatureFlags.shared.snapshot(for: component.context.account.id).allowPollExtensions else {
                         return
                     }
 
@@ -1794,8 +1805,9 @@ final class ComposePollScreenComponent: Component {
                     canDelete = false
                 }
                 
-                var pollOptionAttachment: ListComposePollOptionComponent.Attachment
-                pollOptionAttachment = .init(media: pollOption.media?.media, progress: pollOption.media?.progress, alwaysDisplayAttachButton: false)
+                let pollOptionAttachment: ListComposePollOptionComponent.Attachment? = allowPollExtensions
+                    ? .init(media: pollOption.media?.media, progress: pollOption.media?.progress, alwaysDisplayAttachButton: false)
+                    : nil
                 
                 pollOptionsSectionItems.append(AnyComponentWithIdentity(id: pollOption.id, component: AnyComponent(ListComposePollOptionComponent(
                     externalState: pollOption.textInputState,
@@ -1860,9 +1872,9 @@ final class ComposePollScreenComponent: Component {
                         }
                         self.state?.updated(transition: .spring(duration: 0.4))
                     },
-                    attachAction: { [weak self] in
+                    attachAction: allowPollExtensions ? { [weak self] in
                         self?.openAttachedMedia(subject: .pollOption(pollOption))
-                    },
+                    } : nil,
                     deleteAction: canDelete ? { [weak self] in
                         guard let self else {
                             return
@@ -2622,8 +2634,9 @@ final class ComposePollScreenComponent: Component {
             }
             contentHeight += pollSettingsSectionSize.height
             
-            var quizAnswerAttachment: ListComposePollOptionComponent.Attachment
-            quizAnswerAttachment = .init(media: self.quizAnswerMedia?.media, progress: self.quizAnswerMedia?.progress, alwaysDisplayAttachButton: true)
+            let quizAnswerAttachment: ListComposePollOptionComponent.Attachment? = allowPollExtensions
+                ? .init(media: self.quizAnswerMedia?.media, progress: self.quizAnswerMedia?.progress, alwaysDisplayAttachButton: true)
+                : nil
             
             var quizAnswerSectionHeight: CGFloat = 0.0
             quizAnswerSectionHeight += sectionSpacing
@@ -2682,9 +2695,9 @@ final class ComposePollScreenComponent: Component {
                                 }
                                 self.state?.updated(transition: .spring(duration: 0.4))
                             },
-                            attachAction: { [weak self] in
+                            attachAction: allowPollExtensions ? { [weak self] in
                                 self?.openAttachedMedia(subject: .quizAnswer)
-                            },
+                            } : nil,
                             tag: self.quizAnswerTextInputTag
                         )))
                     ]

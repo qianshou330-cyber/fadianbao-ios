@@ -2182,7 +2182,26 @@ final class QrStudioScreenComponent: Component {
             guard let component = self.component, let controller = self.environment?.controller() as? ViewController else {
                 return
             }
-            controller.push(QrCodeScanScreen(context: component.context, subject: .peer))
+            if let navigationController = controller.navigationController as? NavigationController {
+                if let index = navigationController.viewControllers.firstIndex(where: { $0 === controller }),
+                   index > 0,
+                   navigationController.viewControllers[index - 1] is QrCodeScanScreen {
+                    controller.dismiss()
+                } else {
+                    navigationController.pushViewController(QrCodeScanScreen(context: component.context, subject: .peer))
+                }
+            } else if let rootNavigationController = component.context.sharedContext.mainWindow?.viewController as? NavigationController {
+                if rootNavigationController.topViewController is QrCodeScanScreen {
+                    controller.dismiss()
+                } else {
+                    let context = component.context
+                    controller.dismiss(completion: {
+                        rootNavigationController.pushViewController(QrCodeScanScreen(context: context, subject: .peer))
+                    })
+                }
+            } else {
+                controller.present(QrCodeScanScreen(context: component.context, subject: .peer), in: .window(.root))
+            }
         }
 
         private func updateGlassButton(_ button: QrStudioGlassButtonView, icon: String? = nil, title: String? = nil, accessibilityLabel: String? = nil, isDark: Bool, glassTint: GlassBackgroundView.TintColor, frame: CGRect, transition: ComponentTransition, action: @escaping () -> Void) {
@@ -2663,7 +2682,8 @@ public final class QrStudioScreen: ViewControllerComponentContainer, ChatQrCodeS
             navigationController.filterController(self, animated: false)
             completion?()
         } else {
-            super.dismiss(animated: false, completion: completion)
+            super.dismiss(animated: false, completion: nil)
+            completion?()
         }
     }
 

@@ -93,8 +93,9 @@ extension ChatControllerImpl {
                 }
             }
             
+            let isCopyProtected = self.presentationInterfaceState.copyProtectionEnabled || message.isCopyProtected(accountId: self.context.account.id) || FdbFeatureFlags.shared.snapshot(for: self.context.account.id).globalProtectContent
             var canReply = canReplyInChat(self.presentationInterfaceState, accountPeerId: self.context.account.peerId)
-            if !canSendMessagesToChat(self.presentationInterfaceState) && (self.presentationInterfaceState.copyProtectionEnabled || message.isCopyProtected(accountId: self.context.account.id)) {
+            if !canSendMessagesToChat(self.presentationInterfaceState) && isCopyProtected {
                 canReply = false
             }
             
@@ -113,16 +114,21 @@ extension ChatControllerImpl {
                 })))
             }
             
-            items.append(.action(ContextMenuActionItem(text: self.presentationData.strings.Conversation_ContextMenuCopy, icon: { theme in return generateTintedImage(image: UIImage(bundleImageName: "Chat/Context Menu/Copy"), color: theme.contextMenu.primaryColor) }, action: { [weak self]  _, f in
-                f(.default)
+            if !isCopyProtected {
+                items.append(.action(ContextMenuActionItem(text: self.presentationData.strings.Conversation_ContextMenuCopy, icon: { theme in return generateTintedImage(image: UIImage(bundleImageName: "Chat/Context Menu/Copy"), color: theme.contextMenu.primaryColor) }, action: { [weak self]  _, f in
+                    f(.default)
 
-                guard let self else {
-                    return
-                }
-                storeMessageTextInPasteboard(pollOption.text, entities: pollOption.entities)
-               
-                self.present(UndoOverlayController(presentationData: self.presentationData, content: .copy(text: presentationData.strings.Conversation_TextCopied), elevatedLayout: false, animateInAsReplacement: false, action: { _ in return false }), in: .current)
-            })))
+                    guard let self else {
+                        return
+                    }
+                    if self.presentationInterfaceState.copyProtectionEnabled || message.isCopyProtected(accountId: self.context.account.id) || FdbFeatureFlags.shared.snapshot(for: self.context.account.id).globalProtectContent {
+                        return
+                    }
+                    storeMessageTextInPasteboard(pollOption.text, entities: pollOption.entities)
+                   
+                    self.present(UndoOverlayController(presentationData: self.presentationData, content: .copy(text: presentationData.strings.Conversation_TextCopied), elevatedLayout: false, animateInAsReplacement: false, action: { _ in return false }), in: .current)
+                })))
+            }
             
             var isReplyThreadHead = false
             if case let .replyThread(replyThreadMessage) = self.presentationInterfaceState.chatLocation {
@@ -196,7 +202,7 @@ extension ChatControllerImpl {
                     items.append(.action(ContextMenuActionItem(text: self.presentationData.strings.Chat_Poll_RemoveOption, textColor: .destructive, icon: { theme in return generateTintedImage(image: UIImage(bundleImageName: "Chat/Context Menu/Delete"), color: theme.contextMenu.destructiveColor) }, action: { [weak self]  _, f in
                         f(.default)
                         
-                        guard let self else {
+                        guard let self, FdbFeatureFlags.shared.snapshot(for: self.context.account.id).allowPollExtensions else {
                             return
                         }
                         let _ = self.context.engine.messages.deletePollOption(messageId: message.id, opaqueIdentifier: pollOption.opaqueIdentifier).start()

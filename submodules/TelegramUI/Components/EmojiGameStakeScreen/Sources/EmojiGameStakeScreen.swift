@@ -591,16 +591,15 @@ public final class EmojiGameStakeScreen: ViewControllerComponentContainer {
             guard !PremiumConfiguration.with(appConfiguration: self.context.currentAppConfiguration.with { $0 }).areStarsDisabled else {
                 return
             }
-            let needed = amount - tonState.balance
-            var fragmentUrl = "https://fragment.com/ads/topup"
-            if let data = self.context.currentAppConfiguration.with({ $0 }).data, let value = data["ton_topup_url"] as? String {
-                fragmentUrl = value
+            guard let data = self.context.currentAppConfiguration.with({ $0 }).data, let topupUrl = data["ton_topup_url"] as? String, !topupUrl.isEmpty else {
+                return
             }
+            let needed = amount - tonState.balance
             self.push(BalanceNeededScreen(
                 context: self.context,
                 amount: needed,
                 buttonAction: { [weak self] in
-                    self?.context.sharedContext.applicationBindings.openUrl(fragmentUrl)
+                    self?.context.sharedContext.applicationBindings.openUrl(topupUrl)
                 }
             ))
         } else {
@@ -639,11 +638,9 @@ public final class EmojiGameStakeScreen: ViewControllerComponentContainer {
                                 return
                             }
                             if !PremiumConfiguration.with(appConfiguration: context.currentAppConfiguration.with { $0 }).areStarsDisabled {
-                                var fragmentUrl = "https://fragment.com/ads/topup"
-                                if let data = context.currentAppConfiguration.with({ $0 }).data, let value = data["ton_topup_url"] as? String {
-                                    fragmentUrl = value
+                                if let data = context.currentAppConfiguration.with({ $0 }).data, let topupUrl = data["ton_topup_url"] as? String, !topupUrl.isEmpty {
+                                    context.sharedContext.applicationBindings.openUrl(topupUrl)
                                 }
-                                context.sharedContext.applicationBindings.openUrl(fragmentUrl)
                             }
                             
                             self.dismissAnimated()

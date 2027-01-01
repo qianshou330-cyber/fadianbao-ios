@@ -412,7 +412,12 @@ public class ContactsController: ViewController {
                             }
                             |> deliverOnMainQueue).start(next: { [weak self, weak controller] peer in
                                 if let strongSelf = self, let controller = controller {
-                                    controller.present(strongSelf.context.sharedContext.makeChatQrCodeScreen(context: strongSelf.context, peer: peer, threadId: nil, temporary: false), in: .window(.root))
+                                    let qrScreen = strongSelf.context.sharedContext.makeChatQrCodeScreen(context: strongSelf.context, peer: peer, threadId: nil, temporary: false)
+                                    if let navigationController = (controller.navigationController as? NavigationController) ?? (strongSelf.navigationController as? NavigationController) {
+                                        navigationController.pushViewController(qrScreen)
+                                    } else {
+                                        controller.present(qrScreen, in: .window(.root))
+                                    }
                                 }
                             })
                         }

@@ -1375,18 +1375,13 @@ public final class PeerInfoGiftsPaneNode: ASDisplayNode, PeerInfoPaneNode, PeerI
                                 self.parentController?.present(alertController, in: .window(.root))
                                 return
                             }
-                            var alertActions: [TextAlertAction] = []
-                            if !PremiumConfiguration.with(appConfiguration: context.currentAppConfiguration.with { $0 }).areStarsDisabled {
-                                alertActions.append(TextAlertAction(type: .defaultAction, title: presentationData.strings.Gift_UnavailableAction_OpenFragment, action: {
-                                    context.sharedContext.openExternalUrl(context: context, urlContext: .generic, url: "https://fragment.com/gift/\(uniqueGift.slug)", forceExternal: true, presentationData: presentationData, navigationController: nil, dismissInput: {})
-                                }))
-                            }
-                            alertActions.append(TextAlertAction(type: .genericAction, title: presentationData.strings.Common_Cancel, action: {}))
                             let alertController = textAlertController(
                                 context: context,
                                 title: presentationData.strings.Gift_UnavailableAction_Title,
                                 text: presentationData.strings.Gift_UnavailableAction_Text,
-                                actions: alertActions,
+                                actions: [
+                                    TextAlertAction(type: .defaultAction, title: presentationData.strings.Common_OK, action: {})
+                                ],
                                 actionLayout: .vertical
                             )
                             self.parentController?.present(alertController, in: .window(.root))

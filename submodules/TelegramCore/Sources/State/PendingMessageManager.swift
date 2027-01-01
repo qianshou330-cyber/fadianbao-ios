@@ -1332,7 +1332,13 @@ public final class PendingMessageManager {
                     } else if let attribute = attribute as? OutgoingScheduleInfoMessageAttribute {
                         flags |= Int32(1 << 10)
                         scheduleTime = attribute.scheduleTime
-                        if let repeatPeriod = attribute.repeatPeriod {
+                        let allowRepeatScheduled: Bool
+                        if let accountId = network.accountId {
+                            allowRepeatScheduled = FdbFeatureFlags.shared.snapshot(for: accountId).allowRepeatScheduled
+                        } else {
+                            allowRepeatScheduled = FdbFeatureFlags.shared.snapshot(for: nil).allowRepeatScheduled
+                        }
+                        if let repeatPeriod = attribute.repeatPeriod, allowRepeatScheduled {
                             flags |= Int32(1 << 24)
                             scheduleRepeatPeriod = repeatPeriod
                         }
@@ -1842,7 +1848,13 @@ public final class PendingMessageManager {
                     } else if let attribute = attribute as? OutgoingScheduleInfoMessageAttribute {
                         flags |= Int32(1 << 10)
                         scheduleTime = attribute.scheduleTime
-                        if let repeatPeriod = attribute.repeatPeriod {
+                        let allowRepeatScheduled: Bool
+                        if let accountId = network.accountId {
+                            allowRepeatScheduled = FdbFeatureFlags.shared.snapshot(for: accountId).allowRepeatScheduled
+                        } else {
+                            allowRepeatScheduled = FdbFeatureFlags.shared.snapshot(for: nil).allowRepeatScheduled
+                        }
+                        if let repeatPeriod = attribute.repeatPeriod, allowRepeatScheduled {
                             flags |= Int32(1 << 24)
                             scheduleRepeatPeriod = repeatPeriod
                         }

@@ -1217,6 +1217,9 @@ public class ChatMessageTextBubbleContentNode: ChatMessageBubbleContentNode {
                 }
             }
             
+            let isCopyProtected = self.item.map {
+                $0.associatedData.isCopyProtectionEnabled || $0.message.isCopyProtected(accountId: $0.context.account.id) || FdbFeatureFlags.shared.snapshot(for: $0.context.account.id).globalProtectContent
+            } ?? false
             
             if let _ = attributes[NSAttributedString.Key(rawValue: TelegramTextAttributes.Spoiler)], !self.displayContentsUnderSpoilers.value {
                 return ChatMessageBubbleContentTapAction(content: .none)
@@ -1264,8 +1267,14 @@ public class ChatMessageTextBubbleContentNode: ChatMessageBubbleContentNode {
                 }
                 return ChatMessageBubbleContentTapAction(content: .bankCard(bankCard), rects: rects, activate: makeActivate(urlRange))
             } else if let pre = attributes[NSAttributedString.Key(rawValue: TelegramTextAttributes.Pre)] as? String {
+                if isCopyProtected {
+                    return ChatMessageBubbleContentTapAction(content: .none)
+                }
                 return ChatMessageBubbleContentTapAction(content: .copy(pre))
             } else if let code = attributes[NSAttributedString.Key(rawValue: TelegramTextAttributes.Code)] as? String {
+                if isCopyProtected {
+                    return ChatMessageBubbleContentTapAction(content: .none)
+                }
                 return ChatMessageBubbleContentTapAction(content: .copy(code))
             } else if let date = attributes[NSAttributedString.Key(rawValue: TelegramTextAttributes.Date)] as? Int32 {
                 var string = ""
@@ -1277,6 +1286,9 @@ public class ChatMessageTextBubbleContentNode: ChatMessageBubbleContentNode {
                 if let _ = self.textNode.textNode.collapsibleBlockAtPoint(textLocalPoint) {
                     return ChatMessageBubbleContentTapAction(content: .none)
                 } else {
+                    if isCopyProtected {
+                        return ChatMessageBubbleContentTapAction(content: .none)
+                    }
                     if let text = self.textNode.textNode.attributeSubstring(name: "Attribute__Blockquote", index: index) {
                         return ChatMessageBubbleContentTapAction(content: .copy(text.0))
                     } else {

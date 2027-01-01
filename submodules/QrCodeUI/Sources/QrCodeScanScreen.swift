@@ -1061,8 +1061,13 @@ private final class QrCodeScanScreenNode: ViewControllerTracingNode, ASScrollVie
         let presentationData = context.sharedContext.currentPresentationData.with { $0 }
         
         let presentError: (String) -> Void = { [weak self] message in
-            let alertController = textAlertController(context: context, title: nil, text: message, actions: [TextAlertAction(type: .defaultAction, title: presentationData.strings.Common_OK, action: {})])
-            self?.present(alertController)
+            Queue.mainQueue().async {
+                guard let self else {
+                    return
+                }
+                let alertController = textAlertController(context: context, title: nil, text: message, actions: [TextAlertAction(type: .defaultAction, title: presentationData.strings.Common_OK, action: {})])
+                self.present(alertController)
+            }
         }
         
         if context.routesToChatMediaEditorV2(.qrPhotoPicker) {
@@ -1178,7 +1183,9 @@ private final class QrCodeScanScreenNode: ViewControllerTracingNode, ASScrollVie
                 return false
         }
         
-        guard let navigationController = self.controller?.navigationController as? NavigationController else {
+        let navigationController = (self.controller?.navigationController as? NavigationController)
+            ?? (self.context.sharedContext.mainWindow?.viewController as? NavigationController)
+        guard let navigationController else {
             return false
         }
         self.context.sharedContext.openResolvedUrl(result, context: self.context, urlContext: .generic, navigationController: navigationController, forceExternal: false, forceUpdate: false, openPeer: { [weak self, navigationController] peer, navigation in

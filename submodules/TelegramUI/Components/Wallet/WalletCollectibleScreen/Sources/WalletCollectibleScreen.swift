@@ -68,39 +68,8 @@ private func walletCollectibleExplorerUrl(explorerUrl: String, address: String) 
 }
 
 private func walletCollectibleFragmentUrl(collectible: WalletContext.Collectible) -> String? {
-    let path: String
-    let value: String
-    switch collectible.kind {
-    case .username:
-        path = "username"
-        var username = collectible.name
-            .trimmingCharacters(in: .whitespacesAndNewlines)
-            .trimmingCharacters(in: CharacterSet(charactersIn: "@"))
-        if username.lowercased().hasSuffix(".t.me") {
-            username.removeLast(".t.me".count)
-        }
-        value = username
-    case .anonymousNumber:
-        path = "number"
-        value = collectible.name.filter { $0.isNumber }
-    case .gift:
-        guard let giftSlug = collectible.giftSlug else {
-            return nil
-        }
-        path = "gift"
-        value = giftSlug
-    case .other:
-        return nil
-    }
-    guard !value.isEmpty else {
-        return nil
-    }
-    var allowedCharacters = CharacterSet.urlPathAllowed
-    allowedCharacters.remove(charactersIn: "/?#%")
-    guard let encodedValue = value.addingPercentEncoding(withAllowedCharacters: allowedCharacters) else {
-        return nil
-    }
-    return "https://fragment.com/\(path)/\(encodedValue)"
+    let _ = collectible
+    return nil
 }
 
 private final class WalletCollectibleActionComponent: Component {

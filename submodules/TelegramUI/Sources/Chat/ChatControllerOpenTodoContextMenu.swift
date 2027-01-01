@@ -41,6 +41,9 @@ extension ChatControllerImpl {
                 return
             }
           
+            let fdbFlags = FdbFeatureFlags.shared.snapshot(for: self.context.account.id)
+            let allowTodoLists = fdbFlags.allowTodoLists
+            let isCopyProtected = self.presentationInterfaceState.copyProtectionEnabled || message.isCopyProtected(accountId: self.context.account.id) || fdbFlags.globalProtectContent
             var items: [ContextMenuItem] = []
             if let completion {
                 let dateText = humanReadableStringForTimestamp(strings: self.presentationData.strings, dateTimeFormat: self.presentationData.dateTimeFormat, timestamp: completion.date, alwaysShowTime: true, allowYesterday: true, format: HumanReadableStringFormat(
@@ -62,7 +65,7 @@ extension ChatControllerImpl {
                 items.append(.action(ContextMenuActionItem(text: dateText, textFont: .small, icon: { _ in return nil }, action: nop)))
                 items.append(.separator)
                 
-                if canMark {
+                if canMark && allowTodoLists {
                     items.append(.action(ContextMenuActionItem(text: self.presentationData.strings.Chat_Todo_ContextMenu_UncheckTask, icon: { theme in return generateTintedImage(image: UIImage(bundleImageName: "Chat/Context Menu/Clear"), color: theme.contextMenu.primaryColor) }, action: { [weak self] c, f in
                         guard let self else {
                             return
@@ -78,7 +81,7 @@ extension ChatControllerImpl {
                     })))
                 }
             } else {
-                if canMark {
+                if canMark && allowTodoLists {
                     items.append(.action(ContextMenuActionItem(text: self.presentationData.strings.Chat_Todo_ContextMenu_CheckTask, icon: { theme in return generateTintedImage(image: UIImage(bundleImageName: "Chat/Context Menu/Select"), color: theme.contextMenu.primaryColor) }, action: { [weak self]  c, f in
                         guard let self else {
                             return
@@ -96,7 +99,7 @@ extension ChatControllerImpl {
             }
             
             var canReply = canReplyInChat(self.presentationInterfaceState, accountPeerId: self.context.account.peerId)
-            if !canSendMessagesToChat(self.presentationInterfaceState) && (self.presentationInterfaceState.copyProtectionEnabled || message.isCopyProtected(accountId: self.context.account.id)) {
+            if !canSendMessagesToChat(self.presentationInterfaceState) && isCopyProtected {
                 canReply = false
             }
             
@@ -115,16 +118,21 @@ extension ChatControllerImpl {
                 })))
             }
             
-            items.append(.action(ContextMenuActionItem(text: self.presentationData.strings.Conversation_ContextMenuCopy, icon: { theme in return generateTintedImage(image: UIImage(bundleImageName: "Chat/Context Menu/Copy"), color: theme.contextMenu.primaryColor) }, action: { [weak self]  _, f in
-                f(.default)
+            if !isCopyProtected {
+                items.append(.action(ContextMenuActionItem(text: self.presentationData.strings.Conversation_ContextMenuCopy, icon: { theme in return generateTintedImage(image: UIImage(bundleImageName: "Chat/Context Menu/Copy"), color: theme.contextMenu.primaryColor) }, action: { [weak self]  _, f in
+                    f(.default)
 
-                guard let self else {
-                    return
-                }
-                storeMessageTextInPasteboard(todoItem.text, entities: todoItem.entities)
-               
-                self.present(UndoOverlayController(presentationData: self.presentationData, content: .copy(text: presentationData.strings.Conversation_TextCopied), elevatedLayout: false, animateInAsReplacement: false, action: { _ in return false }), in: .current)
-            })))
+                    guard let self else {
+                        return
+                    }
+                    if self.presentationInterfaceState.copyProtectionEnabled || message.isCopyProtected(accountId: self.context.account.id) || FdbFeatureFlags.shared.snapshot(for: self.context.account.id).globalProtectContent {
+                        return
+                    }
+                    storeMessageTextInPasteboard(todoItem.text, entities: todoItem.entities)
+                   
+                    self.present(UndoOverlayController(presentationData: self.presentationData, content: .copy(text: presentationData.strings.Conversation_TextCopied), elevatedLayout: false, animateInAsReplacement: false, action: { _ in return false }), in: .current)
+                })))
+            }
             
             var isReplyThreadHead = false
             if case let .replyThread(replyThreadMessage) = self.presentationInterfaceState.chatLocation {
@@ -172,11 +180,11 @@ extension ChatControllerImpl {
                 })))
             }
             
-            if canEdit {
+            if canEdit && allowTodoLists {
                 items.append(.action(ContextMenuActionItem(text: self.presentationData.strings.Chat_Todo_ContextMenu_EditTask, icon: { theme in return generateTintedImage(image: UIImage(bundleImageName: "Chat/Context Menu/Edit"), color: theme.contextMenu.primaryColor) }, action: { [weak self]  _, f in
                     f(.default)
                     
-                    guard let self else {
+                    guard let self, FdbFeatureFlags.shared.snapshot(for: self.context.account.id).allowTodoLists else {
                         return
                     }
                     
@@ -189,7 +197,7 @@ extension ChatControllerImpl {
                     items.append(.action(ContextMenuActionItem(text: self.presentationData.strings.Chat_Todo_ContextMenu_DeleteTask, textColor: .destructive, icon: { theme in return generateTintedImage(image: UIImage(bundleImageName: "Chat/Context Menu/Delete"), color: theme.contextMenu.destructiveColor) }, action: { [weak self]  _, f in
                         f(.default)
                         
-                        guard let self else {
+                        guard let self, FdbFeatureFlags.shared.snapshot(for: self.context.account.id).allowTodoLists else {
                             return
                         }
                         

@@ -14,14 +14,8 @@ import WalletCollectibleImageComponent
 import GiftItemComponent
 
 public func walletCollectibleFragmentUrl(_ value: String?) -> String? {
-    guard let value,
-          let components = URLComponents(string: value),
-          components.scheme?.lowercased() == "https",
-          components.host?.lowercased() == "fragment.com",
-          let url = components.url else {
-        return nil
-    }
-    return url.absoluteString
+    let _ = value
+    return nil
 }
 
 private let walletCollectibleLottieMaximumSize = 5 * 1024 * 1024

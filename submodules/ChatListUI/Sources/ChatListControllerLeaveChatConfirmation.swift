@@ -104,9 +104,9 @@ extension ChatListControllerImpl {
     }
     
     func presentOwnershipTransfer(chatPeer: EnginePeer, leaveGroup: @escaping () -> Void) {
-        let presentController: (ViewController) -> Void = { [weak self] c in
+        let presentController: (ViewController, Any?) -> Void = { [weak self] c, a in
             if let topController = self?.navigationController?.topViewController as? ViewController {
-                topController.present(c, in: .window(.root))
+                topController.present(c, in: .window(.root), with: a)
             }
         }
         let pushController: (ViewController) -> Void = { [weak self] c in
@@ -133,11 +133,7 @@ extension ChatListControllerImpl {
                         switch participant.participant {
                         case .creator:
                             return
-                        case let .member(_, _, adminInfo, _, _, _):
-                            if adminInfo == nil {
-                                let _ = self.context.engine.peers.updateChannelAdminRights(peerId: chatPeer.id, adminId: peer.id, rights: TelegramChatAdminRights(rights: .all), rank: nil).start()
-                            }
-                            
+                        case .member:
                             let _ = (self.context.engine.peers.checkOwnershipTranfserAvailability(memberId: peer.id) |> deliverOnMainQueue).start(error: { [weak self] error in
                                 guard let self, case let .user(user) = peer else {
                                     return
@@ -150,7 +146,7 @@ extension ChatListControllerImpl {
                                     onLeave: true,
                                     initialError: error,
                                     present: { c, a in
-                                        presentController(c)
+                                        presentController(c, a)
                                     },
                                     push: { c in
                                         pushController(c)
@@ -161,7 +157,7 @@ extension ChatListControllerImpl {
                                         leaveGroup()
                                     }
                                 )
-                                presentController(controller)
+                                presentController(controller, nil)
                             })
                         }
                     }

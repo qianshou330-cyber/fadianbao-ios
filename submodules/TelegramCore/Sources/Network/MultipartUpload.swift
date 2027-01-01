@@ -710,7 +710,7 @@ private func fdbResolveDirectUploadMetadata(
         resolvedMimeType = sniffed.mimeType
     } else {
         switch resolvedKind {
-        case "video":
+        case "video", "video_note":
             resolvedMimeType = "video/mp4"
         case "image":
             resolvedMimeType = "image/jpeg"
@@ -731,6 +731,8 @@ private func fdbResolveDirectUploadMetadata(
         switch resolvedKind {
         case "video":
             resolvedFileName = "video.mp4"
+        case "video_note":
+            resolvedFileName = "video_note.mp4"
         case "image":
             resolvedFileName = "image.jpg"
         case "voice":

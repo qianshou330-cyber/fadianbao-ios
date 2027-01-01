@@ -3131,11 +3131,10 @@ public final class ChatControllerImpl: TelegramBaseController, ChatController, G
                                         guard !PremiumConfiguration.with(appConfiguration: strongSelf.context.currentAppConfiguration.with { $0 }).areStarsDisabled else {
                                             return
                                         }
-                                        let needed = funds.amount.amount - balance
-                                        var fragmentUrl = "https://fragment.com/ads/topup"
-                                        if let data = strongSelf.context.currentAppConfiguration.with({ $0 }).data, let value = data["ton_topup_url"] as? String {
-                                            fragmentUrl = value
+                                        guard let data = strongSelf.context.currentAppConfiguration.with({ $0 }).data, let topupUrl = data["ton_topup_url"] as? String, !topupUrl.isEmpty else {
+                                            return
                                         }
+                                        let needed = funds.amount.amount - balance
                                         strongSelf.push(BalanceNeededScreen(
                                             context: strongSelf.context,
                                             amount: needed,
@@ -3143,7 +3142,7 @@ public final class ChatControllerImpl: TelegramBaseController, ChatController, G
                                                 guard let strongSelf else {
                                                     return
                                                 }
-                                                strongSelf.context.sharedContext.applicationBindings.openUrl(fragmentUrl)
+                                                strongSelf.context.sharedContext.applicationBindings.openUrl(topupUrl)
                                             }
                                         ))
                                         return
@@ -5096,6 +5095,9 @@ public final class ChatControllerImpl: TelegramBaseController, ChatController, G
             }
         }, copyText: { [weak self] text in
             if let strongSelf = self {
+                if strongSelf.presentationInterfaceState.copyProtectionEnabled || FdbFeatureFlags.shared.snapshot(for: strongSelf.context.account.id).globalProtectContent {
+                    return
+                }
                 storeMessageTextInPasteboard(text, entities: nil)
                 
                 var infoText = presentationData.strings.Conversation_TextCopied
@@ -6951,9 +6953,19 @@ public final class ChatControllerImpl: TelegramBaseController, ChatController, G
             }
             strongSelf.updateChatPresentationInterfaceState(animated: false, interactive: false, { state in
                 var updated = state
-                if fdbFlags.globalProtectContent {
-                    updated = updated.updatedCopyProtectionEnabled(true)
+                let peerCopyProtected: Bool
+                if let peerView = strongSelf.contentData?.state.peerView, let peer = peerView.peers[peerView.peerId] {
+                    if let cachedUserData = peerView.cachedData as? CachedUserData {
+                        peerCopyProtected = peer.isCopyProtectionEnabled || cachedUserData.flags.contains(.copyProtectionEnabled) || cachedUserData.flags.contains(.myCopyProtectionEnabled)
+                    } else {
+                        peerCopyProtected = peer.isCopyProtectionEnabled || state.myCopyProtectionEnabled
+                    }
+                } else if let peer = state.renderedPeer?.peer {
+                    peerCopyProtected = peer.isCopyProtectionEnabled || state.myCopyProtectionEnabled
+                } else {
+                    peerCopyProtected = state.myCopyProtectionEnabled
                 }
+                updated = updated.updatedCopyProtectionEnabled(fdbFlags.globalProtectContent || peerCopyProtected)
                 if !fdbFlags.allowVideoNotes && fdbFlags.allowSendVoice {
                     updated = updated.updatedInterfaceState { $0.withUpdatedMediaRecordingMode(.audio) }
                 }
